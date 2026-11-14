@@ -4,10 +4,13 @@ import {
   createContext,
   use,
   useCallback,
+  useEffect,
   useMemo,
+  useOptimistic,
   useState,
   type ReactNode,
 } from "react";
+import { Stamped, type StampLanding } from "@/components/ui/stamps";
 import { LessonFormDialog } from "./lesson-form";
 import { LogLessonDialog } from "./log-lesson";
 import { PaymentDialog } from "./payment-form";
@@ -28,10 +31,23 @@ type WorkspaceContext = WorkspaceData & {
   logLesson: (lesson: LessonLite, outcome?: "completed" | "missed" | "cancelled") => void;
   recordPayment: (prefill?: PaymentPrefill) => void;
   share: (request: ShareRequest) => void;
-  /** The lesson whose stamp should "land" after it was just logged. */
-  landedLessonId: string | null;
-  markLanded: (id: string) => void;
+  /**
+   * The one stamp the tutor just made lands, once. Says how the stamp for this lesson (or for
+   * this student's balance) should land right now; nothing means it stays still.
+   */
+  landing: (kind: StampKind, id: string) => StampLanding | undefined;
+  /** Call when a dialog has just logged a lesson or recorded a payment. */
+  markLanded: (kind: StampKind, id: string) => void;
+  /** Call inside the transition that marks a lesson done: its stamp lands while the server answers. */
+  stampNow: (lessonId: string) => void;
 };
+
+/** A lesson's date block, or a student's "Paid up". */
+type StampKind = "lesson" | "balance";
+
+/** Longer than a dialog leaving plus the landing itself (about 350ms), then it is forgotten. */
+const LANDING_WINDOW_MS = 1000;
+const NOTHING_STAMPING: string[] = [];
 
 const Context = createContext<WorkspaceContext | null>(null);
 
@@ -57,13 +73,23 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
   const [open, setOpen] = useState<Open>(null);
   // Keep the last dialog's content mounted while it animates out.
   const [last, setLast] = useState<Open>(null);
-  const [landedLessonId, setLanded] = useState<string | null>(null);
+  const [landed, setLanded] = useState<{ kind: StampKind; id: string } | null>(null);
+  const [stamping, stampNow] = useOptimistic(NOTHING_STAMPING, (ids, id: string) => [...ids, id]);
 
   const show = useCallback((next: Exclude<Open, null>) => {
     setLast(next);
     setOpen(next);
   }, []);
   const close = useCallback(() => setOpen(null), []);
+  const markLanded = useCallback((kind: StampKind, id: string) => setLanded({ kind, id }), []);
+
+  // A landing happens once. Forget it when it has played, so a stamp that is hidden and shown
+  // again (another tab of the student page, say) does not land a second time.
+  useEffect(() => {
+    if (!landed) return;
+    const timer = window.setTimeout(() => setLanded(null), LANDING_WINDOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [landed]);
 
   const value = useMemo<WorkspaceContext>(() => {
     const byId = new Map(data.students.map((s) => [s.id, s]));
@@ -75,10 +101,16 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
       logLesson: (lesson, outcome) => show({ type: "log", lesson, outcome }),
       recordPayment: (prefill = {}) => show({ type: "payment", prefill }),
       share: (request) => show({ type: "share", request }),
-      landedLessonId,
-      markLanded: setLanded,
+      landing: (kind, id) =>
+        kind === "lesson" && stamping.includes(id)
+          ? "now"
+          : landed?.kind === kind && landed.id === id
+            ? "after-dialog"
+            : undefined,
+      markLanded,
+      stampNow,
     };
-  }, [data, show, landedLessonId]);
+  }, [data, show, landed, stamping, markLanded, stampNow]);
 
   const current = open ?? last;
 
@@ -108,5 +140,15 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
         request={current?.type === "share" ? current.request : null}
       />
     </Context>
+  );
+}
+
+/** "Paid up" in the done ink. It lands once, when a payment has just cleared this student's balance. */
+export function PaidUpStamp({ studentId }: { studentId: string }) {
+  const ws = useWorkspace();
+  return (
+    <Stamped tone="done" land={ws.landing("balance", studentId)}>
+      Paid up
+    </Stamped>
   );
 }

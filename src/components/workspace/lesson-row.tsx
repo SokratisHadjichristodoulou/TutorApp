@@ -23,7 +23,8 @@ import { StudentDot } from "@/components/ui/student";
 import { deleteLesson, markLessonDone, reopenLesson } from "@/lib/actions/lessons";
 import type { ChargeState } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
-import { lessonMessage } from "@/lib/share";
+import { firstName, lessonMessage } from "@/lib/share";
+import type { Stamp } from "@/lib/time";
 import type { LessonLite } from "./types";
 import { useWorkspace } from "./workspace";
 
@@ -76,18 +77,23 @@ export function LessonRow({
         tone === "void" && "text-ink-3",
       )}
     >
-      <DateStamp parts={stampOf(lesson)} tone={tone} land={ws.landedLessonId === lesson.id} />
+      {/* The stamp lands only once the row shows the logged lesson, so the new ink is what lands. */}
+      <DateStamp
+        parts={stampOf(lesson)}
+        tone={tone}
+        land={lesson.status === "scheduled" ? undefined : ws.landing("lesson", lesson.id)}
+      />
 
       <button
         type="button"
         onClick={openPrimary}
-        className="-my-1 min-w-0 flex-1 cursor-pointer rounded-control py-1 text-left"
+        className="-my-1 min-w-0 flex-1 origin-left cursor-pointer rounded-control py-1 text-left transition-[scale] duration-150 ease-out active:scale-[0.98]"
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           {showStudent ? (
             <span className="flex min-w-0 items-center gap-2">
               <StudentDot hue={lesson.studentHue} />
-              <span className={clsx("truncate font-semibold", tone === "void" && "line-through")}>
+              <span dir="auto" className={clsx("truncate font-semibold", tone === "void" && "line-through")}>
                 {lesson.studentName}
               </span>
             </span>
@@ -102,7 +108,9 @@ export function LessonRow({
             {lesson.time} – {lesson.endTime}
           </span>
         </span>
-        <span className={clsx("mt-0.5 line-clamp-1 block", tone === "void" ? "text-ink-3" : "text-ink-2")}>
+        {/* Two lines at most: a 4,000-character summary must not turn one row into a page.
+            No `block` here: it would undo the clamp's own display value, and nothing would clamp. */}
+        <span dir="auto" className={clsx("mt-0.5 line-clamp-2", tone === "void" ? "text-ink-3" : "text-ink-2")}>
           {detail ??
             (tone === "tolog"
               ? "Not logged yet"
@@ -247,7 +255,9 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
           {showStudent ? (
             <MenuLink render={<Link href={`/students/${lesson.studentId}`} />}>
               <User aria-hidden="true" />
-              Open {lesson.studentName.split(" ")[0]}'s page
+              <span>
+                Open <bdi>{firstName(lesson.studentName)}</bdi>'s page
+              </span>
             </MenuLink>
           ) : null}
           <MenuSeparator />
@@ -282,6 +292,12 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
   );
 }
 
+/** The date block of a lesson in the "to log" queue. Pressing Done stamps it there and then. */
+export function ToLogStamp({ lessonId, parts }: { lessonId: string; parts: Stamp }) {
+  const stamped = useWorkspace().landing("lesson", lessonId) === "now";
+  return <DateStamp parts={parts} tone={stamped ? "done" : "tolog"} land={stamped ? "now" : undefined} />;
+}
+
 /** The quick way through the "to log" queue: it happened, charge it, notes can follow. */
 export function QuickDoneButton({ lesson }: { lesson: LessonLite }) {
   const ws = useWorkspace();
@@ -293,12 +309,13 @@ export function QuickDoneButton({ lesson }: { lesson: LessonLite }) {
       loading={pending}
       onClick={() =>
         startTransition(async () => {
+          // The press is answered by the stamp itself. If saving fails it goes back to "to log".
+          ws.stampNow(lesson.id);
           const result = await markLessonDone(lesson.id);
           if (!result.ok) {
             toast.error(result.error);
             return;
           }
-          ws.markLanded(lesson.id);
           toast.success("Marked as done", {
             action: { label: "Add notes", onClick: () => ws.logLesson({ ...lesson, status: "completed", charged: true }) },
           });

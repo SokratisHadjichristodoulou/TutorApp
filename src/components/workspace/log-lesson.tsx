@@ -75,7 +75,8 @@ function LogForm({
     startTransition(async () => {
       const result = await logLesson(lesson.id, form);
       if (!result.ok) return setError(result.error);
-      ws.markLanded(lesson.id);
+      // The stamp lands when the lesson gets a new one, not when only its notes were edited.
+      if (outcome !== lesson.status) ws.markLanded("lesson", lesson.id);
       onClose();
 
       const student = ws.studentById(lesson.studentId);

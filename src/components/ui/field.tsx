@@ -8,7 +8,7 @@ import type {
 } from "react";
 
 export const controlClass =
-  "w-full rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 ease-out hover:border-ink-3 focus-visible:border-focus focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-focus/25 disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3 aria-[invalid=true]:border-due";
+  "w-full rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 hover:border-ink-3 focus-visible:border-focus focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-focus/25 disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3 aria-[invalid=true]:border-due";
 
 export function Field({
   label,
@@ -92,14 +92,16 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-control bg-sunken p-1">
+    <div role="radiogroup" aria-label={label} className="group/segmented flex rounded-control bg-sunken p-1">
       {options.map((option) => {
         const selected = option.value === value;
         return (
           <label
             key={option.value}
             className={clsx(
-              "flex h-9 flex-1 cursor-pointer items-center justify-center rounded-[6px] px-2 text-center text-meta font-semibold transition-[background-color,color,box-shadow] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus sm:h-8",
+              // flex-auto: a longer label ("Student missed it") takes the room it needs before
+              // any label has to wrap; with flex-1 it wrapped at 390px while its neighbours had space.
+              "flex h-9 flex-auto cursor-pointer items-center justify-center rounded-[6px] px-2 text-center text-meta font-semibold text-balance select-none pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1 transition-[background-color,color] duration-150 ease-out group-has-[:focus-visible]/segmented:transition-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus sm:h-8",
               selected ? "bg-surface text-ink shadow-raised" : "text-ink-2 hover:text-ink",
             )}
           >

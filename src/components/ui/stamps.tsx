@@ -21,6 +21,16 @@ const toneLabel: Record<LessonTone, string> = {
   tolog: "To log",
 };
 
+/**
+ * How a stamp lands when it is the one the tutor just made. "now" lands straight away;
+ * "after-dialog" waits for the dialog that made it to leave, so the landing is not hidden.
+ */
+export type StampLanding = "now" | "after-dialog";
+
+function landClass(land: StampLanding | undefined) {
+  return land ? clsx("stamp-land", land === "after-dialog" && "stamp-land-late") : undefined;
+}
+
 /** The date block at the head of a lesson row: weekday, day, month. */
 export function DateStamp({
   parts,
@@ -31,11 +41,11 @@ export function DateStamp({
   parts: Stamp;
   tone: LessonTone;
   className?: string;
-  land?: boolean;
+  land?: StampLanding;
 }) {
   return (
     <div
-      className={clsx("date-stamp", `date-stamp-${tone}`, land && "stamp-land", className)}
+      className={clsx("date-stamp", `date-stamp-${tone}`, landClass(land), className)}
       aria-hidden="true"
     >
       <span className="ds-top">{parts.weekday}</span>
@@ -82,10 +92,12 @@ export function Stamped({
   tone,
   children,
   className,
+  land,
 }: {
   tone: "upcoming" | "done" | "due" | "warn" | "quiet";
   children: React.ReactNode;
   className?: string;
+  land?: StampLanding;
 }) {
-  return <span className={clsx("stamp", `stamp-${tone}`, className)}>{children}</span>;
+  return <span className={clsx("stamp", `stamp-${tone}`, landClass(land), className)}>{children}</span>;
 }

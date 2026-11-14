@@ -87,7 +87,7 @@ export function FamilyUpload({ token, tutorFirstName }: { token: string; tutorFi
           className="mt-2 h-1.5 max-w-xs overflow-hidden rounded-full bg-sunken"
         >
           <div
-            className="h-full origin-left rounded-full bg-primary transition-[scale] duration-200 ease-out"
+            className="h-full origin-left rounded-full bg-primary transition-[scale] duration-200 ease-linear"
             style={{ scale: `${Math.max(progress.fraction, 0.03)} 1` }}
           />
         </div>

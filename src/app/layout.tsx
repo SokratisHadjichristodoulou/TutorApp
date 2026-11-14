@@ -29,7 +29,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // The keyboard shrinks the page on Android as well, so a sheet's buttons stay above it.
+  interactiveWidget: "resizes-content",
+  // One colour for both schemes on purpose: there is no dark theme, and the bar at the top of
+  // every signed-in page and family page is the green rail.
   themeColor: "#073424",
+  colorScheme: "only light",
 };
 
 const toastStyle = {
