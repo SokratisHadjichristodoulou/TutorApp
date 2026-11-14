@@ -13,15 +13,4 @@ export async function appOrigin(): Promise<string> {
   return configured ?? "http://localhost:3000";
 }
 
-/** Only http(s) links are ever stored or rendered as links. */
-export function safeHttpUrl(input: string | null | undefined): string | null {
-  const value = input?.trim();
-  if (!value) return null;
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
-  try {
-    const url = new URL(withScheme);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
+export { safeHttpUrl } from "./links";

@@ -37,6 +37,7 @@ npm run dev                  # http://localhost:3000
 | `npm run dev` | Development server |
 | `npm run build` | Production build |
 | `npm run lint` / `npm run typecheck` | Static checks |
+| `npm test` | Unit tests for time zones, money, the balance ledger, links and calendar feeds |
 | `npm run db:generate` | Create a migration after editing `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations (`ENV_FILE=.env.production.local npm run db:migrate` for production) |
 | `node scripts/e2e.mjs` | Drives the real app in headless Chrome against a dev database |
