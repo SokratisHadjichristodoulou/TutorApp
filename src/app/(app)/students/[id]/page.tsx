@@ -1,0 +1,348 @@
+import { ChevronLeft, ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { MaterialsPanel, type MaterialItem } from "@/components/students/materials";
+import { Statement } from "@/components/students/statement";
+import { EditStudentButton, StudentMenu } from "@/components/students/student-actions";
+import { StudentTabs, type StudentTab } from "@/components/students/student-tabs";
+import { buttonClass } from "@/components/ui/button";
+import { EmptyState, PageSkeleton, Panel } from "@/components/ui/layout";
+import { Stamped } from "@/components/ui/stamps";
+import { StudentAvatar } from "@/components/ui/student";
+import {
+  CopyButton,
+  InviteButton,
+  NewLessonButton,
+  RecordPaymentButton,
+  RemindButton,
+} from "@/components/workspace/buttons";
+import { LessonRow } from "@/components/workspace/lesson-row";
+import { Workspace } from "@/components/workspace/workspace";
+import {
+  getStudent,
+  studentLessons,
+  studentMaterials,
+  studentTransactions,
+} from "@/lib/data/queries";
+import { statementLines } from "@/lib/data/statement";
+import { toLessonLite, toStudentLite, workspaceData } from "@/lib/data/workspace";
+import { buildLedger } from "@/lib/ledger";
+import { formatMoney } from "@/lib/money";
+import { requireReadyTutor } from "@/lib/session";
+import { whatsappUrl } from "@/lib/share";
+import { dayKey, fmtDayShort, fmtMinutes } from "@/lib/time";
+import { appOrigin } from "@/lib/urls";
+
+export const metadata: Metadata = { title: "Student" };
+
+const tabs: StudentTab[] = ["lessons", "materials", "payments", "details"];
+
+async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">) {
+  const [tutor, { id }, query] = await Promise.all([requireReadyTutor(), params, searchParams]);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const student = await getStudent(tutor.userId, id);
+  if (!student) notFound();
+
+  const now = new Date();
+  const tz = tutor.timezone;
+  const today = dayKey(now, tz);
+  const [data, lessonRows, materialRows, txRows, origin] = await Promise.all([
+    workspaceData(tutor, now),
+    studentLessons(tutor.userId, student.id),
+    studentMaterials(tutor.userId, student.id),
+    studentTransactions(tutor.userId, student.id),
+    appOrigin(),
+  ]);
+
+  // An archived student is not in the active list, but their page must still work.
+  const lite = toStudentLite(student, tutor, origin);
+  const workspace = data.students.some((s) => s.id === student.id)
+    ? data
+    : { ...data, students: [...data.students, lite] };
+
+  const ledger = buildLedger(lessonRows, txRows);
+  const lessons = lessonRows.map((row) =>
+    toLessonLite({ ...row, studentName: student.name, studentHue: student.hue }, tutor, now, lite.meetingUrl),
+  );
+  const upcoming = lessons.filter((l) => l.status === "scheduled" && !l.ended).reverse();
+  const past = lessons.filter((l) => !(l.status === "scheduled" && !l.ended));
+  const nowMs = now.getTime();
+
+  const materials: MaterialItem[] = materialRows.map((m) => ({
+    id: m.id,
+    kind: m.kind,
+    title: m.title,
+    url: m.url,
+    body: m.body,
+    fileName: m.fileName,
+    mimeType: m.mimeType,
+    sizeBytes: m.sizeBytes,
+    fromFamily: m.fromFamily,
+    shared: m.shared,
+    dateLabel: fmtDayShort(dayKey(m.createdAt, tz), today).replace(/^\w+ /, ""),
+  }));
+
+  const formValues = {
+    id: student.id,
+    name: student.name,
+    subject: student.subject,
+    parentName: student.parentName,
+    parentEmail: student.parentEmail,
+    parentPhone: student.parentPhone,
+    rateCents: student.rateCents,
+    lessonMinutes: student.lessonMinutes,
+    meetingUrl: student.meetingUrl,
+    notes: student.notes,
+  };
+  const defaults = { currency: tutor.currency, rateCents: tutor.rateCents, lessonMinutes: tutor.lessonMinutes };
+  const requestedTab = typeof query.tab === "string" ? (query.tab as StudentTab) : "lessons";
+  const initialTab = tabs.includes(requestedTab) ? requestedTab : "lessons";
+  const balance = ledger.balanceCents;
+
+  return (
+    <Workspace data={workspace}>
+      <Link
+        href="/students"
+        className="-ml-2 mb-3 inline-flex h-9 items-center gap-1 rounded-control px-2 font-semibold text-ink-2 hover:text-ink"
+      >
+        <ChevronLeft className="size-4" aria-hidden="true" />
+        Students
+      </Link>
+
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+        <div className="flex min-w-0 items-center gap-4">
+          <StudentAvatar name={student.name} hue={student.hue} size="lg" />
+          <div className="min-w-0">
+            <h1 className="truncate text-display font-bold tracking-[-0.015em]">{student.name}</h1>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
+              {student.subject ? <span>{student.subject}</span> : null}
+              {student.archivedAt ? <Stamped tone="quiet">Archived</Stamped> : null}
+              {balance > 0 ? (
+                <Stamped tone="due">Due {formatMoney(balance, tutor.currency)}</Stamped>
+              ) : balance < 0 ? (
+                <Stamped tone="upcoming">Credit {formatMoney(-balance, tutor.currency)}</Stamped>
+              ) : ledger.chargedCents > 0 ? (
+                <Stamped tone="done">Paid up</Stamped>
+              ) : null}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <NewLessonButton prefill={{ studentId: student.id }} />
+          <StudentMenu
+            student={formValues}
+            defaults={defaults}
+            archived={Boolean(student.archivedAt)}
+            portalUrl={lite.portalUrl}
+          />
+        </div>
+      </header>
+
+      <section
+        aria-label="Family page"
+        className="mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-panel border border-line bg-surface px-4 py-4 sm:px-5"
+      >
+        <div className="min-w-0 max-w-[60ch]">
+          <h2 className="font-bold">Family page</h2>
+          <p className="text-ink-2">
+            {student.parentName ? `${student.parentName} opens` : "The family opens"} one private
+            link to see lessons, homework, shared files and the balance. No account needed.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <InviteButton studentId={student.id} />
+          <CopyButton text={lite.portalUrl} done="Link copied">
+            Copy link
+          </CopyButton>
+          <a
+            href={lite.portalUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonClass({ variant: "ghost" })}
+          >
+            <ExternalLink className="size-4" aria-hidden="true" />
+            Preview
+          </a>
+        </div>
+      </section>
+
+      <StudentTabs
+        initial={initialTab}
+        counts={{ materials: materials.length }}
+        panels={{
+          lessons: (
+            <div className="flex flex-col gap-5">
+              <Panel title="Coming up" flush>
+                {upcoming.length > 0 ? (
+                  <ul>
+                    {upcoming.map((lesson) => (
+                      <LessonRow key={lesson.id} lesson={lesson} showStudent={false} nowMs={nowMs} />
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState
+                    title="No lessons scheduled"
+                    action={
+                      <NewLessonButton variant="secondary" prefill={{ studentId: student.id }}>
+                        Schedule a lesson
+                      </NewLessonButton>
+                    }
+                  >
+                    Add one lesson or a weekly slot. The family sees it on their page straight away.
+                  </EmptyState>
+                )}
+              </Panel>
+              {past.length > 0 ? (
+                <Panel title="Record" flush>
+                  <ul>
+                    {past.map((lesson) => (
+                      <LessonRow
+                        key={lesson.id}
+                        lesson={lesson}
+                        showStudent={false}
+                        nowMs={nowMs}
+                        money={ledger.lessonState.get(lesson.id) ?? null}
+                      />
+                    ))}
+                  </ul>
+                </Panel>
+              ) : null}
+            </div>
+          ),
+          materials: <MaterialsPanel studentId={student.id} items={materials} />,
+          payments: (
+            <Panel
+              flush
+              title={
+                balance > 0 ? (
+                  <span>
+                    <span className="text-due tabular-nums">{formatMoney(balance, tutor.currency)}</span> due
+                  </span>
+                ) : balance < 0 ? (
+                  <span>
+                    <span className="tabular-nums">{formatMoney(-balance, tutor.currency)}</span> in credit
+                  </span>
+                ) : (
+                  "Nothing owed"
+                )
+              }
+              action={
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {balance > 0 ? (
+                    <RemindButton
+                      studentId={student.id}
+                      balanceCents={balance}
+                      unpaidLessons={ledger.unpaidLessons}
+                      size="sm"
+                    />
+                  ) : null}
+                  <RecordPaymentButton
+                    size="sm"
+                    variant="primary"
+                    prefill={{ studentId: student.id, amountCents: Math.max(balance, 0) }}
+                  />
+                </div>
+              }
+            >
+              {ledger.lines.length > 0 ? (
+                <Statement lines={statementLines(ledger, { timezone: tz, currency: tutor.currency, today })} />
+              ) : (
+                <EmptyState title="No charges or payments yet">
+                  Once you log a lesson, its price shows up here. Payments clear the oldest lessons
+                  first.
+                </EmptyState>
+              )}
+              <div className="border-t border-line px-4 py-3 sm:px-5">
+                <RecordPaymentButton
+                  variant="ghost"
+                  size="sm"
+                  prefill={{ studentId: student.id, kind: "charge" }}
+                >
+                  Add an extra charge
+                </RecordPaymentButton>
+              </div>
+            </Panel>
+          ),
+          details: (
+            <Panel title="Details" action={<EditStudentButton student={formValues} defaults={defaults} />}>
+              <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+                <div>
+                  <dt className="text-meta font-semibold text-ink-2">Parent or guardian</dt>
+                  <dd className="mt-1">{student.parentName ?? <span className="text-ink-3">Not added</span>}</dd>
+                </div>
+                <div>
+                  <dt className="text-meta font-semibold text-ink-2">Contact</dt>
+                  <dd className="mt-1 flex flex-col items-start gap-1">
+                    {student.parentPhone ? (
+                      <>
+                        <a href={`tel:${student.parentPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-2 underline">
+                          <Phone className="size-4 text-ink-2" aria-hidden="true" />
+                          {student.parentPhone}
+                        </a>
+                        <a href={whatsappUrl(student.parentPhone, "")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 underline">
+                          <MessageCircle className="size-4 text-ink-2" aria-hidden="true" />
+                          Message on WhatsApp
+                        </a>
+                      </>
+                    ) : null}
+                    {student.parentEmail ? (
+                      <a href={`mailto:${student.parentEmail}`} className="inline-flex items-center gap-2 underline">
+                        <Mail className="size-4 text-ink-2" aria-hidden="true" />
+                        {student.parentEmail}
+                      </a>
+                    ) : null}
+                    {!student.parentPhone && !student.parentEmail ? (
+                      <span className="text-ink-3">Not added</span>
+                    ) : null}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-meta font-semibold text-ink-2">Rate</dt>
+                  <dd className="mt-1 tabular-nums">
+                    {formatMoney(lite.rateCents, tutor.currency)} an hour
+                    {student.rateCents === null ? <span className="text-ink-3"> (your usual)</span> : null}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-meta font-semibold text-ink-2">Lesson length</dt>
+                  <dd className="mt-1">
+                    {fmtMinutes(lite.lessonMinutes)}
+                    {student.lessonMinutes === null ? <span className="text-ink-3"> (your usual)</span> : null}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-meta font-semibold text-ink-2">Meeting link</dt>
+                  <dd className="mt-1">
+                    {lite.meetingUrl ? (
+                      <a href={lite.meetingUrl} target="_blank" rel="noreferrer" className="break-all underline">
+                        {lite.meetingUrl}
+                      </a>
+                    ) : (
+                      <span className="text-ink-3">Not added. Add yours in Settings or one for this student.</span>
+                    )}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-meta font-semibold text-ink-2">Private notes</dt>
+                  <dd className="mt-1 max-w-[70ch] whitespace-pre-wrap">
+                    {student.notes ?? <span className="text-ink-3">None. Only you ever see these.</span>}
+                  </dd>
+                </div>
+              </dl>
+            </Panel>
+          ),
+        }}
+      />
+    </Workspace>
+  );
+}
+
+export default function Page(props: PageProps<"/students/[id]">) {
+  return (
+    <Suspense fallback={<PageSkeleton rows={5} />}>
+      <StudentPage {...props} />
+    </Suspense>
+  );
+}
