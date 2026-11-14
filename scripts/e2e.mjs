@@ -333,6 +333,114 @@ await step("an old address of a student's page still opens it", async () => {
   await page.getByRole("heading", { name: "Alex Jansen" }).waitFor();
 });
 
+/* ---- The whiteboard ---- */
+const board = page.locator("[data-whiteboard]");
+const boardCount = async () => Number(await board.getAttribute("data-items"));
+/** What the board saved in this browser, read straight from IndexedDB. */
+const savedItems = () =>
+  page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("tutorapp-whiteboard");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction("boards").objectStore("boards").getAll();
+          all.onsuccess = () => resolve(all.result.sort((a, b) => b.updatedAt - a.updatedAt)[0]?.items ?? []);
+        };
+      }),
+  );
+let canvasBox;
+// Drawing starts right of x = 200: the toolbar and its colour panel float over the left edge.
+const onBoard = (x, y) => [canvasBox.x + x, canvasBox.y + y];
+
+await step("whiteboard: pen, straight line and text", async () => {
+  await page.goto(`${base}/whiteboard`);
+  await board.waitFor();
+  await page.locator("[data-whiteboard][data-ready]").waitFor();
+  canvasBox = await page.locator("[data-whiteboard] canvas").boundingBox();
+  await page.getByRole("button", { name: "Pen (P)" }).click();
+  await page.mouse.move(...onBoard(300, 250));
+  await page.mouse.down();
+  for (let i = 0; i <= 30; i++) await page.mouse.move(...onBoard(300 + i * 10, 250 + Math.sin(i / 3) * 30));
+  await page.mouse.up();
+  await page.keyboard.press("l");
+  await page.mouse.move(...onBoard(300, 400));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(600, 400), { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("t");
+  await page.mouse.click(...onBoard(300, 120));
+  await page.keyboard.type("Solve x² - 5x + 6 = 0");
+  await page.keyboard.press("Escape");
+  if ((await boardCount()) !== 3) throw new Error(`${await boardCount()} items on the board`);
+  await page.waitForTimeout(800); // the board saves half a second after the last change
+  const kinds = (await savedItems()).map((i) => i.kind).join(",");
+  if (kinds !== "stroke,line,text") throw new Error(`saved ${kinds}`);
+});
+
+await step("whiteboard: paste a picture and turn it", async () => {
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 400;
+    c.height = 200;
+    c.getContext("2d").fillRect(0, 0, 400, 200);
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "worksheet.png", { type: "image/png" }));
+    document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true }));
+  });
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.items === "4");
+  // The pasted picture sits in the middle, selected; its turn handle is 28px above its top edge.
+  const cx = canvasBox.width / 2;
+  const cy = canvasBox.height / 2;
+  await page.mouse.move(...onBoard(cx, cy - 100 - 28));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(cx + 200, cy), { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(700);
+  const picture = (await savedItems()).find((i) => i.kind === "image");
+  if (!picture || Math.abs(picture.r - Math.PI / 2) > 0.1) throw new Error(`picture turned to ${picture?.r}`);
+  return `turned ${Math.round((picture.r * 180) / Math.PI)} degrees`;
+});
+
+await step("whiteboard: the eraser cuts through ink", async () => {
+  await page.keyboard.press("e");
+  await page.mouse.move(...onBoard(450, 200));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(450, 300), { steps: 8 });
+  await page.mouse.up();
+  if ((await boardCount()) !== 5) throw new Error(`${await boardCount()} items after erasing`);
+});
+
+await step("whiteboard: select by dragging a box, delete, undo", async () => {
+  await page.keyboard.press("v");
+  await page.mouse.move(...onBoard(200, 80));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(canvasBox.width - 20, canvasBox.height - 20), { steps: 5 });
+  await page.mouse.up();
+  if ((await board.getAttribute("data-selected")) !== "5") throw new Error(`${await board.getAttribute("data-selected")} selected`);
+  await page.keyboard.press("Delete");
+  if ((await boardCount()) !== 0) throw new Error("delete left items");
+  await page.keyboard.press("Control+z");
+  if ((await boardCount()) !== 5) throw new Error("undo did not bring them back");
+});
+
+await step("whiteboard: kept after a reload", async () => {
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.locator("[data-whiteboard][data-ready]").waitFor();
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.items === "5", null, { timeout: 10000 });
+});
+
+await step("whiteboard: send to a student's materials", async () => {
+  await page.getByRole("button", { name: /^Send/ }).click();
+  await page.getByRole("dialog").getByLabel("Student", { exact: true }).selectOption({ label: "Alex Jansen" });
+  await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
+  await toast("Sent to Alex Jansen's materials");
+  await page.goto(`${studentUrl}&tab=materials`);
+  await page.getByRole("link", { name: /^Board 1 .*\.png$/ }).first().waitFor({ timeout: 15000 });
+});
+
 await step("student calendar feed", async () => {
   const token = studentPageUrl.split("/s/")[1];
   const response = await studentSide.request.get(`${base}/cal/${token}.ics`);
