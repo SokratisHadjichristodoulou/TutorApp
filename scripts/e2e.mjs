@@ -6,6 +6,12 @@ import { execFileSync } from "node:child_process";
 
 config({ path: ".env.local", quiet: true });
 const base = process.env.SHOTS_BASE_URL ?? "http://localhost:3000";
+// This run makes a few hundred server-rendered requests in two minutes. Against the live site on
+// Cloudflare's free plan that uses up the CPU allowance and the site starts answering 503.
+if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base) && !process.env.E2E_ALLOW_REMOTE) {
+  console.error(`Refusing to run against ${base}. Use a local server (npm run dev, or npm run cf:preview on :8787), or set E2E_ALLOW_REMOTE=1.`);
+  process.exit(2);
+}
 const results = [];
 const check = (name, pass, detail = "") => {
   results.push({ name, pass });
