@@ -121,6 +121,21 @@ export function fmtDayShort(day: string, today?: string): string {
   }).format(dayToUtcNoon(day));
 }
 
+/**
+ * "14 Nov" (adds the year when it is not the current one). For columns of dates, where the
+ * weekday is noise. Stripping the weekday off `fmtDayShort` does not work: with a year the
+ * format gains a comma ("Sat, 14 Nov 2025").
+ */
+export function fmtDate(day: string, today?: string): string {
+  const sameYear = !today || today.slice(0, 4) === day.slice(0, 4);
+  return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(dayToUtcNoon(day));
+}
+
 /** "Today", "Tomorrow", "Yesterday", otherwise "Sat 14 Nov". */
 export function fmtDayRelative(day: string, today: string): string {
   if (day === today) return "Today";

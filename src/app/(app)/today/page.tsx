@@ -8,7 +8,7 @@ import { EmptyState, PageHeader, PageSkeleton, Panel } from "@/components/ui/lay
 import { DateStamp, Stamped } from "@/components/ui/stamps";
 import { StudentAvatar, StudentDot } from "@/components/ui/student";
 import { NewLessonButton, RemindButton } from "@/components/workspace/buttons";
-import { LessonMenu, LessonRow, QuickDoneButton } from "@/components/workspace/lesson-row";
+import { LessonMenu, LessonRow, QuickDoneButton, ToLogStamp } from "@/components/workspace/lesson-row";
 import { Workspace } from "@/components/workspace/workspace";
 import {
   ledgersByStudent,
@@ -112,9 +112,14 @@ async function Today() {
                   <div className="flex min-w-0 flex-1 basis-64 items-center gap-4">
                     <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
                     <div className="min-w-0">
-                      <p className="flex items-center gap-2 text-title font-bold">
+                      {/* The one lesson this panel is about: its name gets two lines before it is cut. */}
+                      <p className="flex items-baseline gap-2 text-title font-bold">
                         <StudentDot hue={next.studentHue} />
-                        <Link href={`/students/${next.studentId}`} className="truncate hover:underline">
+                        <Link
+                          href={`/students/${next.studentId}`}
+                          dir="auto"
+                          className="line-clamp-2 text-left hover:underline"
+                        >
                           {next.studentName}
                         </Link>
                       </p>
@@ -125,7 +130,11 @@ async function Today() {
                           <span className="font-semibold text-upcoming"> · {countdown}</span>
                         ) : null}
                       </p>
-                      {next.topic ? <p className="mt-1 line-clamp-2 text-ink-2">{next.topic}</p> : null}
+                      {next.topic ? (
+                        <p dir="auto" className="mt-1 line-clamp-2 text-left text-ink-2">
+                          {next.topic}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -199,11 +208,13 @@ async function Today() {
                         key={lesson.id}
                         className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
                       >
-                        <DateStamp parts={stampParts(lesson.startsAt, tz)} tone="tolog" />
+                        <ToLogStamp lessonId={lesson.id} parts={stampParts(lesson.startsAt, tz)} />
                         <div className="min-w-0 flex-1">
                           <p className="flex items-center gap-2 font-semibold">
                             <StudentDot hue={lesson.studentHue} />
-                            <span className="truncate">{lesson.studentName}</span>
+                            <span dir="auto" className="truncate">
+                              {lesson.studentName}
+                            </span>
                           </p>
                           <p className="text-ink-2 tabular-nums">
                             {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
@@ -254,7 +265,8 @@ async function Today() {
                       <div className="min-w-0 flex-1">
                         <Link
                           href={`/students/${student.id}?tab=payments`}
-                          className="block truncate font-semibold hover:underline"
+                          dir="auto"
+                          className="block truncate text-left font-semibold hover:underline"
                         >
                           {student.name}
                         </Link>

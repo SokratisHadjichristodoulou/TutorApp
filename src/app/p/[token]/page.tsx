@@ -18,6 +18,7 @@ import { firstName } from "@/lib/share";
 import {
   dayKey,
   fmtCountdown,
+  fmtDate,
   fmtDayLong,
   fmtDayShort,
   fmtTimeRange,
@@ -274,7 +275,7 @@ async function Family({ params }: Pick<PageProps<"/p/[token]">, "params">) {
                   item.fromFamily ? "Sent by you" : null,
                   item.kind === "file" ? fileKind(item.fileName, item.mimeType) : item.kind === "link" ? "Link" : "Note",
                   item.kind === "file" ? readableSize(item.sizeBytes) : null,
-                  fmtDayShort(dayKey(item.createdAt, tz), today).replace(/^\w+ /, ""),
+                  fmtDate(dayKey(item.createdAt, tz), today),
                 ]
                   .filter(Boolean)
                   .join(" · ");
@@ -299,7 +300,7 @@ async function Family({ params }: Pick<PageProps<"/p/[token]">, "params">) {
                           href={`/p/${token}/files/${item.id}?download=1`}
                           aria-label={`Download ${item.title}`}
                           title="Download"
-                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-[background-color,color,scale] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.94]"
+                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-[background-color,color,scale] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.95]"
                         >
                           <Download className="size-5" aria-hidden="true" />
                         </a>

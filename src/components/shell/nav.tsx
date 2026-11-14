@@ -32,7 +32,7 @@ export function RailNav() {
             href={href}
             aria-current={current ? "page" : undefined}
             className={clsx(
-              "flex h-10 items-center gap-3 rounded-control px-3 font-semibold transition-[background-color,color] duration-150 ease-out focus-visible:outline-rail-ink",
+              "flex h-10 items-center gap-3 rounded-control px-3 font-semibold select-none [-webkit-touch-callout:none] focus-visible:outline-rail-ink",
               current
                 ? "bg-rail-active text-rail-ink"
                 : "text-rail-ink-2 hover:bg-rail-hover hover:text-rail-ink",
@@ -64,13 +64,14 @@ export function TabBar() {
                 href={href}
                 aria-current={current ? "page" : undefined}
                 className={clsx(
-                  "flex h-16 flex-col items-center justify-center gap-1 text-meta font-semibold transition-[color,scale] duration-150 ease-out active:scale-[0.96]",
+                  // A long press on a tab must not select its label or open the link preview.
+                  "flex h-16 flex-col items-center justify-center gap-1 text-meta font-semibold select-none [-webkit-touch-callout:none] transition-[scale] duration-150 ease-out active:scale-[0.96]",
                   current ? "text-primary" : "text-ink-3",
                 )}
               >
                 <span
                   className={clsx(
-                    "flex h-7 w-14 items-center justify-center rounded-full transition-[background-color] duration-150 ease-out",
+                    "flex h-7 w-14 items-center justify-center rounded-full",
                     current && "bg-done-soft",
                   )}
                 >
@@ -109,7 +110,7 @@ export function AccountMenu({
         </span>
         {compact ? null : (
           <span className="min-w-0">
-            <span className="block truncate font-semibold text-rail-ink">{name}</span>
+            <span dir="auto" className="block truncate text-left font-semibold text-rail-ink">{name}</span>
             <span className="block truncate text-meta text-rail-ink-2">{email}</span>
           </span>
         )}
