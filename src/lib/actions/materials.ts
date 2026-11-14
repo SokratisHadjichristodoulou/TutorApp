@@ -1,20 +1,21 @@
 "use server";
 
-import { and, count, eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { lessons, materials, students } from "@/lib/db/schema";
 import { requireTutor } from "@/lib/session";
 import {
   MAX_FILE_BYTES,
   cleanFileName,
-  deleteObject,
+  deleteObjects,
   keyBelongsTo,
   newStorageKey,
   objectInfo,
   signUpload,
 } from "@/lib/storage";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { maybe, must } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
+import { isToken, isUuid } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
 
@@ -28,24 +29,16 @@ const uploadInput = z.object({
 const MAX_FAMILY_FILES = 200;
 
 async function ownStudent(tutorId: string, studentId: string) {
-  const [student] = await db
-    .select({ id: students.id })
-    .from(students)
-    .where(and(eq(students.id, studentId), eq(students.tutorId, tutorId)))
-    .limit(1);
-  return student;
-}
-
-async function ownLesson(tutorId: string, studentId: string, lessonId: string | null) {
-  if (!lessonId) return null;
-  const [lesson] = await db
-    .select({ id: lessons.id })
-    .from(lessons)
-    .where(
-      and(eq(lessons.id, lessonId), eq(lessons.tutorId, tutorId), eq(lessons.studentId, studentId)),
-    )
-    .limit(1);
-  return lesson?.id ?? null;
+  if (!isUuid(studentId)) return null;
+  const supabase = await createClient();
+  return maybe(
+    await supabase
+      .from("students")
+      .select("id")
+      .eq("id", studentId)
+      .eq("tutor_id", tutorId)
+      .maybeSingle(),
+  );
 }
 
 /** Step 1 of an upload: get a short-lived URL the browser can send the file to. */
@@ -64,7 +57,7 @@ export async function startUpload(input: {
 
   const contentType = parsed.data.contentType || "application/octet-stream";
   const key = newStorageKey(tutor.userId, parsed.data.studentId, parsed.data.fileName);
-  const url = await signUpload(key, contentType, parsed.data.size);
+  const url = await signUpload(key);
   return ok({ url, key, contentType });
 }
 
@@ -74,10 +67,9 @@ export async function finishUpload(input: {
   key: string;
   fileName: string;
   contentType: string;
-  lessonId?: string | null;
 }): Promise<ActionResult> {
   const tutor = await requireTutor();
-  if (!keyBelongsTo(input.key, tutor.userId, input.studentId))
+  if (typeof input.key !== "string" || !keyBelongsTo(input.key, tutor.userId, input.studentId))
     return fail("That upload doesn't belong to this student.");
   if (!(await ownStudent(tutor.userId, input.studentId)))
     return fail("That student no longer exists.");
@@ -86,22 +78,24 @@ export async function finishUpload(input: {
   const stored = await objectInfo(input.key);
   if (!stored) return fail("The upload didn't finish. Try again.");
   if (stored.size > MAX_FILE_BYTES) {
-    await deleteObject(input.key);
+    await deleteObjects([input.key]);
     return fail("Files can be up to 25 MB.");
   }
 
-  const fileName = cleanFileName(input.fileName);
-  await db.insert(materials).values({
-    tutorId: tutor.userId,
-    studentId: input.studentId,
-    lessonId: await ownLesson(tutor.userId, input.studentId, input.lessonId ?? null),
+  const fileName = cleanFileName(String(input.fileName ?? ""));
+  const supabase = await createClient();
+  const { error } = await supabase.from("materials").insert({
+    tutor_id: tutor.userId,
+    student_id: input.studentId,
     kind: "file",
     title: fileName,
-    storageKey: input.key,
-    fileName,
-    mimeType: stored.contentType,
-    sizeBytes: stored.size,
+    storage_key: input.key,
+    file_name: fileName,
+    mime_type: stored.contentType,
+    size_bytes: stored.size,
   });
+  // 23505: this object was already recorded (a double submit). Nothing more to do.
+  if (error && error.code !== "23505") throw new Error(error.message);
   refresh();
   return done();
 }
@@ -125,13 +119,19 @@ export async function addLink(form: FormData): Promise<ActionResult> {
   if (!(await ownStudent(tutor.userId, parsed.data.studentId)))
     return fail("That student no longer exists.");
 
-  await db.insert(materials).values({
-    tutorId: tutor.userId,
-    studentId: parsed.data.studentId,
-    kind: "link",
-    title: parsed.data.title || new URL(url).hostname.replace(/^www\./, ""),
-    url,
-  });
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("materials")
+      .insert({
+        tutor_id: tutor.userId,
+        student_id: parsed.data.studentId,
+        kind: "link",
+        title: parsed.data.title || new URL(url).hostname.replace(/^www\./, ""),
+        url,
+      })
+      .select("id"),
+  );
   refresh();
   return done();
 }
@@ -153,62 +153,91 @@ export async function addNote(form: FormData): Promise<ActionResult> {
   if (!(await ownStudent(tutor.userId, parsed.data.studentId)))
     return fail("That student no longer exists.");
 
-  await db.insert(materials).values({
-    tutorId: tutor.userId,
-    studentId: parsed.data.studentId,
-    kind: "note",
-    title: parsed.data.title,
-    body: parsed.data.body,
-  });
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("materials")
+      .insert({
+        tutor_id: tutor.userId,
+        student_id: parsed.data.studentId,
+        kind: "note",
+        title: parsed.data.title,
+        body: parsed.data.body,
+      })
+      .select("id"),
+  );
   refresh();
   return done();
 }
 
 export async function setMaterialShared(id: string, shared: boolean): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db
-    .update(materials)
-    .set({ shared })
-    .where(and(eq(materials.id, id), eq(materials.tutorId, tutor.userId)));
+  if (!isUuid(id)) return fail("That item no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("materials")
+      .update({ shared: Boolean(shared) })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }
 
 export async function renameMaterial(id: string, title: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  const clean = title.trim().slice(0, 160);
+  if (!isUuid(id)) return fail("That item no longer exists.");
+  const clean = String(title ?? "").trim().slice(0, 160);
   if (!clean) return fail("Give it a name.");
-  await db
-    .update(materials)
-    .set({ title: clean })
-    .where(and(eq(materials.id, id), eq(materials.tutorId, tutor.userId)));
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("materials")
+      .update({ title: clean })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }
 
 export async function deleteMaterial(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  const [removed] = await db
-    .delete(materials)
-    .where(and(eq(materials.id, id), eq(materials.tutorId, tutor.userId)))
-    .returning({ key: materials.storageKey });
-  if (removed?.key) await deleteObject(removed.key).catch(() => undefined);
+  if (!isUuid(id)) return fail("That item no longer exists.");
+  const supabase = await createClient();
+  const removed = must(
+    await supabase
+      .from("materials")
+      .delete()
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("storage_key"),
+  );
+  const keys = removed.map((r) => r.storage_key).filter((k): k is string => Boolean(k));
+  await deleteObjects(keys).catch(() => undefined);
   refresh();
   return done();
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Family uploads. No account: the secret in the family link is the permission.               */
+/* Family uploads. No account: the secret in the family link is the permission, so these use   */
+/* the service role and must stay scoped to the one student that link belongs to.              */
 /* ------------------------------------------------------------------------------------------ */
 
 async function studentByToken(token: string) {
-  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
-  const [student] = await db
-    .select({ id: students.id, tutorId: students.tutorId, archivedAt: students.archivedAt })
-    .from(students)
-    .where(eq(students.portalToken, token))
-    .limit(1);
-  return student && !student.archivedAt ? student : null;
+  if (typeof token !== "string" || !isToken(token)) return null;
+  const admin = createAdminClient();
+  const student = maybe(
+    await admin
+      .from("students")
+      .select("id, tutor_id, archived_at")
+      .eq("portal_token", token)
+      .maybeSingle(),
+  );
+  return student && !student.archived_at ? student : null;
 }
 
 export async function startFamilyUpload(input: {
@@ -224,16 +253,18 @@ export async function startFamilyUpload(input: {
   if (!Number.isInteger(input.size) || input.size <= 0) return fail("That file is empty.");
   if (input.size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
 
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(materials)
-    .where(and(eq(materials.studentId, student.id), eq(materials.fromFamily, true)));
-  if (total >= MAX_FAMILY_FILES)
+  const admin = createAdminClient();
+  const { count } = await admin
+    .from("materials")
+    .select("id", { count: "exact", head: true })
+    .eq("student_id", student.id)
+    .eq("from_family", true);
+  if ((count ?? 0) >= MAX_FAMILY_FILES)
     return fail("This page has reached its upload limit. Ask your tutor to clear some files.");
 
-  const contentType = (input.contentType || "application/octet-stream").slice(0, 200);
-  const key = newStorageKey(student.tutorId, student.id, input.fileName);
-  const url = await signUpload(key, contentType, input.size);
+  const contentType = (String(input.contentType ?? "") || "application/octet-stream").slice(0, 200);
+  const key = newStorageKey(student.tutor_id, student.id, input.fileName);
+  const url = await signUpload(key);
   return ok({ url, key, contentType });
 }
 
@@ -245,36 +276,30 @@ export async function finishFamilyUpload(input: {
 }): Promise<ActionResult> {
   const student = await studentByToken(input.token);
   if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
-  if (!keyBelongsTo(input.key, student.tutorId, student.id))
+  if (typeof input.key !== "string" || !keyBelongsTo(input.key, student.tutor_id, student.id))
     return fail("That upload doesn't belong to this page.");
 
   const stored = await objectInfo(input.key);
   if (!stored) return fail("The upload didn't finish. Try again.");
   if (stored.size > MAX_FILE_BYTES) {
-    await deleteObject(input.key);
+    await deleteObjects([input.key]);
     return fail("Files can be up to 25 MB.");
   }
 
-  // The same object must not be recorded twice.
-  const [existing] = await db
-    .select({ id: materials.id })
-    .from(materials)
-    .where(eq(materials.storageKey, input.key))
-    .limit(1);
-  if (existing) return done();
-
-  const fileName = cleanFileName(input.fileName);
-  await db.insert(materials).values({
-    tutorId: student.tutorId,
-    studentId: student.id,
+  const fileName = cleanFileName(String(input.fileName ?? ""));
+  const admin = createAdminClient();
+  const { error } = await admin.from("materials").insert({
+    tutor_id: student.tutor_id,
+    student_id: student.id,
     kind: "file",
     title: fileName,
-    storageKey: input.key,
-    fileName,
-    mimeType: stored.contentType,
-    sizeBytes: stored.size,
-    fromFamily: true,
+    storage_key: input.key,
+    file_name: fileName,
+    mime_type: stored.contentType,
+    size_bytes: stored.size,
+    from_family: true,
   });
+  if (error && error.code !== "23505") throw new Error(error.message);
   refresh();
   return done();
 }

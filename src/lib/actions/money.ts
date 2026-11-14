@@ -1,13 +1,13 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { students, transactions } from "@/lib/db/schema";
 import { parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
+import { maybe, must } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
 import { isValidDay } from "@/lib/time";
+import { isUuid } from "@/lib/tokens";
 import { done, fail, type ActionResult } from "./result";
 
 const moneyInput = z.object({
@@ -37,31 +37,47 @@ export async function addTransaction(form: FormData): Promise<ActionResult> {
   if (amountCents === null || amountCents <= 0)
     return fail("Enter the amount as a number above zero, like 90 or 90.50.");
 
-  const [student] = await db
-    .select({ id: students.id })
-    .from(students)
-    .where(and(eq(students.id, input.studentId), eq(students.tutorId, tutor.userId)))
-    .limit(1);
+  const supabase = await createClient();
+  const student = maybe(
+    await supabase
+      .from("students")
+      .select("id")
+      .eq("id", input.studentId)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   if (!student) return fail("That student no longer exists.");
 
-  await db.insert(transactions).values({
-    tutorId: tutor.userId,
-    studentId: student.id,
-    kind: input.kind,
-    amountCents,
-    occurredOn: input.day,
-    method: input.kind === "payment" ? input.method || null : null,
-    note: input.note || null,
-  });
+  must(
+    await supabase
+      .from("transactions")
+      .insert({
+        tutor_id: tutor.userId,
+        student_id: student.id,
+        kind: input.kind,
+        amount_cents: amountCents,
+        occurred_on: input.day,
+        method: input.kind === "payment" ? input.method || null : null,
+        note: input.note || null,
+      })
+      .select("id"),
+  );
   refresh();
   return done();
 }
 
 export async function deleteTransaction(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db
-    .delete(transactions)
-    .where(and(eq(transactions.id, id), eq(transactions.tutorId, tutor.userId)));
+  if (!isUuid(id)) return fail("That entry no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }

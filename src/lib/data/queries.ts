@@ -1,148 +1,184 @@
 import "server-only";
-import { and, asc, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { cache } from "react";
 import {
-  lessons,
-  materials,
-  students,
-  transactions,
-  tutors,
+  toLesson,
+  toMaterial,
+  toStudent,
+  toTransaction,
+  toTutor,
   type Lesson,
+  type Material,
   type Student,
+  type Transaction,
 } from "@/lib/db/schema";
 import { buildLedger, type Ledger } from "@/lib/ledger";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { maybe, must, selectAll } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
+import { isToken } from "@/lib/tokens";
 
 export type LessonRow = Lesson & { studentName: string; studentHue: number };
 
-const lessonWithStudent = {
-  lesson: lessons,
-  studentName: students.name,
-  studentHue: students.hue,
-};
+/** One client per request; it acts as the signed-in tutor, so row level security applies. */
+const db = cache(createClient);
 
-function flatten(rows: { lesson: Lesson; studentName: string; studentHue: number }[]): LessonRow[] {
-  return rows.map((r) => ({ ...r.lesson, studentName: r.studentName, studentHue: r.studentHue }));
+/** Names and colours for every student of this tutor, archived ones included. */
+const studentIndex = cache(async (tutorId: string) => {
+  const supabase = await db();
+  const rows = must(
+    await supabase.from("students").select("id, name, hue").eq("tutor_id", tutorId),
+  );
+  return new Map(rows.map((s) => [s.id, s]));
+});
+
+async function withStudents(tutorId: string, lessons: Lesson[]): Promise<LessonRow[]> {
+  const index = await studentIndex(tutorId);
+  return lessons.map((lesson) => ({
+    ...lesson,
+    studentName: index.get(lesson.studentId)?.name ?? "Student",
+    studentHue: index.get(lesson.studentId)?.hue ?? 0,
+  }));
 }
 
 export async function listStudents(tutorId: string, includeArchived = false): Promise<Student[]> {
-  return db
-    .select()
-    .from(students)
-    .where(
-      includeArchived
-        ? eq(students.tutorId, tutorId)
-        : and(eq(students.tutorId, tutorId), isNull(students.archivedAt)),
-    )
-    .orderBy(asc(students.name));
+  const supabase = await db();
+  let query = supabase.from("students").select("*").eq("tutor_id", tutorId).order("name");
+  if (!includeArchived) query = query.is("archived_at", null);
+  return must(await query).map(toStudent);
 }
 
 export async function getStudent(tutorId: string, id: string): Promise<Student | undefined> {
-  const [row] = await db
-    .select()
-    .from(students)
-    .where(and(eq(students.tutorId, tutorId), eq(students.id, id)))
-    .limit(1);
-  return row;
+  const supabase = await db();
+  const row = maybe(
+    await supabase.from("students").select("*").eq("tutor_id", tutorId).eq("id", id).maybeSingle(),
+  );
+  return row ? toStudent(row) : undefined;
 }
 
 /** Lessons whose start falls in [from, to), oldest first. */
 export async function lessonsBetween(tutorId: string, from: Date, to: Date): Promise<LessonRow[]> {
-  const rows = await db
-    .select(lessonWithStudent)
-    .from(lessons)
-    .innerJoin(students, eq(lessons.studentId, students.id))
-    .where(and(eq(lessons.tutorId, tutorId), gte(lessons.startsAt, from), lt(lessons.startsAt, to)))
-    .orderBy(asc(lessons.startsAt));
-  return flatten(rows);
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("lessons")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .gte("starts_at", from.toISOString())
+      .lt("starts_at", to.toISOString())
+      .order("starts_at"),
+  );
+  return withStudents(tutorId, rows.map(toLesson));
 }
 
 /** Lessons that have ended but were never logged, oldest first. */
 export async function lessonsToLog(tutorId: string, now: Date): Promise<LessonRow[]> {
-  const rows = await db
-    .select(lessonWithStudent)
-    .from(lessons)
-    .innerJoin(students, eq(lessons.studentId, students.id))
-    .where(
-      and(
-        eq(lessons.tutorId, tutorId),
-        eq(lessons.status, "scheduled"),
-        sql`${lessons.startsAt} + (${lessons.minutes} * interval '1 minute') <= ${now.toISOString()}::timestamptz`,
-      ),
-    )
-    .orderBy(asc(lessons.startsAt))
-    .limit(50);
-  return flatten(rows);
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("lessons")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("status", "scheduled")
+      .lte("ends_at", now.toISOString())
+      .order("starts_at")
+      .limit(50),
+  );
+  return withStudents(tutorId, rows.map(toLesson));
 }
 
 /** The lesson happening now or the next one to start. */
 export async function nextLesson(tutorId: string, now: Date): Promise<LessonRow | undefined> {
-  const rows = await db
-    .select(lessonWithStudent)
-    .from(lessons)
-    .innerJoin(students, eq(lessons.studentId, students.id))
-    .where(
-      and(
-        eq(lessons.tutorId, tutorId),
-        eq(lessons.status, "scheduled"),
-        sql`${lessons.startsAt} + (${lessons.minutes} * interval '1 minute') > ${now.toISOString()}::timestamptz`,
-      ),
-    )
-    .orderBy(asc(lessons.startsAt))
-    .limit(1);
-  return flatten(rows)[0];
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("lessons")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("status", "scheduled")
+      .gt("ends_at", now.toISOString())
+      .order("starts_at")
+      .limit(1),
+  );
+  return (await withStudents(tutorId, rows.map(toLesson)))[0];
 }
 
 export async function studentLessons(tutorId: string, studentId: string): Promise<Lesson[]> {
-  return db
-    .select()
-    .from(lessons)
-    .where(and(eq(lessons.tutorId, tutorId), eq(lessons.studentId, studentId)))
-    .orderBy(desc(lessons.startsAt));
+  const supabase = await db();
+  const rows = await selectAll((from, to) =>
+    supabase
+      .from("lessons")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("student_id", studentId)
+      .order("starts_at", { ascending: false })
+      .range(from, to),
+  );
+  return rows.map(toLesson);
 }
 
-export async function studentMaterials(tutorId: string, studentId: string) {
-  return db
-    .select()
-    .from(materials)
-    .where(and(eq(materials.tutorId, tutorId), eq(materials.studentId, studentId)))
-    .orderBy(desc(materials.createdAt));
+export async function studentMaterials(tutorId: string, studentId: string): Promise<Material[]> {
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("materials")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false }),
+  );
+  return rows.map(toMaterial);
 }
 
-export async function studentTransactions(tutorId: string, studentId: string) {
-  return db
-    .select()
-    .from(transactions)
-    .where(and(eq(transactions.tutorId, tutorId), eq(transactions.studentId, studentId)))
-    .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt));
+export async function studentTransactions(tutorId: string, studentId: string): Promise<Transaction[]> {
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("transactions")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("student_id", studentId)
+      .order("occurred_on", { ascending: false })
+      .order("created_at", { ascending: false }),
+  );
+  return rows.map(toTransaction);
 }
 
 /** One ledger per student, built from every lesson that counts and every transaction. */
 export async function ledgersByStudent(tutorId: string): Promise<Map<string, Ledger>> {
+  const supabase = await db();
   const [billed, txs] = await Promise.all([
-    db
-      .select({
-        id: lessons.id,
-        studentId: lessons.studentId,
-        startsAt: lessons.startsAt,
-        minutes: lessons.minutes,
-        status: lessons.status,
-        priceCents: lessons.priceCents,
-        charged: lessons.charged,
-        topic: lessons.topic,
-      })
-      .from(lessons)
-      .where(and(eq(lessons.tutorId, tutorId), eq(lessons.charged, true))),
-    db.select().from(transactions).where(eq(transactions.tutorId, tutorId)),
+    selectAll((from, to) =>
+      supabase
+        .from("lessons")
+        .select("*")
+        .eq("tutor_id", tutorId)
+        .eq("charged", true)
+        .order("starts_at")
+        .range(from, to),
+    ),
+    selectAll((from, to) =>
+      supabase
+        .from("transactions")
+        .select("*")
+        .eq("tutor_id", tutorId)
+        .order("created_at")
+        .range(from, to),
+    ),
   ]);
 
-  const ids = new Set<string>([...billed.map((l) => l.studentId), ...txs.map((t) => t.studentId)]);
+  const lessons = billed.map(toLesson);
+  const transactions = txs.map(toTransaction);
+  const ids = new Set<string>([
+    ...lessons.map((l) => l.studentId),
+    ...transactions.map((t) => t.studentId),
+  ]);
   const result = new Map<string, Ledger>();
   for (const id of ids) {
     result.set(
       id,
       buildLedger(
-        billed.filter((l) => l.studentId === id),
-        txs.filter((t) => t.studentId === id),
+        lessons.filter((l) => l.studentId === id),
+        transactions.filter((t) => t.studentId === id),
       ),
     );
   }
@@ -150,50 +186,71 @@ export async function ledgersByStudent(tutorId: string): Promise<Map<string, Led
 }
 
 export async function recentPayments(tutorId: string, limit = 30) {
-  return db
-    .select({
-      tx: transactions,
-      studentName: students.name,
-      studentHue: students.hue,
-    })
-    .from(transactions)
-    .innerJoin(students, eq(transactions.studentId, students.id))
-    .where(eq(transactions.tutorId, tutorId))
-    .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt))
-    .limit(limit);
+  const supabase = await db();
+  const [rows, index] = await Promise.all([
+    supabase
+      .from("transactions")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .order("occurred_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(limit),
+    studentIndex(tutorId),
+  ]);
+  return must(rows).map((row) => ({
+    tx: toTransaction(row),
+    studentName: index.get(row.student_id)?.name ?? "Student",
+    studentHue: index.get(row.student_id)?.hue ?? 0,
+  }));
 }
 
-/** Everything the family page shows, looked up by the secret in the link. */
+/**
+ * Everything the family page shows, looked up by the secret in the link. There is no signed-in
+ * user here, so this reads with the service role and must only ever return this one student.
+ */
 export async function portalByToken(token: string) {
-  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
-  const [row] = await db
-    .select({ student: students, tutor: tutors })
-    .from(students)
-    .innerJoin(tutors, eq(students.tutorId, tutors.userId))
-    .where(eq(students.portalToken, token))
-    .limit(1);
-  if (!row || row.student.archivedAt) return null;
+  if (!isToken(token)) return null;
+  const admin = createAdminClient();
 
-  const { student, tutor } = row;
+  const studentRow = maybe(
+    await admin.from("students").select("*").eq("portal_token", token).maybeSingle(),
+  );
+  if (!studentRow || studentRow.archived_at) return null;
+  const tutorRow = maybe(
+    await admin.from("tutors").select("*").eq("user_id", studentRow.tutor_id).maybeSingle(),
+  );
+  if (!tutorRow) return null;
+
   const [lessonRows, materialRows, txRows] = await Promise.all([
-    db
-      .select()
-      .from(lessons)
-      .where(eq(lessons.studentId, student.id))
-      .orderBy(desc(lessons.startsAt)),
-    db
-      .select()
-      .from(materials)
-      .where(and(eq(materials.studentId, student.id), eq(materials.shared, true)))
-      .orderBy(desc(materials.createdAt)),
-    db.select().from(transactions).where(eq(transactions.studentId, student.id)),
+    selectAll((from, to) =>
+      admin
+        .from("lessons")
+        .select("*")
+        .eq("student_id", studentRow.id)
+        .order("starts_at", { ascending: false })
+        .range(from, to),
+    ),
+    admin
+      .from("materials")
+      .select("*")
+      .eq("student_id", studentRow.id)
+      .eq("shared", true)
+      .order("created_at", { ascending: false }),
+    selectAll((from, to) =>
+      admin
+        .from("transactions")
+        .select("*")
+        .eq("student_id", studentRow.id)
+        .order("created_at")
+        .range(from, to),
+    ),
   ]);
 
-  return { student, tutor, lessons: lessonRows, materials: materialRows, transactions: txRows };
-}
-
-export async function tutorByCalendarToken(token: string) {
-  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
-  const [tutor] = await db.select().from(tutors).where(eq(tutors.calendarToken, token)).limit(1);
-  return tutor ?? null;
+  return {
+    student: toStudent(studentRow),
+    tutor: toTutor(tutorRow),
+    lessons: lessonRows.map(toLesson),
+    materials: must(materialRows).map(toMaterial),
+    transactions: txRows.map(toTransaction),
+  };
 }
