@@ -60,10 +60,12 @@ async function Student({ params }: Pick<PageProps<"/s/[token]">, "params">) {
   const nextLink = next ? (next.meetingUrl ?? student.meetingUrl ?? tutor.meetingUrl) : null;
   const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
   const joinNow = Boolean(next && nextLink && next.startsAt.getTime() - now.getTime() <= 15 * 60_000);
+  // Only keep the page ticking when a lesson is close; otherwise it is read once and left alone.
+  const lessonSoon = Boolean(next && next.startsAt.getTime() - now.getTime() <= 2 * 3_600_000);
 
   return (
     <>
-      <AutoRefresh />
+      {lessonSoon ? <AutoRefresh /> : null}
       <header className="bg-rail pt-[env(safe-area-inset-top)] text-rail-ink">
         <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
           <p className="flex items-center gap-2 text-rail-ink-2">

@@ -4,8 +4,20 @@
     {
       "name": "tutorapp",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3000
+    },
+    {
+      "name": "tutorapp-worker",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "cf:preview"
+      ],
+      "port": 8787
     }
   ]
 }

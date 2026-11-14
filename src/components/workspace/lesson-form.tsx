@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useState, useTransition, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button, buttonClass } from "@/components/ui/button";

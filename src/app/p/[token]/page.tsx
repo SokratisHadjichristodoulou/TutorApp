@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { LogoMark } from "@/components/logo";
-import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { Statement } from "@/components/students/statement";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
@@ -77,7 +76,6 @@ async function Parent({ params }: Pick<PageProps<"/p/[token]">, "params">) {
 
   return (
     <>
-      <AutoRefresh />
       <header className="bg-rail pt-[env(safe-area-inset-top)] text-rail-ink">
         <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
           <p className="flex items-center gap-2 text-rail-ink-2">

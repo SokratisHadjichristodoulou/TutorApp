@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/link";
 import { Suspense } from "react";
 import { Wordmark } from "@/components/logo";
 import { AccountMenu, RailNav, TabBar } from "@/components/shell/nav";

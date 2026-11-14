@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/link";
 import { Suspense } from "react";
 import { Statement, type StatementLine } from "@/components/students/statement";
 import { EmptyState, PageHeader, PageSkeleton, Panel } from "@/components/ui/layout";

@@ -12,7 +12,7 @@ import {
   User,
   Video,
 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button, IconButton, buttonClass } from "@/components/ui/button";
