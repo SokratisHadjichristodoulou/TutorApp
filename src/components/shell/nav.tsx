@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, ClipboardList, LogOut, Settings, Users, Wallet } from "lucide-react";
+import { CalendarDays, ClipboardList, LogOut, Presentation, Settings, Users, Wallet } from "lucide-react";
 import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuLink, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
@@ -13,6 +13,7 @@ const destinations = [
   { href: "/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/students", label: "Students", icon: Users },
   { href: "/payments", label: "Payments", icon: Wallet },
+  { href: "/whiteboard", label: "Whiteboard", icon: Presentation },
 ];
 
 function isCurrent(pathname: string, href: string) {
@@ -57,7 +58,7 @@ export function TabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <ul className="mx-auto grid max-w-lg grid-cols-4">
+      <ul className="mx-auto grid max-w-lg grid-cols-5">
         {destinations.map(({ href, label, icon: Icon }) => {
           const current = isCurrent(pathname, href);
           return (
