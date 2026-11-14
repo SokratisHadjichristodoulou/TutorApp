@@ -19,7 +19,7 @@ const sofia = Sofia_Sans_Condensed({
 export const metadata: Metadata = {
   title: { default: "TutorApp", template: "%s · TutorApp" },
   description:
-    "Lessons, materials and payments for private tutors, with one page that keeps each family up to date.",
+    "Lessons, materials and payments for private tutors, with a private page for each student and each parent.",
   applicationName: "TutorApp",
   appleWebApp: { capable: true, title: "TutorApp", statusBarStyle: "default" },
   formatDetection: { telephone: false },

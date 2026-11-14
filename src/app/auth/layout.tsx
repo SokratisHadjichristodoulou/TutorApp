@@ -14,7 +14,7 @@ export default function AuthLayout({ children }: LayoutProps<"/auth">) {
         <Wordmark className="text-title" />
         <div>
           <p className="max-w-[18ch] text-display font-bold tracking-[-0.015em]">
-            Log the lesson once. The family already knows.
+            Log the lesson once. The parent already knows.
           </p>
           <p className="mt-4 max-w-[44ch] text-lead text-rail-ink-2">
             Every student gets one private page with the next lesson, what you covered, the
@@ -38,7 +38,7 @@ export default function AuthLayout({ children }: LayoutProps<"/auth">) {
             </figcaption>
           </figure>
         </div>
-        <p className="text-meta text-rail-ink-2">For private tutors and the families they teach.</p>
+        <p className="text-meta text-rail-ink-2">For private tutors, their students and the parents.</p>
       </aside>
       <main className="flex flex-col px-5 py-8 sm:px-10">
         <Wordmark className="text-lead text-primary lg:hidden" />

@@ -6,7 +6,8 @@ import { AddStudentButton } from "@/components/students/student-form";
 import { EmptyState, PageHeader, PageSkeleton } from "@/components/ui/layout";
 import { Stamped } from "@/components/ui/stamps";
 import { StudentAvatar } from "@/components/ui/student";
-import { ledgersByStudent, lessonsBetween, listStudents } from "@/lib/data/queries";
+import { ledgersByStudent, lessonsBetween, listParents, listStudents } from "@/lib/data/queries";
+import { parentOptions } from "@/lib/data/workspace";
 import type { Student } from "@/lib/db/schema";
 import type { Ledger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
@@ -66,8 +67,9 @@ async function Students({ searchParams }: Pick<PageProps<"/students">, "searchPa
   const today = dayKey(now, tutor.timezone);
   const horizon = new Date(now.getTime() + 60 * 86_400_000);
 
-  const [all, ledgers, coming] = await Promise.all([
+  const [all, parents, ledgers, coming] = await Promise.all([
     listStudents(tutor.userId, true),
+    listParents(tutor.userId),
     ledgersByStudent(tutor.userId),
     lessonsBetween(tutor.userId, now, horizon),
   ]);
@@ -87,6 +89,7 @@ async function Students({ searchParams }: Pick<PageProps<"/students">, "searchPa
     currency: tutor.currency,
     rateCents: tutor.rateCents,
     lessonMinutes: tutor.lessonMinutes,
+    parents: parentOptions(parents, all),
   };
 
   return (
@@ -104,8 +107,8 @@ async function Students({ searchParams }: Pick<PageProps<"/students">, "searchPa
       {active.length === 0 ? (
         <div className="rounded-panel border border-line bg-surface">
           <EmptyState title="Add the first student you teach">
-            You'll get a page for them with their lessons, files and payments, and a private link
-            to send to the family.
+            You'll get a page for them with their lessons, files and payments, a private link for
+            the student and one for the parent.
           </EmptyState>
         </div>
       ) : (

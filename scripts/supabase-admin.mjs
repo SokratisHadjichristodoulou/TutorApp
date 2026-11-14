@@ -1,6 +1,7 @@
 // Dev tool: one-off project setup through the Supabase Management API.
 // Reads SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF from .env.supabase.local (git-ignored).
-//   node scripts/supabase-admin.mjs migrate            run every file in supabase/migrations
+//   node scripts/supabase-admin.mjs migrate [name]     run every file in supabase/migrations, or only
+//                                                      those whose file name contains [name]
 //   node scripts/supabase-admin.mjs keys               write the project URL and keys to .env.local
 //   node scripts/supabase-admin.mjs auth <site-url>    set the site URL, redirect URLs and sign-up rules
 //   node scripts/supabase-admin.mjs sql "select 1"     run one statement
@@ -28,7 +29,7 @@ const [command, arg] = process.argv.slice(2);
 
 if (command === "migrate") {
   const dir = "supabase/migrations";
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql") && (!arg || f.includes(arg))).sort()) {
     await sql(readFileSync(join(dir, file), "utf8"));
     console.log(`applied ${file}`);
   }

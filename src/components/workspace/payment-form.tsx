@@ -121,7 +121,7 @@ function PaymentForm({ prefill, onClose }: { prefill: PaymentPrefill; onClose: (
         label={kind === "payment" ? "Note" : "What it is for"}
         htmlFor="pay-note"
         optional={kind === "payment"}
-        hint={kind === "charge" ? "For example a textbook, or a balance carried over. The family sees this." : undefined}
+        hint={kind === "charge" ? "For example a textbook, or a balance carried over. The parent sees this." : undefined}
       >
         <Input id="pay-note" name="note" maxLength={200} autoComplete="off" required={kind === "charge"} />
       </Field>

@@ -5,7 +5,7 @@ import { isToken, isUuid } from "@/lib/tokens";
 
 const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
 
-/** A family opens a shared file. The secret in the link is the permission. */
+/** A student opens a shared file. The secret in the link is the permission. */
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ token: string; id: string }> },
@@ -15,7 +15,7 @@ export async function GET(
 
   const admin = createAdminClient();
   const student = maybe(
-    await admin.from("students").select("id, archived_at").eq("portal_token", token).maybeSingle(),
+    await admin.from("students").select("id, archived_at").eq("student_token", token).maybeSingle(),
   );
   if (!student || student.archived_at) return new Response("Not found", { status: 404 });
 

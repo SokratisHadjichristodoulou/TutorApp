@@ -1,15 +1,23 @@
 # TutorApp
 
-A workspace for private tutors who teach online, and a private page for each family.
+A workspace for private tutors who teach online, with a private page for each student and one for
+each parent.
 
-- **Students**: contact details for the parent, your rate, lesson length and meeting link.
+- **Students**: your rate, lesson length and meeting link, and the parent they belong to. Brothers
+  and sisters share one parent.
 - **Lessons**: one-off or weekly. After a lesson you log what was covered and the homework.
-- **Materials**: files, links and notes per student. Families can send files back.
-- **Payments**: a logged lesson adds its price to the family's balance; a recorded payment clears
-  the oldest lessons first. Reminders are written for you to send by WhatsApp or email.
-- **Family page**: one private link per student showing the next lesson and its Join button, the
-  lesson record, homework, shared files and the balance. No account needed.
-- **Calendar feeds**: tutors and families can subscribe from Google, Apple or Outlook calendars.
+- **Materials**: files, links and notes per student. Students can send files back.
+- **Payments**: a logged lesson adds its price to the parent's balance; a recorded payment clears
+  the oldest lessons first. Reminders are written for you to send by WhatsApp or email, one per
+  parent however many children they have.
+- **Student page** (`/s/<link>`): materials only. The student reviews everything shared with them,
+  filters and searches it, uploads their own work, and sees the homework and the next lesson's
+  Join button. Money never appears.
+- **Parent page** (`/p/<link>`): payments first. One total for all their children, how to pay, each
+  child's statement and lesson record, and ready-made messages to the tutor. No account needed for
+  either page.
+- **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
+  calendars.
 
 ## Stack
 
@@ -121,20 +129,22 @@ the Workers build locally with the same values in `.dev.vars` (git-ignored) and
 ## How it is put together
 
 - `src/app/(app)` holds the tutor's screens (Today, Schedule, Students, Payments, Settings).
-- `src/app/p/[token]` is the family page; `src/app/cal/[token]` serves calendar feeds.
+- `src/app/s/[token]` is the student page and `src/app/p/[token]` the parent page;
+  `src/app/cal/[token]` serves calendar feeds.
 - `src/lib/supabase/server.ts` is the client that acts as the signed-in tutor, so row level
   security applies to everything a tutor does. `src/lib/supabase/admin.ts` is the service-role
-  client, used only where there is no account: family pages, calendar feeds, family uploads and
-  signing storage URLs. Each of those checks the secret in the link first.
+  client, used only where there is no account: student and parent pages, calendar feeds, student
+  uploads and signing storage URLs. Each of those checks the secret in the link first.
 - `src/lib/actions` are the server actions. `src/lib/data/queries.ts` holds the reads.
 - `src/lib/ledger.ts` turns lessons and payments into a balance and decides which lessons are paid.
 - `src/proxy.ts` refreshes the session and requires sign-in everywhere except the sign-in
-  screens, family pages and feeds.
+  screens, student and parent pages and feeds.
 - `PRODUCT.md` and `DESIGN.md` record what the product is for and how it should look.
 
 ## Things worth knowing
 
-- Family links and calendar addresses are secrets. Anyone with the link can open it. A tutor can
-  replace a link at any time, which switches the old one off.
+- Student links, parent links and calendar addresses are secrets. Anyone with the link can open
+  it. A tutor can replace any of them at any time, which switches the old one off. A student's
+  link never opens the money, and a parent's link never opens the files.
 - The app does not send messages or take payments. It writes the message and records the money.
 - One currency and one time zone per tutor.

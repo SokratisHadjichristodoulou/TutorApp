@@ -26,6 +26,7 @@ async function Settings() {
               lessonMinutes: tutor.lessonMinutes,
               meetingUrl: tutor.meetingUrl,
               paymentNote: tutor.paymentNote,
+              phone: tutor.phone,
             }}
           />
         </Panel>

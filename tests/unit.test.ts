@@ -4,7 +4,7 @@ import { buildCalendar } from "@/lib/ics";
 import { buildLedger } from "@/lib/ledger";
 import { safeHttpUrl } from "@/lib/links";
 import { formatMoney, lessonPrice, parseMoney } from "@/lib/money";
-import { reminderMessage, whatsappUrl } from "@/lib/share";
+import { firstNames, inviteMessage, reminderMessage, studentInviteMessage, whatsappUrl } from "@/lib/share";
 import {
   addDays,
   dayBounds,
@@ -129,7 +129,7 @@ test("links are normalised and unsafe ones refused", () => {
 test("messages and message links", () => {
   const text = reminderMessage({
     parentName: "Sofie Jansen",
-    studentName: "Alex Jansen",
+    studentNames: ["Alex Jansen"],
     tutorName: "Maria Rossi",
     amount: "€90.00",
     unpaidLessons: 2,
@@ -137,7 +137,28 @@ test("messages and message links", () => {
     url: "https://example.test/p/abc",
   });
   assert.match(text, /^Hi Sofie,/);
-  assert.match(text, /€90\.00 is outstanding for 2 lessons with Alex/);
+  assert.match(text, /€90\.00 is outstanding for 2 lessons with Alex\./);
+
+  // One parent, several children: one message names them all.
+  assert.equal(firstNames(["Alex Jansen", "Mila Jansen"]), "Alex and Mila");
+  assert.equal(firstNames(["Alex Jansen", "Mila Jansen", "Noa Jansen"]), "Alex, Mila and Noa");
+  const both = reminderMessage({
+    parentName: "Sofie Jansen",
+    studentNames: ["Alex Jansen", "Mila Jansen"],
+    tutorName: "Maria Rossi",
+    amount: "€135.00",
+    unpaidLessons: 3,
+    url: "https://example.test/p/abc",
+  });
+  assert.match(both, /€135\.00 is outstanding for 3 lessons with Alex and Mila\./);
+  assert.match(
+    inviteMessage({ parentName: null, studentNames: ["Alex Jansen", "Mila Jansen"], tutorName: "Maria Rossi", url: "https://example.test/p/abc" }),
+    /^Hi,\n\nHere is your page for Alex and Mila's lessons/,
+  );
+  // The student's invitation never mentions money.
+  const toStudent = studentInviteMessage({ studentName: "Alex Jansen", tutorName: "Maria Rossi", url: "https://example.test/s/abc" });
+  assert.match(toStudent, /^Hi Alex,/);
+  assert.doesNotMatch(toStudent, /paid|due|balance/i);
   assert.equal(whatsappUrl("+31 6 1234 5678", "hi there").startsWith("https://wa.me/31612345678?text=hi%20there"), true);
   assert.equal(whatsappUrl(null, "x"), "https://wa.me/?text=x");
 });

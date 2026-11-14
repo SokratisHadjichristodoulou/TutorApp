@@ -1,7 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 
-/** The public origin of this deployment, for links that leave the app (family pages, emails). */
+/** The public origin of this deployment, for links that leave the app (student and parent pages, emails). */
 export async function appOrigin(): Promise<string> {
   if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
   const h = await headers();

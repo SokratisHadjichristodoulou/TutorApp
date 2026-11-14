@@ -223,8 +223,8 @@ export async function deleteMaterial(id: string): Promise<ActionResult> {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Family uploads. No account: the secret in the family link is the permission, so these use   */
-/* the service role and must stay scoped to the one student that link belongs to.              */
+/* Student uploads. No account: the secret in the student's link is the permission, so these   */
+/* use the service role and must stay scoped to the one student that link belongs to.          */
 /* ------------------------------------------------------------------------------------------ */
 
 async function studentByToken(token: string) {
@@ -234,13 +234,13 @@ async function studentByToken(token: string) {
     await admin
       .from("students")
       .select("id, tutor_id, archived_at")
-      .eq("portal_token", token)
+      .eq("student_token", token)
       .maybeSingle(),
   );
   return student && !student.archived_at ? student : null;
 }
 
-export async function startFamilyUpload(input: {
+export async function startStudentUpload(input: {
   token: string;
   fileName: string;
   size: number;
@@ -268,7 +268,7 @@ export async function startFamilyUpload(input: {
   return ok({ url, key, contentType });
 }
 
-export async function finishFamilyUpload(input: {
+export async function finishStudentUpload(input: {
   token: string;
   key: string;
   fileName: string;

@@ -5,7 +5,7 @@ import type { Database } from "./types";
 
 /**
  * Service-role client: bypasses RLS. Server-only. Used where there is no
- * signed-in tutor to act as (family pages, calendar feeds, family uploads) and
+ * signed-in tutor to act as (student and parent pages, calendar feeds, student uploads) and
  * to sign storage URLs. Every caller must check the secret in the link first
  * and scope its queries to that one student. Never import this from a client
  * component.

@@ -184,7 +184,7 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
 
       {items.length === 0 && uploading.length === 0 ? (
         <EmptyState title="Nothing shared yet">
-          Worksheets, past papers, links and notes you add here appear on the family page. They can
+          Worksheets, past papers, links and notes you add here appear on the student's page. They can
           send files back, like finished homework.
         </EmptyState>
       ) : (
@@ -228,8 +228,8 @@ function MaterialRow({ item }: { item: MaterialItem }) {
           )}
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
             <span className="tabular-nums">{meta}</span>
-            {item.fromFamily ? <Stamped tone="upcoming">From family</Stamped> : null}
-            {!item.shared ? <Stamped tone="quiet">Hidden from family</Stamped> : null}
+            {item.fromFamily ? <Stamped tone="upcoming">From student</Stamped> : null}
+            {!item.shared ? <Stamped tone="quiet">Hidden from student</Stamped> : null}
           </p>
         </div>
         <Menu>
@@ -262,12 +262,12 @@ function MaterialRow({ item }: { item: MaterialItem }) {
                 startTransition(async () => {
                   const result = await setMaterialShared(item.id, !item.shared);
                   if (!result.ok) toast.error(result.error);
-                  else toast.success(item.shared ? "Hidden from the family" : "Now on the family page");
+                  else toast.success(item.shared ? "Hidden from the student" : "Now on the student's page");
                 })
               }
             >
               {item.shared ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-              {item.shared ? "Hide from family" : "Show to family"}
+              {item.shared ? "Hide from student" : "Show to student"}
             </MenuItem>
             <MenuSeparator />
             <MenuItem danger onClick={() => setDeleting(true)}>
@@ -302,7 +302,7 @@ function MaterialRow({ item }: { item: MaterialItem }) {
           })
         }
       >
-        <p>It is removed for you and for the family. This can't be undone.</p>
+        <p>It is removed for you and for the student. This can't be undone.</p>
       </ConfirmDialog>
     </li>
   );
@@ -379,7 +379,7 @@ function AddDialog({
         }
       }}
       title={shown === "link" ? "Add a link" : "Write a note"}
-      description="The family will see it on their page. You can hide it afterwards."
+      description="The student will see it on their page. You can hide it afterwards."
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FormError message={error} />

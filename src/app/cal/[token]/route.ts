@@ -9,9 +9,10 @@ const headers = {
 };
 
 /**
- * A subscribable calendar. The secret is either a tutor's calendar token (all their lessons) or a
- * family link token (that student's lessons). No account is involved, so this reads with the
- * service role and scopes every query to the owner of the secret.
+ * A subscribable calendar. The secret is one of three: a tutor's calendar token (all their
+ * lessons), a parent's link token (the lessons of all their children) or a student's link token
+ * (their own lessons). No account is involved, so this reads with the service role and scopes
+ * every query to the owner of the secret.
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ token: string }> }) {
   const token = (await params).token.replace(/\.ics$/i, "");
@@ -48,31 +49,42 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     return new Response(buildCalendar("Lessons", events), { headers });
   }
 
-  const student = maybe(await admin.from("students").select("*").eq("portal_token", token).maybeSingle());
-  if (!student || student.archived_at) return new Response("Not found", { status: 404 });
+  // A parent's link covers every child of theirs; a student's link covers that student.
+  const parent = maybe(await admin.from("parents").select("id, tutor_id").eq("portal_token", token).maybeSingle());
+  const students = parent
+    ? must(
+        await admin.from("students").select("*").eq("parent_id", parent.id).is("archived_at", null).order("name"),
+      )
+    : must(await admin.from("students").select("*").eq("student_token", token).is("archived_at", null));
+  if (students.length === 0) return new Response("Not found", { status: 404 });
   const owner = maybe(
-    await admin.from("tutors").select("name, meeting_url").eq("user_id", student.tutor_id).maybeSingle(),
+    await admin.from("tutors").select("name, meeting_url").eq("user_id", students[0].tutor_id).maybeSingle(),
   );
   if (!owner) return new Response("Not found", { status: 404 });
 
+  const byId = new Map(students.map((s) => [s.id, s]));
   const lessons = must(
     await admin
       .from("lessons")
       .select("*")
-      .eq("student_id", student.id)
+      .in("student_id", students.map((s) => s.id))
       .gte("starts_at", since)
       .order("starts_at")
       .limit(1000),
   );
-  const events: IcsEvent[] = lessons.map((lesson) => ({
-    uid: lesson.id,
-    start: new Date(lesson.starts_at),
-    minutes: lesson.minutes,
-    title: `${student.name}'s lesson with ${owner.name}`,
-    description: lesson.topic ?? undefined,
-    url: lesson.meeting_url ?? student.meeting_url ?? owner.meeting_url,
-    cancelled: lesson.status === "cancelled",
-    updatedAt: new Date(lesson.updated_at),
-  }));
-  return new Response(buildCalendar(`${student.name}'s lessons`, events), { headers });
+  const events: IcsEvent[] = lessons.map((lesson) => {
+    const student = byId.get(lesson.student_id)!;
+    return {
+      uid: lesson.id,
+      start: new Date(lesson.starts_at),
+      minutes: lesson.minutes,
+      title: `${student.name}'s lesson with ${owner.name}`,
+      description: lesson.topic ?? undefined,
+      url: lesson.meeting_url ?? student.meeting_url ?? owner.meeting_url,
+      cancelled: lesson.status === "cancelled",
+      updatedAt: new Date(lesson.updated_at),
+    };
+  });
+  const title = students.length === 1 ? `${students[0].name}'s lessons` : `Lessons with ${owner.name}`;
+  return new Response(buildCalendar(title, events), { headers });
 }

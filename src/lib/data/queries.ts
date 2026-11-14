@@ -3,11 +3,13 @@ import { cache } from "react";
 import {
   toLesson,
   toMaterial,
+  toParent,
   toStudent,
   toTransaction,
   toTutor,
   type Lesson,
   type Material,
+  type Parent,
   type Student,
   type Transaction,
 } from "@/lib/db/schema";
@@ -53,6 +55,15 @@ export async function getStudent(tutorId: string, id: string): Promise<Student |
     await supabase.from("students").select("*").eq("tutor_id", tutorId).eq("id", id).maybeSingle(),
   );
   return row ? toStudent(row) : undefined;
+}
+
+/** Every parent of this tutor. One parent can have several students. */
+export async function listParents(tutorId: string): Promise<Parent[]> {
+  const supabase = await db();
+  const rows = must(
+    await supabase.from("parents").select("*").eq("tutor_id", tutorId).order("created_at"),
+  );
+  return rows.map(toParent);
 }
 
 /** Lessons whose start falls in [from, to), oldest first. */
@@ -205,15 +216,16 @@ export async function recentPayments(tutorId: string, limit = 30) {
 }
 
 /**
- * Everything the family page shows, looked up by the secret in the link. There is no signed-in
- * user here, so this reads with the service role and must only ever return this one student.
+ * What the student's own page shows: materials, homework and the next lesson. Looked up by the
+ * secret in the link. There is no signed-in user here, so this reads with the service role and
+ * must only ever return this one student. Money never appears on this page.
  */
-export async function portalByToken(token: string) {
+export async function studentPageByToken(token: string) {
   if (!isToken(token)) return null;
   const admin = createAdminClient();
 
   const studentRow = maybe(
-    await admin.from("students").select("*").eq("portal_token", token).maybeSingle(),
+    await admin.from("students").select("*").eq("student_token", token).maybeSingle(),
   );
   if (!studentRow || studentRow.archived_at) return null;
   const tutorRow = maybe(
@@ -221,36 +233,95 @@ export async function portalByToken(token: string) {
   );
   if (!tutorRow) return null;
 
-  const [lessonRows, materialRows, txRows] = await Promise.all([
-    selectAll((from, to) =>
-      admin
-        .from("lessons")
-        .select("*")
-        .eq("student_id", studentRow.id)
-        .order("starts_at", { ascending: false })
-        .range(from, to),
-    ),
+  const nowIso = new Date().toISOString();
+  const [materialRows, nextRows, homeworkRows] = await Promise.all([
     admin
       .from("materials")
       .select("*")
       .eq("student_id", studentRow.id)
       .eq("shared", true)
-      .order("created_at", { ascending: false }),
-    selectAll((from, to) =>
-      admin
-        .from("transactions")
-        .select("*")
-        .eq("student_id", studentRow.id)
-        .order("created_at")
-        .range(from, to),
-    ),
+      .order("created_at", { ascending: false })
+      .limit(500),
+    admin
+      .from("lessons")
+      .select("*")
+      .eq("student_id", studentRow.id)
+      .eq("status", "scheduled")
+      .gt("ends_at", nowIso)
+      .order("starts_at")
+      .limit(1),
+    admin
+      .from("lessons")
+      .select("*")
+      .eq("student_id", studentRow.id)
+      .eq("status", "completed")
+      .not("homework", "is", null)
+      .order("starts_at", { ascending: false })
+      .limit(1),
   ]);
 
   return {
     student: toStudent(studentRow),
     tutor: toTutor(tutorRow),
-    lessons: lessonRows.map(toLesson),
     materials: must(materialRows).map(toMaterial),
-    transactions: txRows.map(toTransaction),
+    nextLesson: must(nextRows).map(toLesson)[0] ?? null,
+    homeworkLesson: must(homeworkRows).map(toLesson)[0] ?? null,
   };
+}
+
+/**
+ * What the parent's page shows: the balance and lesson record of each of their children.
+ * Looked up by the secret in the link; reads with the service role and must only ever return
+ * this one parent's students.
+ */
+export async function parentPageByToken(token: string) {
+  if (!isToken(token)) return null;
+  const admin = createAdminClient();
+
+  const parentRow = maybe(
+    await admin.from("parents").select("*").eq("portal_token", token).maybeSingle(),
+  );
+  if (!parentRow) return null;
+  const [tutorRow, studentRows] = await Promise.all([
+    admin.from("tutors").select("*").eq("user_id", parentRow.tutor_id).maybeSingle(),
+    admin
+      .from("students")
+      .select("*")
+      .eq("parent_id", parentRow.id)
+      .is("archived_at", null)
+      .order("name"),
+  ]);
+  const tutor = maybe(tutorRow);
+  const students = must(studentRows);
+  if (!tutor || students.length === 0) return null;
+
+  const children = await Promise.all(
+    students.map(async (studentRow) => {
+      const [lessonRows, txRows] = await Promise.all([
+        selectAll((from, to) =>
+          admin
+            .from("lessons")
+            .select("*")
+            .eq("student_id", studentRow.id)
+            .order("starts_at", { ascending: false })
+            .range(from, to),
+        ),
+        selectAll((from, to) =>
+          admin
+            .from("transactions")
+            .select("*")
+            .eq("student_id", studentRow.id)
+            .order("created_at")
+            .range(from, to),
+        ),
+      ]);
+      return {
+        student: toStudent(studentRow),
+        lessons: lessonRows.map(toLesson),
+        transactions: txRows.map(toTransaction),
+      };
+    }),
+  );
+
+  return { parent: toParent(parentRow), tutor: toTutor(tutor), children };
 }

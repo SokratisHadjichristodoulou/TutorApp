@@ -7,7 +7,7 @@ import { STUDENT_HUES } from "@/lib/hues";
 import { parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
 import { deleteObjects } from "@/lib/storage";
-import { must } from "@/lib/supabase/must";
+import { maybe, must } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid, newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
@@ -36,11 +36,28 @@ const studentInput = z.object({
     .max(32)
     .refine((v) => v === "" || /^\+?[\d\s().-]{6,}$/.test(v), "Use a phone number with the country code, like +31 6 1234 5678.")
     .transform((v) => v || null),
+  /** "new" for a parent of their own, or the id of an existing parent (a sibling's). */
+  parentChoice: z.string().trim().max(40),
   rate: z.string().trim().max(12),
   lessonMinutes: z.string().trim().max(4),
   meetingUrl: z.string().trim().max(500),
   notes: optionalText(4000),
 });
+
+type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
+
+/** Removes a parent that no longer has any student. */
+async function dropParentIfUnused(supabase: SupabaseServer, tutorId: string, parentId: string | null) {
+  if (!parentId) return;
+  const { count } = await supabase
+    .from("students")
+    .select("id", { count: "exact", head: true })
+    .eq("tutor_id", tutorId)
+    .eq("parent_id", parentId);
+  if ((count ?? 0) === 0) {
+    await supabase.from("parents").delete().eq("id", parentId).eq("tutor_id", tutorId);
+  }
+}
 
 function read(form: FormData) {
   const entries: Record<string, string> = {};
@@ -76,32 +93,68 @@ export async function saveStudent(
     if (!meetingUrl) return fail("The meeting link must be a web address, like https://meet.google.com/abc.");
   }
 
+  const supabase = await createClient();
+  const contact = { name: input.parentName, email: input.parentEmail, phone: input.parentPhone };
+
+  const current = id && isUuid(id)
+    ? maybe(
+        await supabase
+          .from("students")
+          .select("id, parent_id")
+          .eq("id", id)
+          .eq("tutor_id", tutor.userId)
+          .maybeSingle(),
+      )
+    : null;
+  if (id && !current) return fail("That student no longer exists.");
+
+  // Every student has a parent record, so there is always a parent page to send. Choosing an
+  // existing parent links siblings; the contact details typed here update that parent.
+  let parentId: string;
+  if (isUuid(input.parentChoice)) {
+    const updated = must(
+      await supabase
+        .from("parents")
+        .update(contact)
+        .eq("id", input.parentChoice)
+        .eq("tutor_id", tutor.userId)
+        .select("id"),
+    );
+    if (updated.length === 0) return fail("That parent no longer exists. Choose another.");
+    parentId = updated[0].id;
+  } else {
+    const created = must(
+      await supabase
+        .from("parents")
+        .insert({ ...contact, tutor_id: tutor.userId, portal_token: newToken() })
+        .select("id")
+        .single(),
+    );
+    parentId = created.id;
+  }
+
   const values = {
     name: input.name,
     subject: input.subject,
-    parent_name: input.parentName,
-    parent_email: input.parentEmail,
-    parent_phone: input.parentPhone,
+    parent_id: parentId,
     rate_cents: rateCents,
     lesson_minutes: lessonMinutes,
     meeting_url: meetingUrl,
     notes: input.notes,
   };
-  const supabase = await createClient();
 
-  if (id) {
-    if (!isUuid(id)) return fail("That student no longer exists.");
-    const updated = must(
+  if (current) {
+    must(
       await supabase
         .from("students")
         .update(values)
-        .eq("id", id)
+        .eq("id", current.id)
         .eq("tutor_id", tutor.userId)
         .select("id"),
     );
-    if (updated.length === 0) return fail("That student no longer exists.");
+    if (current.parent_id !== parentId) await dropParentIfUnused(supabase, tutor.userId, current.parent_id);
     refresh();
-    return ok({ id });
+    return ok({ id: current.id });
   }
 
   // Give the new student the colour used least so far.
@@ -116,7 +169,7 @@ export async function saveStudent(
   const created = must(
     await supabase
       .from("students")
-      .insert({ ...values, hue, tutor_id: tutor.userId, portal_token: newToken() })
+      .insert({ ...values, hue, tutor_id: tutor.userId, student_token: newToken() })
       .select("id")
       .single(),
   );
@@ -140,16 +193,33 @@ export async function setStudentArchived(id: string, archived: boolean): Promise
   return done();
 }
 
-/** Makes a new family link. The old one stops working at once. */
-export async function rotatePortalLink(id: string): Promise<ActionResult> {
+/** Makes a new link to the student's own page. The old one stops working at once. */
+export async function rotateStudentLink(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
   if (!isUuid(id)) return fail("That student no longer exists.");
   const supabase = await createClient();
   must(
     await supabase
       .from("students")
-      .update({ portal_token: newToken() })
+      .update({ student_token: newToken() })
       .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
+  refresh();
+  return done();
+}
+
+/** Makes a new link to the parent's page, for all their children. The old one stops working. */
+export async function rotateParentLink(parentId: string): Promise<ActionResult> {
+  const tutor = await requireTutor();
+  if (!isUuid(parentId)) return fail("That parent no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("parents")
+      .update({ portal_token: newToken() })
+      .eq("id", parentId)
       .eq("tutor_id", tutor.userId)
       .select("id"),
   );
@@ -171,9 +241,15 @@ export async function deleteStudent(id: string): Promise<ActionResult> {
       .not("storage_key", "is", null),
   );
   const deleted = must(
-    await supabase.from("students").delete().eq("id", id).eq("tutor_id", tutor.userId).select("id"),
+    await supabase
+      .from("students")
+      .delete()
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id, parent_id"),
   );
   if (deleted.length === 0) return fail("That student no longer exists.");
+  await dropParentIfUnused(supabase, tutor.userId, deleted[0].parent_id);
   await deleteObjects(files.map((f) => f.storage_key!)).catch(() => undefined);
   redirect("/students");
 }

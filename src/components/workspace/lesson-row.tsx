@@ -208,7 +208,7 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
                         dateLabel: lesson.dateLabel,
                         summary: lesson.summary,
                         homework: lesson.homework,
-                        url: student.portalUrl,
+                        url: student.parentUrl ?? student.studentUrl,
                       }),
                     })
                   }
@@ -284,7 +284,7 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
         <p>
           {lesson.studentName}, {lesson.dateLabel} at {lesson.time}.{" "}
           {logged
-            ? "Its notes and any charge are removed with it, and the family will no longer see it."
+            ? "Its notes and any charge are removed with it, and the parent will no longer see it."
             : "To keep it on the record as cancelled, use Cancel lesson instead."}
         </p>
       </ConfirmDialog>
