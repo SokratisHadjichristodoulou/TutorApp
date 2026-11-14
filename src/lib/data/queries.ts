@@ -1,12 +1,9 @@
-import "server-only";
-import { cache } from "react";
 import {
   toLesson,
   toMaterial,
   toParent,
   toStudent,
   toTransaction,
-  toTutor,
   type Lesson,
   type Material,
   type Parent,
@@ -14,24 +11,35 @@ import {
   type Transaction,
 } from "@/lib/db/schema";
 import { buildLedger, type Ledger } from "@/lib/ledger";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { maybe, must, selectAll } from "@/lib/supabase/must";
-import { createClient } from "@/lib/supabase/server";
-import { isToken } from "@/lib/tokens";
+import { createClient } from "@/lib/supabase/browser";
 
 export type LessonRow = Lesson & { studentName: string; studentHue: number };
 
-/** One client per request; it acts as the signed-in tutor, so row level security applies. */
-const db = cache(createClient);
+/**
+ * What a signed-in tutor's pages read. Everything here runs in the browser with the tutor's own
+ * session, so row level security applies: a tutor can only ever get their own rows.
+ */
+const db = async () => createClient();
+
+type StudentIndex = Map<string, { id: string; name: string; hue: number }>;
+let indexed: { tutorId: string; at: number; rows: Promise<StudentIndex> } | null = null;
 
 /** Names and colours for every student of this tutor, archived ones included. */
-const studentIndex = cache(async (tutorId: string) => {
-  const supabase = await db();
-  const rows = must(
-    await supabase.from("students").select("id, name, hue").eq("tutor_id", tutorId),
-  );
-  return new Map(rows.map((s) => [s.id, s]));
-});
+function studentIndex(tutorId: string): Promise<StudentIndex> {
+  // The lists a page loads together each ask for this; one read serves them all.
+  if (indexed && indexed.tutorId === tutorId && Date.now() - indexed.at < 2000) return indexed.rows;
+  const rows = (async () => {
+    const supabase = await db();
+    const found = must(await supabase.from("students").select("id, name, hue").eq("tutor_id", tutorId));
+    return new Map(found.map((s) => [s.id, s]));
+  })();
+  indexed = { tutorId, at: Date.now(), rows };
+  rows.catch(() => {
+    indexed = null;
+  });
+  return rows;
+}
 
 async function withStudents(tutorId: string, lessons: Lesson[]): Promise<LessonRow[]> {
   const index = await studentIndex(tutorId);
@@ -213,115 +221,4 @@ export async function recentPayments(tutorId: string, limit = 30) {
     studentName: index.get(row.student_id)?.name ?? "Student",
     studentHue: index.get(row.student_id)?.hue ?? 0,
   }));
-}
-
-/**
- * What the student's own page shows: materials, homework and the next lesson. Looked up by the
- * secret in the link. There is no signed-in user here, so this reads with the service role and
- * must only ever return this one student. Money never appears on this page.
- */
-export async function studentPageByToken(token: string) {
-  if (!isToken(token)) return null;
-  const admin = createAdminClient();
-
-  const studentRow = maybe(
-    await admin.from("students").select("*").eq("student_token", token).maybeSingle(),
-  );
-  if (!studentRow || studentRow.archived_at) return null;
-  const tutorRow = maybe(
-    await admin.from("tutors").select("*").eq("user_id", studentRow.tutor_id).maybeSingle(),
-  );
-  if (!tutorRow) return null;
-
-  const nowIso = new Date().toISOString();
-  const [materialRows, nextRows, homeworkRows] = await Promise.all([
-    admin
-      .from("materials")
-      .select("*")
-      .eq("student_id", studentRow.id)
-      .eq("shared", true)
-      .order("created_at", { ascending: false })
-      .limit(500),
-    admin
-      .from("lessons")
-      .select("*")
-      .eq("student_id", studentRow.id)
-      .eq("status", "scheduled")
-      .gt("ends_at", nowIso)
-      .order("starts_at")
-      .limit(1),
-    admin
-      .from("lessons")
-      .select("*")
-      .eq("student_id", studentRow.id)
-      .eq("status", "completed")
-      .not("homework", "is", null)
-      .order("starts_at", { ascending: false })
-      .limit(1),
-  ]);
-
-  return {
-    student: toStudent(studentRow),
-    tutor: toTutor(tutorRow),
-    materials: must(materialRows).map(toMaterial),
-    nextLesson: must(nextRows).map(toLesson)[0] ?? null,
-    homeworkLesson: must(homeworkRows).map(toLesson)[0] ?? null,
-  };
-}
-
-/**
- * What the parent's page shows: the balance and lesson record of each of their children.
- * Looked up by the secret in the link; reads with the service role and must only ever return
- * this one parent's students.
- */
-export async function parentPageByToken(token: string) {
-  if (!isToken(token)) return null;
-  const admin = createAdminClient();
-
-  const parentRow = maybe(
-    await admin.from("parents").select("*").eq("portal_token", token).maybeSingle(),
-  );
-  if (!parentRow) return null;
-  const [tutorRow, studentRows] = await Promise.all([
-    admin.from("tutors").select("*").eq("user_id", parentRow.tutor_id).maybeSingle(),
-    admin
-      .from("students")
-      .select("*")
-      .eq("parent_id", parentRow.id)
-      .is("archived_at", null)
-      .order("name"),
-  ]);
-  const tutor = maybe(tutorRow);
-  const students = must(studentRows);
-  if (!tutor || students.length === 0) return null;
-
-  const children = await Promise.all(
-    students.map(async (studentRow) => {
-      const [lessonRows, txRows] = await Promise.all([
-        selectAll((from, to) =>
-          admin
-            .from("lessons")
-            .select("*")
-            .eq("student_id", studentRow.id)
-            .order("starts_at", { ascending: false })
-            .range(from, to),
-        ),
-        selectAll((from, to) =>
-          admin
-            .from("transactions")
-            .select("*")
-            .eq("student_id", studentRow.id)
-            .order("created_at")
-            .range(from, to),
-        ),
-      ]);
-      return {
-        student: toStudent(studentRow),
-        lessons: lessonRows.map(toLesson),
-        transactions: txRows.map(toTransaction),
-      };
-    }),
-  );
-
-  return { parent: toParent(parentRow), tutor: toTutor(tutor), children };
 }

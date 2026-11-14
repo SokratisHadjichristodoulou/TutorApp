@@ -1,20 +1,17 @@
-// Cloudflare Workers config, used when deploying (npm run cf:deploy).
+// Cloudflare Workers config, used by `npm run cf:preview` and `npm run cf:deploy`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "main": ".open-next/worker.js",
   "name": "tutorapp",
+  // The whole server side: files, the student and parent pages' data, calendar feeds.
+  "main": "src/worker/index.ts",
   "compatibility_date": "2026-09-01",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": {
-    "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    // The static site written by `next build`. A request that matches a file here is answered
+    // without starting the Worker.
+    "directory": "out",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page"
   },
-  "services": [
-    {
-      // Self-reference; the service name must match "name" above.
-      "binding": "WORKER_SELF_REFERENCE",
-      "service": "tutorapp"
-    }
-  ],
   "observability": { "enabled": true }
 }

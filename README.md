@@ -25,29 +25,34 @@ each parent.
 | --- | --- |
 | App | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 |
 | Database, sign-in, files | Supabase: Postgres with row level security, Auth (email and password), Storage (private bucket) |
-| Hosting | Cloudflare Workers via `@opennextjs/cloudflare`, deployed by GitHub Actions |
+| Hosting | Cloudflare: the pages as static files, plus one small Worker (`src/worker`). Deployed by GitHub Actions |
 
 ## Run it locally
 
 ```bash
 cp .env.example .env.local   # then fill in the Supabase values
+cp .env.local .dev.vars      # the same values, for the Worker (git-ignored)
 npm install
-npm run dev                  # http://localhost:3000
+npm run cf:preview           # http://localhost:8787, the site exactly as Cloudflare serves it
 ```
+
+While changing pages, `npm run dev` (http://localhost:3000) reloads as you type. It serves the
+pages only; keep `npm run cf:preview` running next to it and files, student and parent pages and
+calendar feeds are passed on to the Worker there.
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Development server |
-| `npm run build` | Production build |
+| `npm run dev` | Development server for the pages |
+| `npm run build` | Builds the static site into `out/` |
 | `npm run lint` / `npm run typecheck` | Static checks |
-| `npm test` | Unit tests for time zones, money, the balance ledger, links and calendar feeds |
-| `npm run cf:build` | Build the Cloudflare Workers bundle |
-| `npm run cf:preview` | Build it and run it in Cloudflare's local runtime (http://localhost:8787) |
-| `npm run cf:deploy` | Build and deploy to Cloudflare |
-| `node scripts/e2e.mjs` | Drives the real app in headless Chrome (needs a throwaway account in `.env.local`) |
-| `node scripts/shots.mjs <dir> 1440x900 today=/today` | Saves screenshots |
+| `npm test` | Unit tests for time zones, money, the balance ledger, links, calendar feeds and what the Worker lets each private link read |
+| `npm run cf:preview` | Builds the site and runs it with the Worker in Cloudflare's local runtime (http://localhost:8787) |
+| `npm run cf:deploy` | Builds and deploys to Cloudflare |
+| `node scripts/e2e.mjs` | Drives the real app in headless Chrome against `npm run cf:preview` (needs a throwaway account in `.env.local`) |
+| `node scripts/cpu.mjs` | Measures the CPU each request costs the Worker, against `npm run cf:preview` |
+| `SHOTS_BASE_URL=http://localhost:8787 node scripts/shots.mjs <dir> 1440x900 today=/today` | Saves screenshots |
 
 ## Supabase setup
 
@@ -98,16 +103,16 @@ work on any device, change the template links to
 
 ## Deploying
 
-The site is hosted on **Cloudflare Workers** (via `@opennextjs/cloudflare`). Each push to `main`
-deploys automatically through GitHub Actions (`.github/workflows/deploy.yml`), once the settings
-below exist. Pull requests never deploy.
+The site is hosted on **Cloudflare**. Each push to `main` deploys automatically through GitHub
+Actions (`.github/workflows/deploy.yml`), once the settings below exist. Pull requests never
+deploy.
 
 In GitHub, **Settings → Secrets and variables → Actions**:
 
 | Kind | Name | Value |
 | --- | --- | --- |
 | Variable | `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account ID. The deploy job is skipped until this exists |
-| Variable | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL |
+| Variable | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL. Built into the pages, and given to the Worker by the deploy |
 | Secret | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The Supabase `anon` key |
 | Secret | `CLOUDFLARE_API_TOKEN` | A Cloudflare API token from the "Edit Cloudflare Workers" template |
 
@@ -115,17 +120,37 @@ On the Worker in Cloudflare (set once, kept by every deploy), **Settings → Var
 Secrets**, as type **Secret**: `SUPABASE_SERVICE_ROLE_KEY`. From a terminal:
 `npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY`.
 
-One caveat: the adapter marks Next.js "proxy" (`src/proxy.ts`) as experimental on Workers. Try
-the Workers build locally with the same values in `.dev.vars` (git-ignored) and
-`npm run cf:preview`.
+### Why the site is static
 
-### Cloudflare plan
+Cloudflare's free Workers plan allows about 10 ms of CPU per request, with some slack; once a
+Worker goes over it consistently, requests are cut off with a 503 ("Worker exceeded resource
+limits"). Rendering a page with Next.js inside the Worker cost 50 to 300 ms, and even a request
+that rendered nothing cost more than the limit. So nothing is rendered there any more:
 
-A server-rendered page here uses 50 to 300 ms of CPU. Cloudflare's free Workers plan allows about
-10 ms per request, with some slack; once a Worker goes over it consistently, requests are cut off
-with a 503 ("Worker exceeded resource limits"). Light use gets by. For dependable use the account
-needs the Workers Paid plan, which raises the limit to 30 seconds. Do not run `scripts/e2e.mjs`
-against the live address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
+- `next build` writes every page as a static file (`output: "export"`). Cloudflare serves static
+  files without starting the Worker, so opening a page costs no Worker CPU at all.
+- A signed-in tutor's browser reads and writes Supabase directly. Row level security is what
+  protects the data, not the page.
+- The Worker (`src/worker/index.ts`) is a few hundred lines of plain `fetch`. It answers only what
+  needs the service-role key: the data of the student and parent pages, signed links for files,
+  and calendar feeds. Each costs about 1 ms.
+
+Measured on the local Workers build with `node scripts/cpu.mjs` (a laptop is several times faster
+than Cloudflare's machines, so compare the columns rather than reading them as live figures):
+
+| Request | Rendered in the Worker (before) | Now |
+| --- | --- | --- |
+| `/today`, `/schedule`, `/students`, a student, `/payments` | 22 to 27 ms | 0, static file |
+| `/s/<link>` student page | 13 ms | 0 for the page, about 1 ms for its data |
+| `/p/<link>` parent page | 17 ms | 0 for the page, about 1 ms for its data |
+| `/cal/<link>.ics` calendar feed | 8 ms | about 1 ms |
+| A change (log a lesson, save settings) | 15 ms | 0, goes from the browser to Supabase |
+| Open or upload a file | 8 ms or more | about 1 ms |
+
+When adding something, keep it that way: a new page loads its data in the browser (see
+`src/components/shell/loaded.tsx`), and anything added to the Worker stays a handful of `fetch`
+calls, checked with `node scripts/cpu.mjs`. Do not run `scripts/e2e.mjs` against the live
+address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 
 ### After the first deploy
 
@@ -136,17 +161,24 @@ against the live address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 
 ## How it is put together
 
-- `src/app/(app)` holds the tutor's screens (Today, Schedule, Students, Payments, Settings).
-- `src/app/s/[token]` is the student page and `src/app/p/[token]` the parent page;
-  `src/app/cal/[token]` serves calendar feeds.
-- `src/lib/supabase/server.ts` is the client that acts as the signed-in tutor, so row level
-  security applies to everything a tutor does. `src/lib/supabase/admin.ts` is the service-role
-  client, used only where there is no account: student and parent pages, calendar feeds, student
-  uploads and signing storage URLs. Each of those checks the secret in the link first.
-- `src/lib/actions` are the server actions. `src/lib/data/queries.ts` holds the reads.
+- `src/app/(app)` holds the tutor's screens (Today, Schedule, Students, one student, Payments,
+  Settings). Each is a `page.tsx` that is only a shell, and a `view.tsx` that loads the data in
+  the browser and draws the page.
+- `src/app/s` is the student page and `src/app/p` the parent page. Cloudflare serves them for
+  every `/s/<link>` and `/p/<link>` address (`public/_redirects`); the page reads the secret from
+  the address and asks the Worker for that family's data (`src/lib/data/portal.ts`).
+- `src/worker/index.ts` is the whole server side: the two private pages' data, files, student
+  uploads and calendar feeds. It holds the service-role key and checks the secret in the link, or
+  the tutor's session, before every read. It is also where the two rules of the private links
+  are kept: the columns a student link and a parent link may read are listed at the top.
+- `src/lib/supabase/browser.ts` is the client that acts as the signed-in tutor, so row level
+  security applies to everything a tutor does. `src/lib/session.ts` finds the signed-in tutor.
+- `src/lib/actions` are the changes a tutor can make (they run in the browser).
+  `src/lib/data/queries.ts` holds the reads.
+- `src/lib/live.ts` has `refresh()`, which re-reads the page on screen after a change, and
+  `redirect()`.
 - `src/lib/ledger.ts` turns lessons and payments into a balance and decides which lessons are paid.
-- `src/proxy.ts` refreshes the session and requires sign-in everywhere except the sign-in
-  screens, student and parent pages and feeds.
+- `public/_headers` sets the security headers of the static files.
 - `PRODUCT.md` and `DESIGN.md` record what the product is for and how it should look.
 
 ## Things worth knowing

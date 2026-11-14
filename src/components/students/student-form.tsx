@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogActions, FormError } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { saveStudent } from "@/lib/actions/students";
+import { studentHref } from "@/lib/links";
 import { formatMoney, moneyInput } from "@/lib/money";
 
 export type StudentFormValues = {
@@ -106,7 +107,7 @@ function StudentForm({
         toast.success("Details saved");
       } else {
         toast.success("Student added");
-        router.push(`/students/${result.data.id}`);
+        router.push(studentHref(result.data.id));
       }
     });
   }

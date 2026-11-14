@@ -1,66 +1,47 @@
-import "server-only";
-import { createAdminClient } from "@/lib/supabase/admin";
+import type { ActionResult } from "@/lib/actions/result";
+import { accessToken } from "@/lib/session";
 
 /**
  * Files live in a private Supabase Storage bucket. Browsers never get storage rights of their
- * own: the server checks who is asking, then hands out a short-lived signed URL.
+ * own: this site's Worker (src/worker) checks who is asking, then hands out a short-lived signed
+ * URL. These are the calls to it.
  */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const BUCKET = "materials";
 
-const bucket = () => createAdminClient().storage.from(BUCKET);
-
-export function cleanFileName(name: string): string {
-  const trimmed = name.normalize("NFC").replace(/[\u0000-\u001f\u007f/\\]/g, "").trim();
-  return (trimmed || "file").slice(-180);
-}
-
-export function newStorageKey(tutorId: string, studentId: string, fileName: string): string {
-  // Storage keys must be plain ASCII; the real name is kept in the database.
-  const safe = cleanFileName(fileName)
-    .normalize("NFKD")
-    .replace(/[^\w.\-]+/g, "_")
-    .replace(/_+/g, "_")
-    .slice(-80);
-  return `t/${tutorId}/s/${studentId}/${crypto.randomUUID()}/${safe || "file"}`;
-}
-
-export function keyBelongsTo(key: string, tutorId: string, studentId: string): boolean {
-  return key.startsWith(`t/${tutorId}/s/${studentId}/`) && !key.includes("..");
-}
-
-/** A URL the browser can PUT one file to. The bucket itself enforces the 25 MB limit. */
-export async function signUpload(key: string): Promise<string> {
-  const { data, error } = await bucket().createSignedUploadUrl(key);
-  if (error || !data) throw new Error(error?.message ?? "Could not prepare the upload");
-  return data.signedUrl;
-}
-
-export async function signDownload(key: string, fileName: string, inline = false): Promise<string> {
-  const { data, error } = await bucket().createSignedUrl(key, 120, {
-    download: inline ? false : fileName,
+async function post<T>(path: string, body: unknown, signedIn: boolean): Promise<ActionResult<T>> {
+  const token = signedIn ? await accessToken() : null;
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
   });
-  if (error || !data) throw new Error(error?.message ?? "Could not open the file");
-  return data.signedUrl;
+  const result = (await response.json().catch(() => null)) as ActionResult<T> | null;
+  if (!result || typeof result.ok !== "boolean") throw new Error(`Request failed (${response.status})`);
+  return result;
 }
 
-/** Size and stored content type of an uploaded object, or null when it is not there. */
-export async function objectInfo(key: string): Promise<{ size: number; contentType: string } | null> {
-  const { data, error } = await bucket().info(key);
-  if (error || !data) return null;
-  const info = data as { size?: number; contentType?: string; metadata?: { size?: number; mimetype?: string } };
-  const size = info.size ?? info.metadata?.size;
-  if (typeof size !== "number") return null;
-  return {
-    size,
-    contentType: (info.contentType ?? info.metadata?.mimetype ?? "application/octet-stream").slice(0, 200),
-  };
-}
+export type UploadTicket = { url: string; key: string; contentType: string };
+type UploadFile = { fileName: string; size: number; contentType: string };
 
+/** A tutor's upload, step 1: a short-lived URL the browser can send the file to. */
+export const startTutorUpload = (input: UploadFile & { studentId: string }) =>
+  post<UploadTicket>("/api/uploads", input, true);
+
+/** Step 2: the file is in storage, record it against the student. */
+export const finishTutorUpload = (input: { studentId: string; key: string; fileName: string }) =>
+  post<null>("/api/uploads/finish", input, true);
+
+/** A student's upload. No account: the secret in their link is the permission. */
+export const startLinkUpload = (token: string, input: UploadFile) =>
+  post<UploadTicket>(`/api/s/${token}/uploads`, input, false);
+
+export const finishLinkUpload = (token: string, input: { key: string; fileName: string }) =>
+  post<null>(`/api/s/${token}/uploads/finish`, input, false);
+
+/** Removes files whose rows the tutor has just deleted. A failure only leaves an unused file behind. */
 export async function deleteObjects(keys: string[]): Promise<void> {
-  if (keys.length === 0) return;
-  for (let i = 0; i < keys.length; i += 100) {
-    await bucket().remove(keys.slice(i, i + 100));
+  for (let i = 0; i < keys.length; i += 50) {
+    await post<null>("/api/files/delete", { keys: keys.slice(i, i + 50) }, true);
   }
 }
 

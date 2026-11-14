@@ -1,14 +1,15 @@
+"use client";
+
 import { CalendarPlus, Video } from "lucide-react";
-import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { Suspense } from "react";
 import { LogoMark } from "@/components/logo";
+import { Loaded } from "@/components/shell/loaded";
+import { NotHere } from "@/components/shell/not-here";
 import { StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
 import { DateStamp } from "@/components/ui/stamps";
-import { studentPageByToken } from "@/lib/data/queries";
+import { studentPageByToken, tokenFromPath } from "@/lib/data/portal";
 import { firstName } from "@/lib/share";
 import {
   dayKey,
@@ -21,20 +22,14 @@ import {
   zoneCity,
 } from "@/lib/time";
 
-export const metadata: Metadata = {
-  title: "Your materials",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
-
 /**
  * The student's own page: the materials shelf, the homework and the next lesson to join.
  * Money never appears here; that is on the parent's page, behind a different link.
  */
-async function Student({ params }: Pick<PageProps<"/s/[token]">, "params">) {
-  const { token } = await params;
+async function loadStudentPage(_query: URLSearchParams, pathname: string) {
+  const token = tokenFromPath(pathname);
   const page = await studentPageByToken(token);
-  if (!page) notFound();
+  if (!page) return <NotHere />;
 
   const { student, tutor, nextLesson: next, homeworkLesson: homework } = page;
   const now = new Date();
@@ -183,10 +178,6 @@ function Loading() {
   );
 }
 
-export default function StudentPage({ params }: PageProps<"/s/[token]">) {
-  return (
-    <Suspense fallback={<Loading />}>
-      <Student params={params} />
-    </Suspense>
-  );
+export default function StudentPageView() {
+  return <Loaded load={loadStudentPage} fallback={<Loading />} />;
 }

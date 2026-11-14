@@ -1,25 +1,20 @@
+"use client";
+
 import { CalendarPlus, ChevronRight, FolderOpen, Mail, MessageCircle, Phone } from "lucide-react";
-import type { Metadata } from "next";
-import { notFound } from "next/navigation";
-import { Suspense } from "react";
 import { LogoMark } from "@/components/logo";
+import { Loaded } from "@/components/shell/loaded";
+import { NotHere } from "@/components/shell/not-here";
 import { Statement } from "@/components/students/statement";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
 import { DateStamp, MoneyStamp, Stamped, StatusStamp, lessonTone } from "@/components/ui/stamps";
 import { StudentAvatar, StudentDot } from "@/components/ui/student";
-import { parentPageByToken } from "@/lib/data/queries";
+import { parentPageByToken, tokenFromPath } from "@/lib/data/portal";
 import { statementLines } from "@/lib/data/statement";
 import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { firstName, firstNames, mailtoUrl, whatsappUrl } from "@/lib/share";
 import { dayKey, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts, zoneCity } from "@/lib/time";
-
-export const metadata: Metadata = {
-  title: "Payments and lessons",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
 
 const summaryRow =
   "flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 font-semibold text-ink-2 hover:text-ink sm:px-5 [&::-webkit-details-marker]:hidden";
@@ -29,10 +24,10 @@ const summaryRow =
  * the record of each lesson, and a way to ask the tutor something. Materials are not here; they
  * are on each student's own page.
  */
-async function Parent({ params }: Pick<PageProps<"/p/[token]">, "params">) {
-  const { token } = await params;
+async function loadParentPage(_query: URLSearchParams, pathname: string) {
+  const token = tokenFromPath(pathname);
   const page = await parentPageByToken(token);
-  if (!page) notFound();
+  if (!page) return <NotHere />;
 
   const { tutor } = page;
   const now = new Date();
@@ -445,10 +440,6 @@ function Loading() {
   );
 }
 
-export default function ParentPage({ params }: PageProps<"/p/[token]">) {
-  return (
-    <Suspense fallback={<Loading />}>
-      <Parent params={params} />
-    </Suspense>
-  );
+export default function ParentPageView() {
+  return <Loaded load={loadParentPage} fallback={<Loading />} />;
 }

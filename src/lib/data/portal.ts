@@ -1,0 +1,149 @@
+import type { Lesson, Material, Student, Transaction, Tutor } from "@/lib/db/schema";
+import { isToken } from "@/lib/tokens";
+
+/**
+ * What the student page and the parent page show. Nobody is signed in on those pages: the secret
+ * in the address is the permission, and this site's Worker (src/worker) checks it and answers
+ * with that one family's rows. The Worker decides which columns leave the database: a student
+ * link never gets money, a parent link never gets files.
+ */
+
+type Row = Record<string, unknown>;
+const text = (value: unknown) => (typeof value === "string" ? value : null);
+
+async function read(path: string): Promise<Record<string, Row[]> & { student?: Row } | null> {
+  const response = await fetch(path, { headers: { Accept: "application/json" } });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Could not load the page (${response.status})`);
+  return response.json();
+}
+
+/** The secret at the end of /s/<token> or /p/<token>. */
+export function tokenFromPath(pathname: string): string {
+  return pathname.split("/").filter(Boolean)[1] ?? "";
+}
+
+export type StudentPage = {
+  student: Pick<Student, "name" | "subject" | "meetingUrl">;
+  tutor: Pick<Tutor, "name" | "email" | "timezone" | "meetingUrl">;
+  materials: Pick<
+    Material,
+    "id" | "kind" | "title" | "url" | "body" | "fileName" | "mimeType" | "sizeBytes" | "fromFamily" | "createdAt"
+  >[];
+  nextLesson: Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> | null;
+  homeworkLesson: Pick<Lesson, "id" | "startsAt" | "homework"> | null;
+};
+
+/** Materials, homework and the next lesson of one student. Money never appears on this page. */
+export async function studentPageByToken(token: string): Promise<StudentPage | null> {
+  if (!isToken(token)) return null;
+  const page = await read(`/api/s/${token}`);
+  const tutor = page?.tutors[0];
+  if (!page?.student || !tutor) return null;
+  const next = page.nextLessons[0];
+  const homework = page.homeworkLessons[0];
+  return {
+    student: {
+      name: String(page.student.name),
+      subject: text(page.student.subject),
+      meetingUrl: text(page.student.meeting_url),
+    },
+    tutor: {
+      name: String(tutor.name),
+      email: String(tutor.email),
+      timezone: String(tutor.timezone),
+      meetingUrl: text(tutor.meeting_url),
+    },
+    materials: page.materials.map((m) => ({
+      id: String(m.id),
+      kind: m.kind as Material["kind"],
+      title: String(m.title),
+      url: text(m.url),
+      body: text(m.body),
+      fileName: text(m.file_name),
+      mimeType: text(m.mime_type),
+      sizeBytes: typeof m.size_bytes === "number" ? m.size_bytes : null,
+      fromFamily: m.from_family === true,
+      createdAt: new Date(String(m.created_at)),
+    })),
+    nextLesson: next
+      ? {
+          id: String(next.id),
+          startsAt: new Date(String(next.starts_at)),
+          minutes: Number(next.minutes),
+          meetingUrl: text(next.meeting_url),
+        }
+      : null,
+    homeworkLesson: homework
+      ? { id: String(homework.id), startsAt: new Date(String(homework.starts_at)), homework: text(homework.homework) }
+      : null,
+  };
+}
+
+export type ParentLesson = Pick<
+  Lesson,
+  "id" | "studentId" | "startsAt" | "minutes" | "status" | "topic" | "summary" | "homework" | "priceCents" | "charged"
+>;
+
+export type ParentPage = {
+  tutor: Pick<Tutor, "name" | "email" | "phone" | "timezone" | "currency" | "paymentNote">;
+  children: {
+    student: Pick<Student, "id" | "name" | "subject" | "hue" | "studentToken">;
+    lessons: ParentLesson[];
+    transactions: Transaction[];
+  }[];
+};
+
+/** The balance and lesson record of each child of one parent. Materials are not on this page. */
+export async function parentPageByToken(token: string): Promise<ParentPage | null> {
+  if (!isToken(token)) return null;
+  const page = await read(`/api/p/${token}`);
+  const tutor = page?.tutors[0];
+  if (!page || !tutor || page.students.length === 0) return null;
+
+  const lessons: ParentLesson[] = page.lessons.map((l) => ({
+    id: String(l.id),
+    studentId: String(l.student_id),
+    startsAt: new Date(String(l.starts_at)),
+    minutes: Number(l.minutes),
+    status: l.status as Lesson["status"],
+    topic: text(l.topic),
+    summary: text(l.summary),
+    homework: text(l.homework),
+    priceCents: Number(l.price_cents),
+    charged: l.charged === true,
+  }));
+  const transactions: Transaction[] = page.transactions.map((t) => ({
+    id: String(t.id),
+    tutorId: "",
+    studentId: String(t.student_id),
+    kind: t.kind as Transaction["kind"],
+    amountCents: Number(t.amount_cents),
+    occurredOn: String(t.occurred_on),
+    method: text(t.method),
+    note: text(t.note),
+    createdAt: new Date(String(t.created_at)),
+  }));
+
+  return {
+    tutor: {
+      name: String(tutor.name),
+      email: String(tutor.email),
+      phone: text(tutor.phone),
+      timezone: String(tutor.timezone),
+      currency: String(tutor.currency),
+      paymentNote: text(tutor.payment_note),
+    },
+    children: page.students.map((s) => ({
+      student: {
+        id: String(s.id),
+        name: String(s.name),
+        subject: text(s.subject),
+        hue: Number(s.hue),
+        studentToken: String(s.student_token),
+      },
+      lessons: lessons.filter((l) => l.studentId === s.id),
+      transactions: transactions.filter((t) => t.studentId === s.id),
+    })),
+  };
+}

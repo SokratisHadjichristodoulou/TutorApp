@@ -1,12 +1,9 @@
-"use server";
-
-import { refresh } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
+import { redirect, refresh } from "@/lib/live";
 import { CURRENCIES, parseMoney } from "@/lib/money";
-import { requireTutor } from "@/lib/session";
+import { forgetTutor, requireTutor } from "@/lib/session";
 import { must } from "@/lib/supabase/must";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/browser";
 import { isValidTimezone } from "@/lib/time";
 import { newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
@@ -81,7 +78,8 @@ export async function saveSettings(form: FormData): Promise<ActionResult> {
 export async function finishSetup(form: FormData): Promise<ActionResult> {
   const result = await save(form, true);
   if (!result.ok) return result;
-  redirect("/today");
+  forgetTutor();
+  return redirect("/today");
 }
 
 /** Makes a new calendar feed address. Calendars subscribed to the old one stop updating. */
@@ -102,5 +100,6 @@ export async function rotateCalendarLink(): Promise<ActionResult> {
 export async function signOut(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut();
-  redirect("/auth/sign-in");
+  forgetTutor();
+  return redirect("/auth/sign-in");
 }

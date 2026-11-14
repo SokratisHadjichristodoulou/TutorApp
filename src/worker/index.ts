@@ -1,0 +1,598 @@
+/**
+ * The whole server side of TutorApp: one small Cloudflare Worker.
+ *
+ * Pages are static files (see next.config.ts) and Cloudflare serves them without starting this
+ * Worker. Signed-in tutors read and write Supabase straight from the browser, under row level
+ * security. This Worker only answers what needs the service-role key:
+ *
+ *   GET  /api/s/<token>                  what the student page shows (never money)
+ *   GET  /api/p/<token>                  what the parent page shows (never files)
+ *   GET  /s/<token>/files/<id>           a student opens a shared file
+ *   POST /api/s/<token>/uploads[/finish] a student sends a file
+ *   GET  /files/<id>                     a tutor opens one of their files
+ *   POST /api/uploads[/finish]           a tutor sends a file
+ *   POST /api/files/delete               a tutor's deleted files leave storage
+ *   GET  /cal/<token>.ics                calendar feeds
+ *
+ * It is written with plain `fetch` on purpose. Cloudflare's free plan allows about 10 ms of CPU
+ * per request; a framework or the Supabase client would spend that before doing any work. Each
+ * handler here is a few network calls and some string joining. Measure with `node scripts/cpu.mjs`.
+ *
+ * The service-role key bypasses row level security, so every handler first resolves who is
+ * asking (a secret link, or a tutor's session) and scopes each query to that one owner.
+ */
+import { buildCalendar, type IcsEvent } from "@/lib/ics";
+import { isToken, isUuid } from "@/lib/tokens";
+
+export type Env = {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  NEXT_PUBLIC_SUPABASE_URL: string;
+  SUPABASE_SERVICE_ROLE_KEY: string;
+};
+
+const BUCKET = "materials";
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_FAMILY_FILES = 200;
+const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Columns. The two rules of the secret links live here: a student link never returns money, a    */
+/* parent link never returns files, and neither returns the tutor's private notes.                */
+/* tests/unit.test.ts checks every request these handlers make against those rules.               */
+/* ---------------------------------------------------------------------------------------------- */
+
+export const STUDENT_PAGE = {
+  student: "id,tutor_id,name,subject,meeting_url,archived_at",
+  tutor: "name,email,timezone,meeting_url",
+  materials: "id,kind,title,url,body,file_name,mime_type,size_bytes,from_family,created_at",
+  nextLesson: "id,starts_at,minutes,meeting_url",
+  homework: "id,starts_at,homework",
+};
+
+export const PARENT_PAGE = {
+  parent: "id,tutor_id",
+  tutor: "name,email,phone,timezone,currency,payment_note",
+  students: "id,name,subject,hue,student_token",
+  lessons: "id,student_id,starts_at,minutes,status,topic,summary,homework,price_cents,charged",
+  transactions: "id,student_id,kind,amount_cents,occurred_on,method,note,created_at",
+};
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Supabase over plain fetch                                                                      */
+/* ---------------------------------------------------------------------------------------------- */
+
+const keyHeaders = (env: Env) => ({
+  apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+  Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+});
+
+/** One PostgREST read, returned as the JSON text it came as. `query` is already URL-encoded. */
+async function restText(env: Env, query: string): Promise<string> {
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${query}`, { headers: keyHeaders(env) });
+  if (!response.ok) throw new Error(`Database read failed (${response.status})`);
+  return response.text();
+}
+
+async function rest<T>(env: Env, query: string): Promise<T[]> {
+  return JSON.parse(await restText(env, query)) as T[];
+}
+
+/**
+ * Every row of a read that can pass the API's 1000-row page, as one JSON array text. The pages
+ * are joined as text: a long lesson history is never parsed here, only passed on.
+ */
+async function restAllText(env: Env, query: string): Promise<string> {
+  const size = 1000;
+  const pages: string[] = [];
+  for (let from = 0; ; from += size) {
+    const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${query}`, {
+      headers: { ...keyHeaders(env), Range: `${from}-${from + size - 1}`, Prefer: "count=exact" },
+    });
+    if (!response.ok) throw new Error(`Database read failed (${response.status})`);
+    const inner = (await response.text()).trim().slice(1, -1);
+    if (inner) pages.push(inner);
+    // Content-Range: 0-999/2345
+    const total = Number(response.headers.get("content-range")?.split("/")[1]);
+    if (!Number.isFinite(total) || from + size >= total) break;
+  }
+  return `[${pages.join(",")}]`;
+}
+
+async function insertMaterial(env: Env, row: Record<string, unknown>): Promise<void> {
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/materials`, {
+    method: "POST",
+    headers: { ...keyHeaders(env), "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify(row),
+  });
+  // 409: this object was already recorded (a double submit). Nothing more to do.
+  if (!response.ok && response.status !== 409) throw new Error(`Database write failed (${response.status})`);
+}
+
+const storage = (env: Env, path: string, init?: RequestInit) =>
+  fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/${path}`, {
+    ...init,
+    headers: { ...keyHeaders(env), "Content-Type": "application/json", ...init?.headers },
+  });
+
+/** A URL the browser can PUT one file to. The bucket itself enforces the 25 MB limit. */
+async function signUpload(env: Env, key: string): Promise<string> {
+  const response = await storage(env, `object/upload/sign/${BUCKET}/${key}`, { method: "POST", body: "{}" });
+  if (!response.ok) throw new Error(`Could not prepare the upload (${response.status})`);
+  const { url } = (await response.json()) as { url: string };
+  return `${env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1${url}`;
+}
+
+async function signDownload(env: Env, key: string, fileName: string, inline: boolean): Promise<string> {
+  const response = await storage(env, `object/sign/${BUCKET}/${key}`, {
+    method: "POST",
+    body: JSON.stringify({ expiresIn: 120 }),
+  });
+  if (!response.ok) throw new Error(`Could not open the file (${response.status})`);
+  const { signedURL } = (await response.json()) as { signedURL: string };
+  const download = inline ? "" : `&download=${encodeURIComponent(fileName)}`;
+  return `${env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1${signedURL}${download}`;
+}
+
+/** Size and stored content type of an uploaded object, or null when it is not there. */
+async function objectInfo(env: Env, key: string): Promise<{ size: number; contentType: string } | null> {
+  const response = await storage(env, `object/info/${BUCKET}/${key}`);
+  if (!response.ok) return null;
+  const info = (await response.json()) as {
+    size?: number;
+    content_type?: string;
+    contentType?: string;
+    metadata?: { size?: number; mimetype?: string };
+  };
+  const size = info.size ?? info.metadata?.size;
+  if (typeof size !== "number") return null;
+  const contentType = info.content_type ?? info.contentType ?? info.metadata?.mimetype;
+  return { size, contentType: (contentType ?? "application/octet-stream").slice(0, 200) };
+}
+
+async function deleteObjects(env: Env, keys: string[]): Promise<void> {
+  for (let i = 0; i < keys.length; i += 100) {
+    await storage(env, `object/${BUCKET}`, {
+      method: "DELETE",
+      body: JSON.stringify({ prefixes: keys.slice(i, i + 100) }),
+    });
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* File names and keys                                                                            */
+/* ---------------------------------------------------------------------------------------------- */
+
+export function cleanFileName(name: string): string {
+  const trimmed = name.normalize("NFC").replace(/[\u0000-\u001f\u007f/\\]/g, "").trim();
+  return (trimmed || "file").slice(-180);
+}
+
+export function newStorageKey(tutorId: string, studentId: string, fileName: string): string {
+  // Storage keys must be plain ASCII; the real name is kept in the database.
+  const safe = cleanFileName(fileName)
+    .normalize("NFKD")
+    .replace(/[^\w.\-]+/g, "_")
+    .replace(/_+/g, "_")
+    .slice(-80);
+  return `t/${tutorId}/s/${studentId}/${crypto.randomUUID()}/${safe || "file"}`;
+}
+
+export function keyBelongsTo(key: string, tutorId: string, studentId?: string): boolean {
+  const prefix = studentId ? `t/${tutorId}/s/${studentId}/` : `t/${tutorId}/s/`;
+  return key.startsWith(prefix) && !key.includes("..") && /^[\w.\-/]+$/.test(key);
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Who is asking                                                                                  */
+/* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * The access token of the signed-in tutor: from the Authorization header (calls made by the app)
+ * or from the session cookie the Supabase browser client keeps (a plain link to /files/<id>).
+ */
+export function accessToken(request: Request): string | null {
+  const bearer = request.headers.get("authorization");
+  if (bearer?.toLowerCase().startsWith("bearer ")) return bearer.slice(7).trim() || null;
+
+  // sb-<project>-auth-token, or split over sb-<project>-auth-token.0, .1, ...
+  const chunks: [number, string][] = [];
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    const match = /^sb-[a-z0-9]+-auth-token(?:\.(\d+))?$/.exec(part.slice(0, eq).trim());
+    if (match) chunks.push([Number(match[1] ?? 0), part.slice(eq + 1).trim()]);
+  }
+  if (chunks.length === 0) return null;
+  try {
+    let value = decodeURIComponent(chunks.sort((a, b) => a[0] - b[0]).map((c) => c[1]).join(""));
+    if (value.startsWith("base64-")) {
+      const base64 = value.slice(7).replace(/-/g, "+").replace(/_/g, "/");
+      value = new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
+    }
+    const session = JSON.parse(value) as { access_token?: unknown };
+    return typeof session.access_token === "string" ? session.access_token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The id of the signed-in tutor, checked with Supabase Auth. Null when signed out or expired. */
+async function tutorId(request: Request, env: Env): Promise<string | null> {
+  const token = accessToken(request);
+  if (!token) return null;
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return null;
+  const user = (await response.json()) as { id?: unknown };
+  return typeof user.id === "string" && isUuid(user.id) ? user.id : null;
+}
+
+type StudentRef = { id: string; tutor_id: string };
+
+/** The student a secret link belongs to. Archived students have no page. */
+async function studentByToken(env: Env, token: string): Promise<StudentRef | null> {
+  if (!isToken(token)) return null;
+  const rows = await rest<StudentRef & { archived_at: string | null }>(
+    env,
+    `students?student_token=eq.${token}&select=id,tutor_id,archived_at&limit=1`,
+  );
+  return rows[0] && !rows[0].archived_at ? rows[0] : null;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Responses                                                                                      */
+/* ---------------------------------------------------------------------------------------------- */
+
+const PRIVATE = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
+
+const jsonText = (body: string, status = 200) =>
+  new Response(body, { status, headers: { ...PRIVATE, "Content-Type": "application/json; charset=utf-8" } });
+const ok = (data: unknown) => jsonText(JSON.stringify({ ok: true, data }));
+const fail = (error: string, status = 200) => jsonText(JSON.stringify({ ok: false, error }), status);
+const notFound = () => new Response("Not found", { status: 404, headers: PRIVATE });
+const redirect = (location: string) => new Response(null, { status: 302, headers: { ...PRIVATE, Location: location } });
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json();
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A write must come from this site's own pages, not from a form on another site. */
+function sameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The student page and the parent page                                                           */
+/* ---------------------------------------------------------------------------------------------- */
+
+async function studentPage(env: Env, token: string): Promise<Response> {
+  if (!isToken(token)) return notFound();
+  const students = await rest<{
+    id: string;
+    tutor_id: string;
+    name: string;
+    subject: string | null;
+    meeting_url: string | null;
+    archived_at: string | null;
+  }>(env, `students?student_token=eq.${token}&select=${STUDENT_PAGE.student}&limit=1`);
+  const student = students[0];
+  if (!student || student.archived_at) return notFound();
+  const shown = { name: student.name, subject: student.subject, meeting_url: student.meeting_url };
+
+  const now = encodeURIComponent(new Date().toISOString());
+  const mine = `student_id=eq.${student.id}`;
+  const [tutors, materials, next, homework] = await Promise.all([
+    restText(env, `tutors?user_id=eq.${student.tutor_id}&select=${STUDENT_PAGE.tutor}&limit=1`),
+    restText(env, `materials?${mine}&shared=is.true&select=${STUDENT_PAGE.materials}&order=created_at.desc&limit=500`),
+    restText(env, `lessons?${mine}&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.nextLesson}&order=starts_at&limit=1`),
+    restText(env, `lessons?${mine}&status=eq.completed&homework=not.is.null&select=${STUDENT_PAGE.homework}&order=starts_at.desc&limit=1`),
+  ]);
+  if (tutors.trim() === "[]") return notFound();
+  return jsonText(
+    `{"student":${JSON.stringify(shown)},"tutors":${tutors},"materials":${materials},"nextLessons":${next},"homeworkLessons":${homework}}`,
+  );
+}
+
+async function parentPage(env: Env, token: string): Promise<Response> {
+  if (!isToken(token)) return notFound();
+  const parents = await rest<{ id: string; tutor_id: string }>(
+    env,
+    `parents?portal_token=eq.${token}&select=${PARENT_PAGE.parent}&limit=1`,
+  );
+  const parent = parents[0];
+  if (!parent) return notFound();
+
+  const [tutors, students] = await Promise.all([
+    restText(env, `tutors?user_id=eq.${parent.tutor_id}&select=${PARENT_PAGE.tutor}&limit=1`),
+    rest<{ id: string }>(
+      env,
+      `students?parent_id=eq.${parent.id}&archived_at=is.null&select=${PARENT_PAGE.students}&order=name`,
+    ),
+  ]);
+  if (tutors.trim() === "[]" || students.length === 0) return notFound();
+
+  const theirs = `student_id=in.(${students.map((s) => s.id).join(",")})`;
+  const [lessons, transactions] = await Promise.all([
+    restAllText(env, `lessons?${theirs}&select=${PARENT_PAGE.lessons}&order=starts_at.desc,id`),
+    restAllText(env, `transactions?${theirs}&select=${PARENT_PAGE.transactions}&order=created_at,id`),
+  ]);
+  return jsonText(
+    `{"tutors":${tutors},"students":${JSON.stringify(students)},"lessons":${lessons},"transactions":${transactions}}`,
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Files                                                                                          */
+/* ---------------------------------------------------------------------------------------------- */
+
+type FileRow = { storage_key: string | null; file_name: string | null; title: string; mime_type: string | null };
+
+async function openFile(env: Env, request: Request, filter: string): Promise<Response> {
+  const rows = await rest<FileRow>(env, `materials?${filter}&select=storage_key,file_name,title,mime_type&limit=1`);
+  const file = rows[0];
+  if (!file?.storage_key) return notFound();
+  const download = new URL(request.url).searchParams.has("download");
+  const inline = !download && INLINE.test(file.mime_type ?? "");
+  return redirect(await signDownload(env, file.storage_key, file.file_name ?? file.title, inline));
+}
+
+/** A student opens a shared file. The secret in the link is the permission. */
+async function studentFile(env: Env, request: Request, token: string, id: string): Promise<Response> {
+  if (!isUuid(id)) return notFound();
+  const student = await studentByToken(env, token);
+  if (!student) return notFound();
+  // Only this student's files, and only the ones the tutor shares.
+  return openFile(env, request, `id=eq.${id}&student_id=eq.${student.id}&shared=is.true`);
+}
+
+/** Sends the signed-in tutor to a short-lived download link for one of their files. */
+async function tutorFile(env: Env, request: Request, id: string): Promise<Response> {
+  const tutor = await tutorId(request, env);
+  if (!tutor) return redirect("/auth/sign-in");
+  if (!isUuid(id)) return notFound();
+  return openFile(env, request, `id=eq.${id}&tutor_id=eq.${tutor}`);
+}
+
+type UploadOwner = { tutorId: string; studentId: string; fromFamily: boolean };
+
+/** Step 1 of an upload: a short-lived URL the browser can send the file to. */
+async function startUpload(env: Env, owner: UploadOwner, input: Record<string, unknown>): Promise<Response> {
+  const { fileName, size } = input;
+  if (typeof fileName !== "string" || !fileName || fileName.length > 300) return fail("That file can't be uploaded.");
+  if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) return fail("That file is empty.");
+  if (size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
+
+  if (owner.fromFamily) {
+    const response = await fetch(
+      `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/materials?student_id=eq.${owner.studentId}&from_family=is.true&select=id`,
+      { method: "HEAD", headers: { ...keyHeaders(env), Prefer: "count=exact" } },
+    );
+    const count = Number(response.headers.get("content-range")?.split("/")[1]);
+    if (count >= MAX_FAMILY_FILES)
+      return fail("This page has reached its upload limit. Ask your tutor to clear some files.");
+  }
+
+  const contentType = (typeof input.contentType === "string" && input.contentType) || "application/octet-stream";
+  const key = newStorageKey(owner.tutorId, owner.studentId, fileName);
+  return ok({ url: await signUpload(env, key), key, contentType: contentType.slice(0, 200) });
+}
+
+/** Step 2: the file is in storage, record it against the student. */
+async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, unknown>): Promise<Response> {
+  const { key } = input;
+  if (typeof key !== "string" || !keyBelongsTo(key, owner.tutorId, owner.studentId))
+    return fail(owner.fromFamily ? "That upload doesn't belong to this page." : "That upload doesn't belong to this student.");
+
+  // Trust what storage says about the object, not what the browser claims.
+  const stored = await objectInfo(env, key);
+  if (!stored) return fail("The upload didn't finish. Try again.");
+  if (stored.size > MAX_FILE_BYTES) {
+    await deleteObjects(env, [key]);
+    return fail("Files can be up to 25 MB.");
+  }
+
+  const fileName = cleanFileName(typeof input.fileName === "string" ? input.fileName : "");
+  await insertMaterial(env, {
+    tutor_id: owner.tutorId,
+    student_id: owner.studentId,
+    kind: "file",
+    title: fileName,
+    storage_key: key,
+    file_name: fileName,
+    mime_type: stored.contentType,
+    size_bytes: stored.size,
+    from_family: owner.fromFamily,
+  });
+  return ok(null);
+}
+
+/** Student uploads: the secret in the student's link is the permission. */
+async function studentUpload(env: Env, request: Request, token: string, finish: boolean): Promise<Response> {
+  const student = await studentByToken(env, token);
+  if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
+  const owner = { tutorId: student.tutor_id, studentId: student.id, fromFamily: true };
+  const input = await readJson(request);
+  return finish ? finishUpload(env, owner, input) : startUpload(env, owner, input);
+}
+
+async function tutorUpload(env: Env, request: Request, finish: boolean): Promise<Response> {
+  const tutor = await tutorId(request, env);
+  if (!tutor) return fail("You are signed out. Sign in and try again.", 401);
+  const input = await readJson(request);
+  const studentId = input.studentId;
+  if (typeof studentId !== "string" || !isUuid(studentId)) return fail("That student no longer exists.");
+  const own = await rest<{ id: string }>(env, `students?id=eq.${studentId}&tutor_id=eq.${tutor}&select=id&limit=1`);
+  if (own.length === 0) return fail("That student no longer exists.");
+  const owner = { tutorId: tutor, studentId, fromFamily: false };
+  return finish ? finishUpload(env, owner, input) : startUpload(env, owner, input);
+}
+
+/** After a tutor deletes materials or a student: remove the files themselves. */
+async function tutorDeleteFiles(env: Env, request: Request): Promise<Response> {
+  const tutor = await tutorId(request, env);
+  if (!tutor) return fail("You are signed out. Sign in and try again.", 401);
+  const { keys } = await readJson(request);
+  if (!Array.isArray(keys) || keys.length > 50) return fail("Nothing to delete.");
+  const own = keys.filter((key): key is string => typeof key === "string" && keyBelongsTo(key, tutor));
+  if (own.length === 0) return ok(null);
+
+  // Never remove a file that a row still points to: the row is deleted first, by the tutor.
+  const list = own.map((key) => `"${key}"`).join(",");
+  const used = await rest<{ storage_key: string }>(
+    env,
+    `materials?tutor_id=eq.${tutor}&storage_key=in.(${encodeURIComponent(list)})&select=storage_key`,
+  );
+  const inUse = new Set(used.map((row) => row.storage_key));
+  await deleteObjects(env, own.filter((key) => !inUse.has(key)));
+  return ok(null);
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Calendar feeds                                                                                 */
+/* ---------------------------------------------------------------------------------------------- */
+
+type FeedLesson = {
+  id: string;
+  student_id: string;
+  starts_at: string;
+  minutes: number;
+  status: string;
+  topic: string | null;
+  meeting_url: string | null;
+  updated_at: string;
+};
+type FeedStudent = { id: string; tutor_id: string; name: string; meeting_url: string | null };
+const FEED_LESSON = "id,student_id,starts_at,minutes,status,topic,meeting_url,updated_at";
+
+/**
+ * A subscribable calendar. The secret is one of three: a tutor's calendar token (all their
+ * lessons), a parent's link token (the lessons of all their children) or a student's link token
+ * (their own lessons).
+ */
+async function calendar(env: Env, rawToken: string): Promise<Response> {
+  const token = rawToken.replace(/\.ics$/i, "");
+  if (!isToken(token)) return notFound();
+  const since = encodeURIComponent(new Date(Date.now() - 60 * 86_400_000).toISOString());
+  const feed = (title: string, events: IcsEvent[]) =>
+    new Response(buildCalendar(title, events), {
+      headers: { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "private, max-age=300" },
+    });
+
+  const tutors = await rest<{ user_id: string; meeting_url: string | null }>(
+    env,
+    `tutors?calendar_token=eq.${token}&select=user_id,meeting_url&limit=1`,
+  );
+  const tutor = tutors[0];
+  if (tutor) {
+    const [lessons, students] = await Promise.all([
+      rest<FeedLesson>(env, `lessons?tutor_id=eq.${tutor.user_id}&starts_at=gte.${since}&select=${FEED_LESSON}&order=starts_at&limit=1000`),
+      rest<FeedStudent>(env, `students?tutor_id=eq.${tutor.user_id}&select=id,tutor_id,name,meeting_url`),
+    ]);
+    const byId = new Map(students.map((s) => [s.id, s]));
+    return feed(
+      "Lessons",
+      lessons.map((lesson) => {
+        const student = byId.get(lesson.student_id);
+        return {
+          uid: lesson.id,
+          start: new Date(lesson.starts_at),
+          minutes: lesson.minutes,
+          title: `${student?.name ?? "Lesson"}${lesson.topic ? `: ${lesson.topic}` : ""}`,
+          url: lesson.meeting_url ?? student?.meeting_url ?? tutor.meeting_url,
+          cancelled: lesson.status === "cancelled",
+          updatedAt: new Date(lesson.updated_at),
+        };
+      }),
+    );
+  }
+
+  // A parent's link covers every child of theirs; a student's link covers that student.
+  const parents = await rest<{ id: string }>(env, `parents?portal_token=eq.${token}&select=id&limit=1`);
+  const students = await rest<FeedStudent>(
+    env,
+    parents[0]
+      ? `students?parent_id=eq.${parents[0].id}&archived_at=is.null&select=id,tutor_id,name,meeting_url&order=name`
+      : `students?student_token=eq.${token}&archived_at=is.null&select=id,tutor_id,name,meeting_url`,
+  );
+  if (students.length === 0) return notFound();
+  const owners = await rest<{ name: string; meeting_url: string | null }>(
+    env,
+    `tutors?user_id=eq.${students[0].tutor_id}&select=name,meeting_url&limit=1`,
+  );
+  const owner = owners[0];
+  if (!owner) return notFound();
+
+  const byId = new Map(students.map((s) => [s.id, s]));
+  const lessons = await rest<FeedLesson>(
+    env,
+    `lessons?student_id=in.(${students.map((s) => s.id).join(",")})&starts_at=gte.${since}&select=${FEED_LESSON}&order=starts_at&limit=1000`,
+  );
+  const title = students.length === 1 ? `${students[0].name}'s lessons` : `Lessons with ${owner.name}`;
+  return feed(
+    title,
+    lessons.map((lesson) => {
+      const student = byId.get(lesson.student_id)!;
+      return {
+        uid: lesson.id,
+        start: new Date(lesson.starts_at),
+        minutes: lesson.minutes,
+        title: `${student.name}'s lesson with ${owner.name}`,
+        description: lesson.topic ?? undefined,
+        url: lesson.meeting_url ?? student.meeting_url ?? owner.meeting_url,
+        cancelled: lesson.status === "cancelled",
+        updatedAt: new Date(lesson.updated_at),
+      };
+    }),
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Routing                                                                                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+export async function handle(request: Request, env: Env): Promise<Response> {
+  const path = new URL(request.url).pathname.split("/").filter(Boolean);
+  const [a, b, c, d, e] = path;
+  const get = request.method === "GET" || request.method === "HEAD";
+  const post = request.method === "POST" && sameOrigin(request);
+
+  if (get) {
+    if (a === "cal" && path.length === 2) return calendar(env, b);
+    if (a === "files" && path.length === 2) return tutorFile(env, request, b);
+    if (a === "s" && c === "files" && path.length === 4) return studentFile(env, request, b, d);
+    if (a === "api" && b === "s" && path.length === 3) return studentPage(env, c);
+    if (a === "api" && b === "p" && path.length === 3) return parentPage(env, c);
+    // A student's page in the workspace used to be /students/<id>.
+    if (a === "students" && path.length === 2 && isUuid(b)) return redirect(`/student?id=${b}`);
+  }
+  if (post && a === "api") {
+    if (b === "uploads" && path.length === 2) return tutorUpload(env, request, false);
+    if (b === "uploads" && c === "finish" && path.length === 3) return tutorUpload(env, request, true);
+    if (b === "files" && c === "delete" && path.length === 3) return tutorDeleteFiles(env, request);
+    if (b === "s" && d === "uploads" && path.length === 4) return studentUpload(env, request, c, false);
+    if (b === "s" && d === "uploads" && e === "finish" && path.length === 5) return studentUpload(env, request, c, true);
+  }
+  if (a === "api") return notFound();
+  // Anything else is not ours: the asset layer answers with the "not here" page.
+  return env.ASSETS.fetch(request);
+}
+
+const worker = {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await handle(request, env);
+    } catch (error) {
+      console.error(error);
+      return new Response("Something went wrong", { status: 500, headers: PRIVATE });
+    }
+  },
+};
+
+export default worker;

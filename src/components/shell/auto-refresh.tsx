@@ -1,14 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { refresh } from "@/lib/live";
 
 /** Re-reads the page once a minute while it is visible, so "in 5 min" and Join stay true. */
 export function AutoRefresh({ seconds = 60 }: { seconds?: number }) {
-  const router = useRouter();
   useEffect(() => {
     const tick = () => {
-      if (document.visibilityState === "visible") router.refresh();
+      if (document.visibilityState === "visible") refresh();
     };
     const id = window.setInterval(tick, seconds * 1000);
     document.addEventListener("visibilitychange", tick);
@@ -16,6 +15,6 @@ export function AutoRefresh({ seconds = 60 }: { seconds?: number }) {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [router, seconds]);
+  }, [seconds]);
   return null;
 }

@@ -1,21 +1,8 @@
 import Link from "@/components/link";
 import { Suspense } from "react";
 import { Wordmark } from "@/components/logo";
-import { AccountMenu, RailNav, TabBar } from "@/components/shell/nav";
-import { requireTutor } from "@/lib/session";
-
-async function Account({ compact }: { compact?: boolean }) {
-  const tutor = await requireTutor();
-  return <AccountMenu name={tutor.name} email={tutor.email} compact={compact} />;
-}
-
-function AccountFallback({ compact }: { compact?: boolean }) {
-  return (
-    <div className={compact ? "flex size-11 items-center justify-center" : "flex items-center gap-3 p-2"}>
-      <span className="size-9 rounded-full bg-rail-active" />
-    </div>
-  );
-}
+import { Account } from "@/components/shell/account";
+import { RailNav, TabBar } from "@/components/shell/nav";
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
@@ -38,9 +25,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           <RailNav />
         </Suspense>
         <div className="mt-auto p-3">
-          <Suspense fallback={<AccountFallback />}>
-            <Account />
-          </Suspense>
+          <Account />
         </div>
       </aside>
 
@@ -50,9 +35,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           <Link href="/today" className="rounded-control focus-visible:outline-rail-ink">
             <Wordmark className="text-lead" />
           </Link>
-          <Suspense fallback={<AccountFallback compact />}>
-            <Account compact />
-          </Suspense>
+          <Account compact />
         </div>
       </header>
 
