@@ -12,7 +12,7 @@ import {
   deleteObject,
   keyBelongsTo,
   newStorageKey,
-  objectSize,
+  objectInfo,
   signUpload,
 } from "@/lib/storage";
 import { safeHttpUrl } from "@/lib/urls";
@@ -82,9 +82,10 @@ export async function finishUpload(input: {
   if (!(await ownStudent(tutor.userId, input.studentId)))
     return fail("That student no longer exists.");
 
-  const size = await objectSize(input.key);
-  if (size === null) return fail("The upload didn't finish. Try again.");
-  if (size > MAX_FILE_BYTES) {
+  // Trust what storage says about the object, not what the browser claims.
+  const stored = await objectInfo(input.key);
+  if (!stored) return fail("The upload didn't finish. Try again.");
+  if (stored.size > MAX_FILE_BYTES) {
     await deleteObject(input.key);
     return fail("Files can be up to 25 MB.");
   }
@@ -98,8 +99,8 @@ export async function finishUpload(input: {
     title: fileName,
     storageKey: input.key,
     fileName,
-    mimeType: input.contentType.slice(0, 200),
-    sizeBytes: size,
+    mimeType: stored.contentType,
+    sizeBytes: stored.size,
   });
   refresh();
   return done();
@@ -247,12 +248,20 @@ export async function finishFamilyUpload(input: {
   if (!keyBelongsTo(input.key, student.tutorId, student.id))
     return fail("That upload doesn't belong to this page.");
 
-  const size = await objectSize(input.key);
-  if (size === null) return fail("The upload didn't finish. Try again.");
-  if (size > MAX_FILE_BYTES) {
+  const stored = await objectInfo(input.key);
+  if (!stored) return fail("The upload didn't finish. Try again.");
+  if (stored.size > MAX_FILE_BYTES) {
     await deleteObject(input.key);
     return fail("Files can be up to 25 MB.");
   }
+
+  // The same object must not be recorded twice.
+  const [existing] = await db
+    .select({ id: materials.id })
+    .from(materials)
+    .where(eq(materials.storageKey, input.key))
+    .limit(1);
+  if (existing) return done();
 
   const fileName = cleanFileName(input.fileName);
   await db.insert(materials).values({
@@ -262,8 +271,8 @@ export async function finishFamilyUpload(input: {
     title: fileName,
     storageKey: input.key,
     fileName,
-    mimeType: input.contentType.slice(0, 200),
-    sizeBytes: size,
+    mimeType: stored.contentType,
+    sizeBytes: stored.size,
     fromFamily: true,
   });
   refresh();

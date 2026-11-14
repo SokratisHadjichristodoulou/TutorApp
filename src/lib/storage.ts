@@ -73,11 +73,15 @@ export async function signDownload(key: string, fileName: string, inline = false
   );
 }
 
-/** Size in bytes of an uploaded object, or null when it is not there. */
-export async function objectSize(key: string): Promise<number | null> {
+/** Size and stored content type of an uploaded object, or null when it is not there. */
+export async function objectInfo(key: string): Promise<{ size: number; contentType: string } | null> {
   try {
     const head = await s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
-    return head.ContentLength ?? null;
+    if (head.ContentLength == null) return null;
+    return {
+      size: head.ContentLength,
+      contentType: (head.ContentType ?? "application/octet-stream").slice(0, 200),
+    };
   } catch {
     return null;
   }

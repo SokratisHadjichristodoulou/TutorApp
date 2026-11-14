@@ -31,8 +31,10 @@ equal metric cards with one indigo accent.
 
 OWN-WORLD: Bottle-green buckram rail; cool green-tinted white ground; white work surfaces separated
 by hairlines, not card stacks. Three inks with jobs: green-black for done, stamp blue for upcoming,
-vermilion for money due. Atkinson Hyperlegible Next for all UI; Sofia Sans Condensed caps only for
-date stamps and state stamps. Each student keeps one spine-dot hue everywhere.
+vermilion for money due. Hanken Grotesk for all UI (changed during the build from Atkinson
+Hyperlegible Next, whose slashed zeros made every time and price noisy); Sofia Sans Condensed caps
+only for date stamps and state stamps. Each student keeps one spine-dot hue everywhere; reds are
+excluded from that wheel so red only ever means money due.
 - Raise from the split-flap board: columns never move; a cancelled or missed lesson restyles its row
   in place.
 - Raise from the ticket wallet: nothing disappears, it cancels. Cancelled lessons stay in the log,
@@ -45,13 +47,13 @@ date stamps and state stamps. Each student keeps one spine-dot hue everywhere.
 STORY: The tutor sees at a glance what is next, what still needs logging and what is owed, then acts
 in one step. The parent understands the same record without an account.
 
-FIRST VIEWPORT: 1440 wide. Left: 232px green rail with wordmark, five destinations, account at the
-foot. Main: date heading with "New lesson" at right. Row one: next lesson (student, date stamp,
-countdown, Join) beside the "to log" queue. Row two: this week's lessons as a stamped date column
-beside "owed to you" with one total and per-student amounts with Remind.
+FIRST VIEWPORT: 1440 wide. Left: 232px green rail with wordmark, four destinations, account at the
+foot. Main: date heading with "New lesson" at right. Left column: next lesson (student, date stamp,
+countdown, Join) above the next seven days as a stamped date column. Right column: the "to log"
+queue above "owed to you" with one total and per-student amounts with Remind.
 
 FORM: library date-due slip and borrower's card, position 5 of 7 on the grounded list.
 seed:7f3210465fe37aac. Signature interaction: marking a lesson done or a balance paid lands a stamp
-(scale and ink settle, 180ms, once). Motion grammar: state changes only, 150 to 220ms ease-out.
+(scale and ink settle, about 200ms, once). Motion grammar: state changes only, 150 to 220ms ease-out.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
