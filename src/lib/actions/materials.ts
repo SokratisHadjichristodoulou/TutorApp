@@ -1,32 +1,20 @@
-"use server";
-
-import { refresh } from "next/cache";
 import { z } from "zod";
+import { refresh } from "@/lib/live";
 import { requireTutor } from "@/lib/session";
 import {
   MAX_FILE_BYTES,
-  cleanFileName,
   deleteObjects,
-  keyBelongsTo,
-  newStorageKey,
-  objectInfo,
-  signUpload,
+  finishLinkUpload,
+  finishTutorUpload,
+  startLinkUpload,
+  startTutorUpload,
+  type UploadTicket,
 } from "@/lib/storage";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { maybe, must } from "@/lib/supabase/must";
-import { createClient } from "@/lib/supabase/server";
-import { isToken, isUuid } from "@/lib/tokens";
+import { createClient } from "@/lib/supabase/browser";
+import { isUuid } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
-import { done, fail, ok, type ActionResult } from "./result";
-
-const uploadInput = z.object({
-  studentId: z.uuid(),
-  fileName: z.string().min(1).max(300),
-  size: z.number().int().positive(),
-  contentType: z.string().max(200),
-});
-
-const MAX_FAMILY_FILES = 200;
+import { done, fail, type ActionResult } from "./result";
 
 async function ownStudent(tutorId: string, studentId: string) {
   if (!isUuid(studentId)) return null;
@@ -41,24 +29,17 @@ async function ownStudent(tutorId: string, studentId: string) {
   );
 }
 
-/** Step 1 of an upload: get a short-lived URL the browser can send the file to. */
-export async function startUpload(input: {
-  studentId: string;
-  fileName: string;
-  size: number;
-  contentType: string;
-}): Promise<ActionResult<{ url: string; key: string; contentType: string }>> {
-  const tutor = await requireTutor();
-  const parsed = uploadInput.safeParse(input);
-  if (!parsed.success) return fail("That file can't be uploaded.");
-  if (parsed.data.size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
-  if (!(await ownStudent(tutor.userId, parsed.data.studentId)))
-    return fail("That student no longer exists.");
+type UploadInput = { fileName: string; size: number; contentType: string };
 
-  const contentType = parsed.data.contentType || "application/octet-stream";
-  const key = newStorageKey(tutor.userId, parsed.data.studentId, parsed.data.fileName);
-  const url = await signUpload(key);
-  return ok({ url, key, contentType });
+/**
+ * Uploads go through this site's Worker (src/worker): it checks who is asking, then signs a
+ * short-lived URL the browser sends the file to, and records the file once storage has it.
+ */
+
+/** Step 1 of an upload: get a short-lived URL the browser can send the file to. */
+export async function startUpload(input: UploadInput & { studentId: string }): Promise<ActionResult<UploadTicket>> {
+  if (input.size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
+  return startTutorUpload(input);
 }
 
 /** Step 2: the file is in storage, record it against the student. */
@@ -68,34 +49,8 @@ export async function finishUpload(input: {
   fileName: string;
   contentType: string;
 }): Promise<ActionResult> {
-  const tutor = await requireTutor();
-  if (typeof input.key !== "string" || !keyBelongsTo(input.key, tutor.userId, input.studentId))
-    return fail("That upload doesn't belong to this student.");
-  if (!(await ownStudent(tutor.userId, input.studentId)))
-    return fail("That student no longer exists.");
-
-  // Trust what storage says about the object, not what the browser claims.
-  const stored = await objectInfo(input.key);
-  if (!stored) return fail("The upload didn't finish. Try again.");
-  if (stored.size > MAX_FILE_BYTES) {
-    await deleteObjects([input.key]);
-    return fail("Files can be up to 25 MB.");
-  }
-
-  const fileName = cleanFileName(String(input.fileName ?? ""));
-  const supabase = await createClient();
-  const { error } = await supabase.from("materials").insert({
-    tutor_id: tutor.userId,
-    student_id: input.studentId,
-    kind: "file",
-    title: fileName,
-    storage_key: input.key,
-    file_name: fileName,
-    mime_type: stored.contentType,
-    size_bytes: stored.size,
-  });
-  // 23505: this object was already recorded (a double submit). Nothing more to do.
-  if (error && error.code !== "23505") throw new Error(error.message);
+  const result = await finishTutorUpload({ studentId: input.studentId, key: input.key, fileName: input.fileName });
+  if (!result.ok) return result;
   refresh();
   return done();
 }
@@ -223,49 +178,14 @@ export async function deleteMaterial(id: string): Promise<ActionResult> {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Student uploads. No account: the secret in the student's link is the permission, so these   */
-/* use the service role and must stay scoped to the one student that link belongs to.          */
+/* Student uploads. No account: the secret in the student's link is the permission, and the     */
+/* Worker checks it and keeps the upload scoped to the one student that link belongs to.        */
 /* ------------------------------------------------------------------------------------------ */
 
-async function studentByToken(token: string) {
-  if (typeof token !== "string" || !isToken(token)) return null;
-  const admin = createAdminClient();
-  const student = maybe(
-    await admin
-      .from("students")
-      .select("id, tutor_id, archived_at")
-      .eq("student_token", token)
-      .maybeSingle(),
-  );
-  return student && !student.archived_at ? student : null;
-}
-
-export async function startStudentUpload(input: {
-  token: string;
-  fileName: string;
-  size: number;
-  contentType: string;
-}): Promise<ActionResult<{ url: string; key: string; contentType: string }>> {
-  const student = await studentByToken(input.token);
-  if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
-  if (typeof input.fileName !== "string" || !input.fileName || input.fileName.length > 300)
-    return fail("That file can't be uploaded.");
-  if (!Number.isInteger(input.size) || input.size <= 0) return fail("That file is empty.");
+export async function startStudentUpload(input: UploadInput & { token: string }): Promise<ActionResult<UploadTicket>> {
   if (input.size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
-
-  const admin = createAdminClient();
-  const { count } = await admin
-    .from("materials")
-    .select("id", { count: "exact", head: true })
-    .eq("student_id", student.id)
-    .eq("from_family", true);
-  if ((count ?? 0) >= MAX_FAMILY_FILES)
-    return fail("This page has reached its upload limit. Ask your tutor to clear some files.");
-
-  const contentType = (String(input.contentType ?? "") || "application/octet-stream").slice(0, 200);
-  const key = newStorageKey(student.tutor_id, student.id, input.fileName);
-  const url = await signUpload(key);
-  return ok({ url, key, contentType });
+  const { token, ...file } = input;
+  return startLinkUpload(token, file);
 }
 
 export async function finishStudentUpload(input: {
@@ -274,32 +194,8 @@ export async function finishStudentUpload(input: {
   fileName: string;
   contentType: string;
 }): Promise<ActionResult> {
-  const student = await studentByToken(input.token);
-  if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
-  if (typeof input.key !== "string" || !keyBelongsTo(input.key, student.tutor_id, student.id))
-    return fail("That upload doesn't belong to this page.");
-
-  const stored = await objectInfo(input.key);
-  if (!stored) return fail("The upload didn't finish. Try again.");
-  if (stored.size > MAX_FILE_BYTES) {
-    await deleteObjects([input.key]);
-    return fail("Files can be up to 25 MB.");
-  }
-
-  const fileName = cleanFileName(String(input.fileName ?? ""));
-  const admin = createAdminClient();
-  const { error } = await admin.from("materials").insert({
-    tutor_id: student.tutor_id,
-    student_id: student.id,
-    kind: "file",
-    title: fileName,
-    storage_key: input.key,
-    file_name: fileName,
-    mime_type: stored.contentType,
-    size_bytes: stored.size,
-    from_family: true,
-  });
-  if (error && error.code !== "23505") throw new Error(error.message);
+  const result = await finishLinkUpload(input.token, { key: input.key, fileName: input.fileName });
+  if (!result.ok) return result;
   refresh();
   return done();
 }

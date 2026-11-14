@@ -1,35 +1,16 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
-// Host-agnostic: no adapter-specific options. Works with `next start` and on
-// Cloudflare via @opennextjs/cloudflare. Every page is rendered per request.
-const nextConfig: NextConfig = {
+// The site is a static export: `next build` writes plain files to out/, and Cloudflare serves
+// them without running any code. That is what keeps it inside the free plan's CPU limit (see
+// README, "Why the site is static"). The little that needs a server is the Worker in src/worker.
+//
+// Response headers and the address rewrites for /s/<link> and /p/<link> live in public/_headers
+// and public/_redirects, which Cloudflare reads from the output.
+const base: NextConfig = {
   poweredByHeader: false,
   // No image optimisation is used, which keeps every host the same.
   images: { unoptimized: true },
-  async headers() {
-    return [
-      {
-        source: "/:path*",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
-          { key: "Strict-Transport-Security", value: "max-age=31536000" },
-          // Nothing here is public content.
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-        ],
-      },
-      {
-        // Parent pages, student pages and calendar feeds carry a secret in the address: never
-        // leak it onwards.
-        source: "/(p|s|cal)/:path*",
-        headers: [
-          { key: "Referrer-Policy", value: "no-referrer" },
-        ],
-      },
-    ];
-  },
   turbopack: {
     rules: {
       "*.css": {
@@ -40,4 +21,23 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// `npm run dev` has no Cloudflare in front of it, so it does the same rewrites itself and passes
+// the Worker's addresses to `npm run cf:preview` (port 8787) when that is running.
+const worker = process.env.WORKER_URL ?? "http://localhost:8787";
+const development: NextConfig = {
+  ...base,
+  async rewrites() {
+    return [
+      { source: "/s/:token/files/:id", destination: `${worker}/s/:token/files/:id` },
+      { source: "/s/:token", destination: "/s" },
+      { source: "/p/:token", destination: "/p" },
+      { source: "/api/:path*", destination: `${worker}/api/:path*` },
+      { source: "/cal/:token", destination: `${worker}/cal/:token` },
+      { source: "/files/:id", destination: `${worker}/files/:id` },
+    ];
+  },
+};
+
+export default function config(phase: string): NextConfig {
+  return phase === PHASE_DEVELOPMENT_SERVER ? development : { ...base, output: "export" };
+}

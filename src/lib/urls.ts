@@ -1,13 +1,7 @@
-import "server-only";
-import { headers } from "next/headers";
-
 /** The public origin of this deployment, for links that leave the app (student and parent pages, emails). */
-export async function appOrigin(): Promise<string> {
+export function appOrigin(): string {
   if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  return `${proto}://${host}`;
+  return window.location.origin;
 }
 
 /** Only allow redirects to paths on this site ("/today"), never "//evil.com". */

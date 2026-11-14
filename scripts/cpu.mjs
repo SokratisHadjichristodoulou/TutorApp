@@ -1,0 +1,180 @@
+// Dev tool: measures the CPU time the local Workers build spends per request, with the V8
+// profiler of `wrangler dev` (inspector on :9229). Cloudflare's free plan allows about 10 ms per
+// request. Its own figure for the live Worker comes from `npx wrangler tail tutorapp --format json`;
+// its machines are slower than a laptop, so read these numbers as a lower bound.
+// A page is a static file and never starts the Worker: it shows as 0.
+//   npm run cf:preview                                  (in another terminal)
+//   node scripts/cpu.mjs                                every page and Worker address, as the test tutor
+//   node scripts/cpu.mjs /today /cal/<token>            only these paths
+//   node scripts/cpu.mjs --top /api/p/<token>           also print where the time went
+import { chromium } from "playwright-core";
+import { createClient } from "@supabase/supabase-js";
+import { config } from "dotenv";
+
+config({ path: ".env.local", quiet: true });
+const base = process.env.SHOTS_BASE_URL ?? "http://localhost:8787";
+const inspector = process.env.INSPECTOR_URL ?? "http://127.0.0.1:9229";
+const args = process.argv.slice(2);
+const top = args.includes("--top");
+const runs = Number(process.env.CPU_RUNS ?? 5);
+const gapMs = Number(process.env.CPU_GAP_MS ?? 1);
+let paths = args.filter((a) => a.startsWith("/") || a.startsWith("POST "));
+
+// --- inspector -------------------------------------------------------------------------------
+const targets = await (await fetch(`${inspector}/json`)).json();
+const ws = new WebSocket(targets[0].webSocketDebuggerUrl, {
+  // The inspector proxy of wrangler dev only accepts its own DevTools page.
+  headers: { Origin: "https://devtools.devprod.cloudflare.dev" },
+});
+await new Promise((resolve, reject) => {
+  ws.onopen = resolve;
+  ws.onerror = () => reject(new Error(`Cannot reach the inspector at ${inspector}`));
+});
+let seq = 0;
+const waiting = new Map();
+ws.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  if (message.id && waiting.has(message.id)) {
+    waiting.get(message.id)(message);
+    waiting.delete(message.id);
+  }
+};
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++seq;
+    waiting.set(id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+await send("Profiler.enable");
+await send("Profiler.setSamplingInterval", { interval: 100 });
+
+/** Runs `fn` under the profiler and returns the busy milliseconds, with the hottest functions. */
+async function profile(fn) {
+  await send("Profiler.start");
+  const out = await fn();
+  const { profile } = await send("Profiler.stop");
+  const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  const self = new Map();
+  let busy = 0;
+  profile.samples.forEach((id, i) => {
+    const node = byId.get(id);
+    const name = node.callFrame.functionName;
+    // The profiler takes no samples while the Worker waits on the network, so a long gap
+    // between two samples is waiting, not work. Count at most `gapMs` of it.
+    const dt = Math.min(profile.timeDeltas[i] / 1000, gapMs);
+    if (name === "(idle)" || name === "(root)") return;
+    busy += dt;
+    const file = node.callFrame.url.split("/").slice(-2).join("/");
+    const key = `${name || "(anonymous)"}  ${file}:${node.callFrame.lineNumber}`;
+    self.set(key, (self.get(key) ?? 0) + dt);
+  });
+  return { busy, self, out };
+}
+
+// --- a signed-in browser session, and the two secret links -----------------------------------
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+const context = await browser.newContext();
+const page = await context.newPage();
+await page.goto(`${base}/auth/sign-in`);
+await page.fill("#email", process.env.DEV_TEST_EMAIL);
+await page.fill("#password", process.env.DEV_TEST_PASSWORD);
+await page.click('button[type="submit"]');
+await page.waitForURL("**/today", { timeout: 30000 });
+const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join("; ");
+await browser.close();
+
+const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+const { data: tutor } = await admin.from("tutors").select("user_id").eq("email", process.env.DEV_TEST_EMAIL).single();
+const { data: students } = await admin
+  .from("students")
+  .select("id, student_token, parent_id")
+  .eq("tutor_id", tutor.user_id)
+  .not("parent_id", "is", null)
+  .limit(1);
+const student = students?.[0];
+if (!student) throw new Error("The test tutor has no students. Run: node scripts/seed-demo.mjs add");
+const { data: parent } = await admin.from("parents").select("portal_token").eq("id", student.parent_id).single();
+
+const { data: file } = await admin
+  .from("materials")
+  .select("id, student_id, students!inner(student_token)")
+  .eq("tutor_id", tutor.user_id)
+  .eq("kind", "file")
+  .eq("shared", true)
+  .limit(1)
+  .maybeSingle();
+
+if (paths.length === 0) {
+  paths = [
+    // Pages: static files.
+    "/auth/sign-in",
+    "/today",
+    "/students",
+    `/student?id=${student.id}`,
+    "/schedule",
+    "/payments",
+    "/settings",
+    `/s/${student.student_token}`,
+    `/p/${parent.portal_token}`,
+    // The Worker.
+    `/api/s/${student.student_token}`,
+    `/api/p/${parent.portal_token}`,
+    `/cal/${student.student_token}.ics`,
+    `/cal/${parent.portal_token}.ics`,
+    ...(file ? [`/files/${file.id}`, `/s/${file.students.student_token}/files/${file.id}`] : []),
+    `POST /api/uploads ${JSON.stringify({ studentId: student.id, fileName: "cpu-test.pdf", size: 1000, contentType: "application/pdf" })}`,
+  ];
+}
+
+const show = (path) =>
+  path
+    .replace(/ \{.*$/, "")
+    .replace(/\/(s|p|cal)\/[^/?.]+/, "/$1/<token>")
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, "<id>");
+const publicLink = (path) => /^\/(api\/)?(s|p|cal)\//.test(path);
+const get = async (target) => {
+  const [, method = "GET", path, body] = /^(?:(POST) )?(\S+)(?: (.*))?$/.exec(target);
+  const response = await fetch(`${base}${path}`, {
+    method,
+    redirect: "manual",
+    headers: { ...(publicLink(path) ? {} : { cookie }), ...(body ? { "content-type": "application/json" } : {}) },
+    body,
+  });
+  const bytes = (await response.arrayBuffer()).byteLength;
+  return { status: response.status, bytes };
+};
+
+console.log(`CPU per request on ${base}, median of ${runs} (after one warm-up)\n`);
+console.log("request".padEnd(34), "status".padEnd(7), "bytes".padStart(8), "cpu ms".padStart(8), " each run");
+let worst = 0;
+for (const path of paths) {
+  await get(path);
+  const samples = [];
+  let last;
+  for (let i = 0; i < runs; i++) {
+    last = await profile(() => get(path));
+    samples.push(last.busy);
+  }
+  const each = samples.map((s) => s.toFixed(1)).join(" ");
+  samples.sort((a, b) => a - b);
+  const median = samples[Math.floor(samples.length / 2)];
+  worst = Math.max(worst, samples[samples.length - 1]);
+  console.log(
+    show(path).padEnd(34),
+    String(last.out.status).padEnd(7),
+    String(last.out.bytes).padStart(8),
+    median.toFixed(1).padStart(8),
+    ` ${each}`,
+  );
+  if (top) {
+    [...last.self.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 15)
+      .forEach(([key, ms]) => console.log(`      ${ms.toFixed(2).padStart(7)}  ${key.slice(0, 110)}`));
+  }
+}
+console.log(`\nSlowest single request: ${worst.toFixed(1)} ms`);
+ws.close();
+process.exit(0);

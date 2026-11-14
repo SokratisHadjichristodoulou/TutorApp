@@ -22,6 +22,7 @@ import { DateStamp, MoneyStamp, StatusStamp, lessonTone } from "@/components/ui/
 import { StudentDot } from "@/components/ui/student";
 import { deleteLesson, markLessonDone, reopenLesson } from "@/lib/actions/lessons";
 import type { ChargeState } from "@/lib/ledger";
+import { studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { firstName, lessonMessage } from "@/lib/share";
 import type { Stamp } from "@/lib/time";
@@ -253,7 +254,7 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
             </>
           )}
           {showStudent ? (
-            <MenuLink render={<Link href={`/students/${lesson.studentId}`} />}>
+            <MenuLink render={<Link href={studentHref(lesson.studentId)} />}>
               <User aria-hidden="true" />
               <span>
                 Open <bdi>{firstName(lesson.studentName)}</bdi>'s page

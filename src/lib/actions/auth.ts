@@ -1,8 +1,7 @@
-"use server";
-
-import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/env";
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "@/lib/live";
+import { forgetTutor } from "@/lib/session";
+import { createClient } from "@/lib/supabase/browser";
 import { appOrigin } from "@/lib/urls";
 import { fail, ok, type ActionResult } from "./result";
 
@@ -40,7 +39,8 @@ export async function signIn(form: FormData): Promise<ActionResult> {
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) return fail(explain(error, "We couldn't sign you in. Try again."));
-  redirect("/today");
+  forgetTutor();
+  return redirect("/today");
 }
 
 /** Creates the account. When the project asks new users to confirm their email, says so. */
@@ -59,11 +59,14 @@ export async function signUp(form: FormData): Promise<ActionResult<{ confirmEmai
     password,
     options: {
       data: { name },
-      emailRedirectTo: `${await appOrigin()}/auth/callback?next=${encodeURIComponent("/welcome")}`,
+      emailRedirectTo: `${appOrigin()}/auth/callback?next=${encodeURIComponent("/welcome")}`,
     },
   });
   if (error) return fail(explain(error, "We couldn't create the account. Try again."));
-  if (data.session) redirect("/welcome");
+  if (data.session) {
+    forgetTutor();
+    return redirect("/welcome");
+  }
   return ok({ confirmEmail: true });
 }
 
@@ -75,7 +78,7 @@ export async function requestPasswordReset(form: FormData): Promise<ActionResult
 
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${await appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/new-password")}`,
+    redirectTo: `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/new-password")}`,
   });
   // Never reveal whether an address has an account; only report being rate limited.
   if (error && (error.status === 429 || error.code === "over_email_send_rate_limit"))
@@ -96,5 +99,5 @@ export async function setNewPassword(form: FormData): Promise<ActionResult> {
 
   const { error } = await supabase.auth.updateUser({ password });
   if (error) return fail(explain(error, "We couldn't change the password. Try again."));
-  redirect("/today");
+  return redirect("/today");
 }

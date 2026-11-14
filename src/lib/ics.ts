@@ -10,17 +10,27 @@ export type IcsEvent = {
   updatedAt: Date;
 };
 
+/** 2026-11-16T17:00:00.000Z as 20261116T170000Z. */
 function stamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const iso = date.toISOString();
+  return iso.slice(0, 4) + iso.slice(5, 7) + iso.slice(8, 13) + iso.slice(14, 16) + iso.slice(17, 19) + "Z";
 }
 
+const NEEDS_ESCAPE = /[\\;,\n]/;
+
 function escape(text: string): string {
+  if (!NEEDS_ESCAPE.test(text)) return text;
   return text.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 }
 
 /** Lines longer than 75 octets must be folded with CRLF + space. */
+const encoder = new TextEncoder();
+const NOT_ASCII = /[^\x00-\x7f]/;
+
 function fold(line: string): string {
-  const encoder = new TextEncoder();
+  // Nearly every line is short and plain ASCII: one byte per character, nothing to measure.
+  // A calendar app fetches a feed about once an hour, so this runs often and must stay cheap.
+  if (line.length <= 75 && !NOT_ASCII.test(line)) return line;
   if (encoder.encode(line).length <= 75) return line;
   const out: string[] = [];
   let current = "";

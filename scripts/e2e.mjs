@@ -1,11 +1,11 @@
 // Dev tool: drives the real app in a headless browser against the dev database.
-//   node scripts/e2e.mjs            (expects `npm run dev` on :3000 and the account in .env.local)
+//   node scripts/e2e.mjs            (expects `npm run cf:preview` on :8787 and the account in .env.local)
 import { chromium } from "playwright-core";
 import { config } from "dotenv";
 import { execFileSync } from "node:child_process";
 
 config({ path: ".env.local", quiet: true });
-const base = process.env.SHOTS_BASE_URL ?? "http://localhost:3000";
+const base = process.env.SHOTS_BASE_URL ?? "http://localhost:8787";
 // This run makes a few hundred server-rendered requests in two minutes. Against the live site on
 // Cloudflare's free plan that uses up the CPU allowance and the site starts answering 503.
 if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base) && !process.env.E2E_ALLOW_REMOTE) {
@@ -124,7 +124,7 @@ let parentPageUrl = "";
 await step("a student has two links: their own page and the parent's", async () => {
   await page.goto(`${base}/students`);
   await page.getByRole("link", { name: /Alex Jansen/ }).click();
-  await page.waitForURL("**/students/*");
+  await page.waitForURL("**/student?id=*");
   await page.getByRole("heading", { name: "Alex Jansen" }).waitFor();
   studentUrl = page.url();
   const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
@@ -231,7 +231,7 @@ await step("add a brother or sister to a parent who is already there", async () 
   await page.selectOption("#st-parent-choice", option);
   if ((await page.inputValue("#st-email")) !== "rui.costa@example.com") throw new Error("the parent's details were not filled in");
   await dialog.getByRole("button", { name: "Add student" }).click();
-  await page.waitForURL(/\/students\/[0-9a-f-]{36}$/, { timeout: 20000 });
+  await page.waitForURL(/\/student\?id=[0-9a-f-]{36}$/, { timeout: 20000 });
   await page.getByRole("region", { name: "Pages to share" }).getByText("One page for Pedro Costa and Mila Costa").waitFor({ timeout: 15000 });
 });
 
@@ -287,7 +287,7 @@ await step("student can filter old materials", async () => {
 });
 
 await step("tutor sees the student's file marked as theirs", async () => {
-  await page.goto(`${studentUrl}?tab=materials`);
+  await page.goto(`${studentUrl}&tab=materials`);
   await page.getByRole("link", { name: "homework-photo.png", exact: true }).first().waitFor({ timeout: 15000 });
   await page.getByText("From student").first().waitFor();
 });
@@ -357,13 +357,28 @@ await step("each link only opens its own page", async () => {
   if (viaParent.status() !== 404) throw new Error(`the parent's link opened a file: ${viaParent.status()}`);
 });
 
-await step("neither can reach tutor pages or tutor files", async () => {
-  const today = await studentSide.request.get(`${base}/students`, { maxRedirects: 0 });
+await step("neither can reach tutor pages, tutor data or tutor files", async () => {
+  // A tutor page is the same static file for everyone; what matters is that it shows nothing
+  // and sends a visitor without a session to sign-in.
+  await spage.goto(`${base}/students`);
+  await spage.waitForURL("**/auth/sign-in**", { timeout: 15000 });
+  const shell = await (await studentSide.request.get(`${base}/students`)).text();
+  if (shell.includes("Alex Jansen")) throw new Error("a student's name is in the static page");
+  // The database refuses a browser without a session, whatever it asks for.
+  for (const table of ["students", "lessons", "transactions", "materials", "parents", "tutors"]) {
+    const rows = await parentSide.request.get(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${table}?select=*&limit=1`, {
+      headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+    });
+    const body = await rows.text();
+    if (rows.ok() && body.trim() !== "[]") throw new Error(`${table} is readable without a session`);
+  }
   const file = await parentSide.request.get(`${base}${fileHref}`, { maxRedirects: 0 });
-  if (![302, 307, 401].includes(today.status()) || ![302, 307, 401].includes(file.status())) throw new Error(`students ${today.status()}, file ${file.status()}`);
+  if (![302, 307, 401].includes(file.status())) throw new Error(`file ${file.status()}`);
   const to = file.headers()["location"] ?? "";
   if (file.status() !== 401 && !to.includes("/auth/sign-in")) throw new Error(`file redirected to ${to}`);
-  return `students ${today.status()}, file ${file.status()}`;
+  const upload = await parentSide.request.post(`${base}/api/uploads`, { data: { studentId: studentUrl.split("id=")[1], fileName: "x.pdf", size: 10, contentType: "application/pdf" } });
+  if (upload.status() !== 401) throw new Error(`upload without a session answered ${upload.status()}`);
+  return `file ${file.status()}, upload ${upload.status()}`;
 });
 
 await step("sign out", async () => {

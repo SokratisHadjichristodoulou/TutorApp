@@ -1,14 +1,11 @@
-"use server";
-
-import { refresh } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { STUDENT_HUES } from "@/lib/hues";
+import { redirect, refresh } from "@/lib/live";
 import { parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
 import { deleteObjects } from "@/lib/storage";
 import { maybe, must } from "@/lib/supabase/must";
-import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/browser";
 import { isUuid, newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
@@ -251,5 +248,5 @@ export async function deleteStudent(id: string): Promise<ActionResult> {
   if (deleted.length === 0) return fail("That student no longer exists.");
   await dropParentIfUnused(supabase, tutor.userId, deleted[0].parent_id);
   await deleteObjects(files.map((f) => f.storage_key!)).catch(() => undefined);
-  redirect("/students");
+  return redirect("/students");
 }
