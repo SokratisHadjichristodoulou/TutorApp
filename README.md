@@ -119,6 +119,14 @@ One caveat: the adapter marks Next.js "proxy" (`src/proxy.ts`) as experimental o
 the Workers build locally with the same values in `.dev.vars` (git-ignored) and
 `npm run cf:preview`.
 
+### Cloudflare plan
+
+A server-rendered page here uses 50 to 300 ms of CPU. Cloudflare's free Workers plan allows about
+10 ms per request, with some slack; once a Worker goes over it consistently, requests are cut off
+with a 503 ("Worker exceeded resource limits"). Light use gets by. For dependable use the account
+needs the Workers Paid plan, which raises the limit to 30 seconds. Do not run `scripts/e2e.mjs`
+against the live address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
+
 ### After the first deploy
 
 1. Supabase → Authentication → URL Configuration: set **Site URL** to the live address and add
