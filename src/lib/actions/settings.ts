@@ -1,14 +1,12 @@
 "use server";
 
-import { eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { auth } from "@/lib/auth/server";
-import { db } from "@/lib/db";
-import { tutors } from "@/lib/db/schema";
 import { CURRENCIES, parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
+import { must } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
 import { isValidTimezone } from "@/lib/time";
 import { newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
@@ -47,19 +45,23 @@ async function save(form: FormData, onboarding: boolean): Promise<ActionResult> 
     if (!meetingUrl) return fail("The meeting link must be a web address, like https://meet.google.com/abc.");
   }
 
-  await db
-    .update(tutors)
-    .set({
-      name: input.name,
-      timezone: input.timezone,
-      currency: input.currency,
-      rateCents,
-      lessonMinutes: input.lessonMinutes,
-      meetingUrl,
-      paymentNote: input.paymentNote || null,
-      ...(onboarding ? { onboardedAt: new Date() } : {}),
-    })
-    .where(eq(tutors.userId, tutor.userId));
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("tutors")
+      .update({
+        name: input.name,
+        timezone: input.timezone,
+        currency: input.currency,
+        rate_cents: rateCents,
+        lesson_minutes: input.lessonMinutes,
+        meeting_url: meetingUrl,
+        payment_note: input.paymentNote || null,
+        ...(onboarding ? { onboarded_at: new Date().toISOString() } : {}),
+      })
+      .eq("user_id", tutor.userId)
+      .select("user_id"),
+  );
   return done();
 }
 
@@ -78,12 +80,20 @@ export async function finishSetup(form: FormData): Promise<ActionResult> {
 /** Makes a new calendar feed address. Calendars subscribed to the old one stop updating. */
 export async function rotateCalendarLink(): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db.update(tutors).set({ calendarToken: newToken() }).where(eq(tutors.userId, tutor.userId));
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("tutors")
+      .update({ calendar_token: newToken() })
+      .eq("user_id", tutor.userId)
+      .select("user_id"),
+  );
   refresh();
   return done();
 }
 
 export async function signOut(): Promise<void> {
-  await auth.signOut();
+  const supabase = await createClient();
+  await supabase.auth.signOut();
   redirect("/auth/sign-in");
 }

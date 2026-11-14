@@ -1,14 +1,13 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
-import { and, eq, gte, gt, lt, ne, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { lessons, students } from "@/lib/db/schema";
 import { lessonPrice, parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
-import { addDays, dayKey, isValidDay, timeKey, zonedToUtc } from "@/lib/time";
+import { maybe, must } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
+import { addDays, dayKey, isValidDay, zonedToUtc } from "@/lib/time";
+import { isUuid } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
 
@@ -33,21 +32,20 @@ function field(form: FormData, key: string): string {
   return String(form.get(key) ?? "");
 }
 
+const endOf = (start: Date, minutes: number) => new Date(start.getTime() + minutes * 60_000);
+
 async function overlapCount(tutorId: string, start: Date, minutes: number, ignoreId?: string) {
-  const end = new Date(start.getTime() + minutes * 60_000);
-  const rows = await db
-    .select({ id: lessons.id })
-    .from(lessons)
-    .where(
-      and(
-        eq(lessons.tutorId, tutorId),
-        eq(lessons.status, "scheduled"),
-        lt(lessons.startsAt, end),
-        sql`${lessons.startsAt} + (${lessons.minutes} * interval '1 minute') > ${start.toISOString()}::timestamptz`,
-        ignoreId ? ne(lessons.id, ignoreId) : undefined,
-      ),
-    );
-  return rows.length;
+  const supabase = await createClient();
+  let query = supabase
+    .from("lessons")
+    .select("id", { count: "exact", head: true })
+    .eq("tutor_id", tutorId)
+    .eq("status", "scheduled")
+    .lt("starts_at", endOf(start, minutes).toISOString())
+    .gt("ends_at", start.toISOString());
+  if (ignoreId) query = query.neq("id", ignoreId);
+  const { count } = await query;
+  return count ?? 0;
 }
 
 /** Adds one lesson, or the same slot every week for `repeatWeeks` weeks. */
@@ -68,14 +66,18 @@ export async function createLessons(
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const input = parsed.data;
 
-  const [student] = await db
-    .select()
-    .from(students)
-    .where(and(eq(students.id, input.studentId), eq(students.tutorId, tutor.userId)))
-    .limit(1);
+  const supabase = await createClient();
+  const student = maybe(
+    await supabase
+      .from("students")
+      .select("id, rate_cents")
+      .eq("id", input.studentId)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   if (!student) return fail("That student no longer exists.");
 
-  let priceCents = lessonPrice(student.rateCents ?? tutor.rateCents, input.minutes);
+  let priceCents = lessonPrice(student.rate_cents ?? tutor.rateCents, input.minutes);
   if (input.price) {
     const parsedPrice = parseMoney(input.price);
     if (parsedPrice === null) return fail("Enter the price as a number, like 45 or 45.50.");
@@ -88,21 +90,25 @@ export async function createLessons(
     if (!meetingUrl) return fail("The meeting link must be a web address, like https://meet.google.com/abc.");
   }
 
-  const seriesId = input.repeatWeeks > 1 ? randomUUID() : null;
-  const rows = Array.from({ length: input.repeatWeeks }, (_, week) => ({
-    tutorId: tutor.userId,
-    studentId: student.id,
+  const seriesId = input.repeatWeeks > 1 ? crypto.randomUUID() : null;
+  const rows = Array.from({ length: input.repeatWeeks }, (_, week) => {
     // Same wall-clock time each week, so a clock change does not move the lesson.
-    startsAt: zonedToUtc(addDays(input.day, week * 7), input.time, tutor.timezone),
-    minutes: input.minutes,
-    topic: input.topic || null,
-    meetingUrl,
-    priceCents,
-    seriesId,
-  }));
+    const startsAt = zonedToUtc(addDays(input.day, week * 7), input.time, tutor.timezone);
+    return {
+      tutor_id: tutor.userId,
+      student_id: student.id,
+      starts_at: startsAt.toISOString(),
+      ends_at: endOf(startsAt, input.minutes).toISOString(),
+      minutes: input.minutes,
+      topic: input.topic || null,
+      meeting_url: meetingUrl,
+      price_cents: priceCents,
+      series_id: seriesId,
+    };
+  });
 
-  const overlaps = await overlapCount(tutor.userId, rows[0].startsAt, input.minutes);
-  await db.insert(lessons).values(rows);
+  const overlaps = await overlapCount(tutor.userId, new Date(rows[0].starts_at), input.minutes);
+  must(await supabase.from("lessons").insert(rows).select("id"));
   refresh();
   return ok({ created: rows.length, overlaps });
 }
@@ -114,6 +120,7 @@ const editInput = scheduleInput.omit({ studentId: true, repeatWeeks: true }).ext
 /** Changes when a lesson happens (and its topic, link and price). */
 export async function updateLesson(id: string, form: FormData): Promise<ActionResult> {
   const tutor = await requireTutor();
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
   const parsed = editInput.safeParse({
     day: field(form, "day"),
     time: field(form, "time"),
@@ -126,14 +133,18 @@ export async function updateLesson(id: string, form: FormData): Promise<ActionRe
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const input = parsed.data;
 
-  const [lesson] = await db
-    .select()
-    .from(lessons)
-    .where(and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId)))
-    .limit(1);
+  const supabase = await createClient();
+  const lesson = maybe(
+    await supabase
+      .from("lessons")
+      .select("id, starts_at, price_cents, series_id")
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   if (!lesson) return fail("That lesson no longer exists.");
 
-  const priceCents = input.price ? parseMoney(input.price) : lesson.priceCents;
+  const priceCents = input.price ? parseMoney(input.price) : lesson.price_cents;
   if (priceCents === null) return fail("Enter the price as a number, like 45 or 45.50.");
 
   let meetingUrl: string | null = null;
@@ -142,41 +153,47 @@ export async function updateLesson(id: string, form: FormData): Promise<ActionRe
     if (!meetingUrl) return fail("The meeting link must be a web address, like https://meet.google.com/abc.");
   }
 
-  const startsAt = zonedToUtc(input.day, input.time, tutor.timezone);
   const shared = {
     minutes: input.minutes,
     topic: input.topic || null,
-    meetingUrl,
-    priceCents,
-    updatedAt: new Date(),
+    meeting_url: meetingUrl,
+    price_cents: priceCents,
   };
+  const startsAt = zonedToUtc(input.day, input.time, tutor.timezone);
+  must(
+    await supabase
+      .from("lessons")
+      .update({ ...shared, starts_at: startsAt.toISOString() })
+      .eq("id", lesson.id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
 
-  await db.update(lessons).set({ ...shared, startsAt }).where(eq(lessons.id, lesson.id));
-
-  if (input.scope === "following" && lesson.seriesId) {
+  if (input.scope === "following" && lesson.series_id) {
     // Move every later lesson in the series by the same number of days, to the same clock time.
+    const previousDay = dayKey(new Date(lesson.starts_at), tutor.timezone);
     const dayShift = Math.round(
-      (Date.parse(`${input.day}T12:00:00Z`) -
-        Date.parse(`${dayKey(lesson.startsAt, tutor.timezone)}T12:00:00Z`)) /
-        86_400_000,
+      (Date.parse(`${input.day}T12:00:00Z`) - Date.parse(`${previousDay}T12:00:00Z`)) / 86_400_000,
     );
-    const later = await db
-      .select({ id: lessons.id, startsAt: lessons.startsAt })
-      .from(lessons)
-      .where(
-        and(
-          eq(lessons.tutorId, tutor.userId),
-          eq(lessons.seriesId, lesson.seriesId),
-          eq(lessons.status, "scheduled"),
-          gt(lessons.startsAt, lesson.startsAt),
-        ),
-      );
+    const later = must(
+      await supabase
+        .from("lessons")
+        .select("id, starts_at")
+        .eq("tutor_id", tutor.userId)
+        .eq("series_id", lesson.series_id)
+        .eq("status", "scheduled")
+        .gt("starts_at", lesson.starts_at),
+    );
     for (const next of later) {
-      const day = addDays(dayKey(next.startsAt, tutor.timezone), dayShift);
-      await db
-        .update(lessons)
-        .set({ ...shared, startsAt: zonedToUtc(day, input.time, tutor.timezone) })
-        .where(eq(lessons.id, next.id));
+      const day = addDays(dayKey(new Date(next.starts_at), tutor.timezone), dayShift);
+      must(
+        await supabase
+          .from("lessons")
+          .update({ ...shared, starts_at: zonedToUtc(day, input.time, tutor.timezone).toISOString() })
+          .eq("id", next.id)
+          .eq("tutor_id", tutor.userId)
+          .select("id"),
+      );
     }
   }
 
@@ -196,6 +213,7 @@ const logInput = z.object({
 /** Records what happened in a lesson. This is what the family sees and what creates the charge. */
 export async function logLesson(id: string, form: FormData): Promise<ActionResult> {
   const tutor = await requireTutor();
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
   const parsed = logInput.safeParse({
     status: field(form, "status"),
     summary: field(form, "summary"),
@@ -207,28 +225,35 @@ export async function logLesson(id: string, form: FormData): Promise<ActionResul
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const input = parsed.data;
 
-  const [lesson] = await db
-    .select()
-    .from(lessons)
-    .where(and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId)))
-    .limit(1);
+  const supabase = await createClient();
+  const lesson = maybe(
+    await supabase
+      .from("lessons")
+      .select("id, price_cents")
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   if (!lesson) return fail("That lesson no longer exists.");
 
-  const priceCents = input.price ? parseMoney(input.price) : lesson.priceCents;
+  const priceCents = input.price ? parseMoney(input.price) : lesson.price_cents;
   if (priceCents === null) return fail("Enter the price as a number, like 45 or 45.50.");
 
-  await db
-    .update(lessons)
-    .set({
-      status: input.status,
-      summary: input.summary || null,
-      homework: input.homework || null,
-      privateNotes: input.privateNotes || null,
-      charged: input.charged === "yes",
-      priceCents,
-      updatedAt: new Date(),
-    })
-    .where(eq(lessons.id, lesson.id));
+  must(
+    await supabase
+      .from("lessons")
+      .update({
+        status: input.status,
+        summary: input.summary || null,
+        homework: input.homework || null,
+        private_notes: input.privateNotes || null,
+        charged: input.charged === "yes",
+        price_cents: priceCents,
+      })
+      .eq("id", lesson.id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
 
   refresh();
   return done();
@@ -237,14 +262,18 @@ export async function logLesson(id: string, form: FormData): Promise<ActionResul
 /** One tap from the "to log" queue: the lesson happened, charge it, notes can follow later. */
 export async function markLessonDone(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  const [updated] = await db
-    .update(lessons)
-    .set({ status: "completed", charged: true, updatedAt: new Date() })
-    .where(
-      and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId), eq(lessons.status, "scheduled")),
-    )
-    .returning({ id: lessons.id });
-  if (!updated) return fail("That lesson was already logged.");
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const supabase = await createClient();
+  const updated = must(
+    await supabase
+      .from("lessons")
+      .update({ status: "completed", charged: true })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .eq("status", "scheduled")
+      .select("id"),
+  );
+  if (updated.length === 0) return fail("That lesson was already logged.");
   refresh();
   return done();
 }
@@ -252,10 +281,16 @@ export async function markLessonDone(id: string): Promise<ActionResult> {
 /** Puts a logged lesson back to "scheduled" and removes its charge. */
 export async function reopenLesson(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db
-    .update(lessons)
-    .set({ status: "scheduled", charged: false, updatedAt: new Date() })
-    .where(and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId)));
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("lessons")
+      .update({ status: "scheduled", charged: false })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }
@@ -265,46 +300,34 @@ export async function deleteLesson(
   scope: "one" | "following",
 ): Promise<ActionResult<{ deleted: number }>> {
   const tutor = await requireTutor();
-  const [lesson] = await db
-    .select()
-    .from(lessons)
-    .where(and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId)))
-    .limit(1);
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const supabase = await createClient();
+  const lesson = maybe(
+    await supabase
+      .from("lessons")
+      .select("id, starts_at, series_id")
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   if (!lesson) return fail("That lesson no longer exists.");
 
-  let deleted = 1;
-  await db.delete(lessons).where(eq(lessons.id, lesson.id));
-  if (scope === "following" && lesson.seriesId) {
-    const removed = await db
-      .delete(lessons)
-      .where(
-        and(
-          eq(lessons.tutorId, tutor.userId),
-          eq(lessons.seriesId, lesson.seriesId),
-          eq(lessons.status, "scheduled"),
-          gte(lessons.startsAt, lesson.startsAt),
-        ),
-      )
-      .returning({ id: lessons.id });
-    deleted += removed.length;
+  let deleted = must(
+    await supabase.from("lessons").delete().eq("id", lesson.id).eq("tutor_id", tutor.userId).select("id"),
+  ).length;
+
+  if (scope === "following" && lesson.series_id) {
+    deleted += must(
+      await supabase
+        .from("lessons")
+        .delete()
+        .eq("tutor_id", tutor.userId)
+        .eq("series_id", lesson.series_id)
+        .eq("status", "scheduled")
+        .gte("starts_at", lesson.starts_at)
+        .select("id"),
+    ).length;
   }
   refresh();
   return ok({ deleted });
-}
-
-/** Used by the editor to prefill the form in the tutor's time zone. */
-export async function lessonFormDefaults(id: string): Promise<
-  ActionResult<{ day: string; time: string }>
-> {
-  const tutor = await requireTutor();
-  const [lesson] = await db
-    .select({ startsAt: lessons.startsAt })
-    .from(lessons)
-    .where(and(eq(lessons.id, id), eq(lessons.tutorId, tutor.userId)))
-    .limit(1);
-  if (!lesson) return fail("That lesson no longer exists.");
-  return ok({
-    day: dayKey(lesson.startsAt, tutor.timezone),
-    time: timeKey(lesson.startsAt, tutor.timezone),
-  });
 }

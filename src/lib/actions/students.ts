@@ -1,16 +1,15 @@
 "use server";
 
-import { and, eq, isNotNull } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { materials, students } from "@/lib/db/schema";
 import { STUDENT_HUES } from "@/lib/hues";
 import { parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
-import { deleteObject } from "@/lib/storage";
-import { newToken } from "@/lib/tokens";
+import { deleteObjects } from "@/lib/storage";
+import { must } from "@/lib/supabase/must";
+import { createClient } from "@/lib/supabase/server";
+import { isUuid, newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
 
@@ -80,30 +79,33 @@ export async function saveStudent(
   const values = {
     name: input.name,
     subject: input.subject,
-    parentName: input.parentName,
-    parentEmail: input.parentEmail,
-    parentPhone: input.parentPhone,
-    rateCents,
-    lessonMinutes,
-    meetingUrl,
+    parent_name: input.parentName,
+    parent_email: input.parentEmail,
+    parent_phone: input.parentPhone,
+    rate_cents: rateCents,
+    lesson_minutes: lessonMinutes,
+    meeting_url: meetingUrl,
     notes: input.notes,
   };
+  const supabase = await createClient();
 
   if (id) {
-    const [updated] = await db
-      .update(students)
-      .set(values)
-      .where(and(eq(students.id, id), eq(students.tutorId, tutor.userId)))
-      .returning({ id: students.id });
-    if (!updated) return fail("That student no longer exists.");
+    if (!isUuid(id)) return fail("That student no longer exists.");
+    const updated = must(
+      await supabase
+        .from("students")
+        .update(values)
+        .eq("id", id)
+        .eq("tutor_id", tutor.userId)
+        .select("id"),
+    );
+    if (updated.length === 0) return fail("That student no longer exists.");
     refresh();
-    return ok({ id: updated.id });
+    return ok({ id });
   }
 
-  const existing = await db
-    .select({ hue: students.hue })
-    .from(students)
-    .where(eq(students.tutorId, tutor.userId));
+  // Give the new student the colour used least so far.
+  const existing = must(await supabase.from("students").select("hue").eq("tutor_id", tutor.userId));
   const used = new Map<number, number>();
   for (const s of existing) used.set(s.hue, (used.get(s.hue) ?? 0) + 1);
   let hue = 0;
@@ -111,20 +113,29 @@ export async function saveStudent(
     if ((used.get(i) ?? 0) < (used.get(hue) ?? 0)) hue = i;
   }
 
-  const [created] = await db
-    .insert(students)
-    .values({ ...values, hue, tutorId: tutor.userId, portalToken: newToken() })
-    .returning({ id: students.id });
+  const created = must(
+    await supabase
+      .from("students")
+      .insert({ ...values, hue, tutor_id: tutor.userId, portal_token: newToken() })
+      .select("id")
+      .single(),
+  );
   refresh();
   return ok({ id: created.id });
 }
 
 export async function setStudentArchived(id: string, archived: boolean): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db
-    .update(students)
-    .set({ archivedAt: archived ? new Date() : null })
-    .where(and(eq(students.id, id), eq(students.tutorId, tutor.userId)));
+  if (!isUuid(id)) return fail("That student no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("students")
+      .update({ archived_at: archived ? new Date().toISOString() : null })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }
@@ -132,10 +143,16 @@ export async function setStudentArchived(id: string, archived: boolean): Promise
 /** Makes a new family link. The old one stops working at once. */
 export async function rotatePortalLink(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  await db
-    .update(students)
-    .set({ portalToken: newToken() })
-    .where(and(eq(students.id, id), eq(students.tutorId, tutor.userId)));
+  if (!isUuid(id)) return fail("That student no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("students")
+      .update({ portal_token: newToken() })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }
@@ -143,21 +160,20 @@ export async function rotatePortalLink(id: string): Promise<ActionResult> {
 /** Removes the student with every lesson, file and payment. There is no undo. */
 export async function deleteStudent(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
-  const files = await db
-    .select({ key: materials.storageKey })
-    .from(materials)
-    .where(
-      and(
-        eq(materials.studentId, id),
-        eq(materials.tutorId, tutor.userId),
-        isNotNull(materials.storageKey),
-      ),
-    );
-  const [deleted] = await db
-    .delete(students)
-    .where(and(eq(students.id, id), eq(students.tutorId, tutor.userId)))
-    .returning({ id: students.id });
-  if (!deleted) return fail("That student no longer exists.");
-  await Promise.allSettled(files.map((f) => deleteObject(f.key!)));
+  if (!isUuid(id)) return fail("That student no longer exists.");
+  const supabase = await createClient();
+  const files = must(
+    await supabase
+      .from("materials")
+      .select("storage_key")
+      .eq("student_id", id)
+      .eq("tutor_id", tutor.userId)
+      .not("storage_key", "is", null),
+  );
+  const deleted = must(
+    await supabase.from("students").delete().eq("id", id).eq("tutor_id", tutor.userId).select("id"),
+  );
+  if (deleted.length === 0) return fail("That student no longer exists.");
+  await deleteObjects(files.map((f) => f.storage_key!)).catch(() => undefined);
   redirect("/students");
 }

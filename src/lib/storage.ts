@@ -1,36 +1,14 @@
 import "server-only";
-import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  HeadObjectCommand,
-  PutObjectCommand,
-  S3Client,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { randomUUID } from "node:crypto";
+import { createAdminClient } from "@/lib/supabase/admin";
 
-/** Files live in a private bucket. Browsers only ever get short-lived signed URLs. */
+/**
+ * Files live in a private Supabase Storage bucket. Browsers never get storage rights of their
+ * own: the server checks who is asking, then hands out a short-lived signed URL.
+ */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const BUCKET = process.env.STORAGE_BUCKET ?? "materials";
+const BUCKET = "materials";
 
-const globalForS3 = globalThis as unknown as { s3?: S3Client };
-
-export const s3 =
-  globalForS3.s3 ??
-  new S3Client({
-    region: process.env.AWS_REGION,
-    endpoint: process.env.AWS_ENDPOINT_URL_S3,
-    forcePathStyle: true,
-    // Signed browser uploads must not carry SDK checksum headers the browser will not send.
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    responseChecksumValidation: "WHEN_REQUIRED",
-    credentials: {
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-    },
-  });
-
-if (process.env.NODE_ENV !== "production") globalForS3.s3 = s3;
+const bucket = () => createAdminClient().storage.from(BUCKET);
 
 export function cleanFileName(name: string): string {
   const trimmed = name.normalize("NFC").replace(/[\u0000-\u001f\u007f/\\]/g, "").trim();
@@ -38,57 +16,52 @@ export function cleanFileName(name: string): string {
 }
 
 export function newStorageKey(tutorId: string, studentId: string, fileName: string): string {
-  const safe = cleanFileName(fileName).replace(/[^\w.\-]+/g, "_");
-  return `t/${tutorId}/s/${studentId}/${randomUUID()}/${safe}`;
+  // Storage keys must be plain ASCII; the real name is kept in the database.
+  const safe = cleanFileName(fileName)
+    .normalize("NFKD")
+    .replace(/[^\w.\-]+/g, "_")
+    .replace(/_+/g, "_")
+    .slice(-80);
+  return `t/${tutorId}/s/${studentId}/${crypto.randomUUID()}/${safe || "file"}`;
 }
 
 export function keyBelongsTo(key: string, tutorId: string, studentId: string): boolean {
-  return key.startsWith(`t/${tutorId}/s/${studentId}/`);
+  return key.startsWith(`t/${tutorId}/s/${studentId}/`) && !key.includes("..");
 }
 
-/** A URL the browser can PUT exactly `size` bytes of `contentType` to, for five minutes. */
-export async function signUpload(key: string, contentType: string, size: number): Promise<string> {
-  return getSignedUrl(
-    s3,
-    new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      ContentType: contentType,
-      ContentLength: size,
-    }),
-    { expiresIn: 300 },
-  );
+/** A URL the browser can PUT one file to. The bucket itself enforces the 25 MB limit. */
+export async function signUpload(key: string): Promise<string> {
+  const { data, error } = await bucket().createSignedUploadUrl(key);
+  if (error || !data) throw new Error(error?.message ?? "Could not prepare the upload");
+  return data.signedUrl;
 }
 
 export async function signDownload(key: string, fileName: string, inline = false): Promise<string> {
-  const disposition = `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(fileName)}`;
-  return getSignedUrl(
-    s3,
-    new GetObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      ResponseContentDisposition: disposition,
-    }),
-    { expiresIn: 120 },
-  );
+  const { data, error } = await bucket().createSignedUrl(key, 120, {
+    download: inline ? false : fileName,
+  });
+  if (error || !data) throw new Error(error?.message ?? "Could not open the file");
+  return data.signedUrl;
 }
 
 /** Size and stored content type of an uploaded object, or null when it is not there. */
 export async function objectInfo(key: string): Promise<{ size: number; contentType: string } | null> {
-  try {
-    const head = await s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
-    if (head.ContentLength == null) return null;
-    return {
-      size: head.ContentLength,
-      contentType: (head.ContentType ?? "application/octet-stream").slice(0, 200),
-    };
-  } catch {
-    return null;
-  }
+  const { data, error } = await bucket().info(key);
+  if (error || !data) return null;
+  const info = data as { size?: number; contentType?: string; metadata?: { size?: number; mimetype?: string } };
+  const size = info.size ?? info.metadata?.size;
+  if (typeof size !== "number") return null;
+  return {
+    size,
+    contentType: (info.contentType ?? info.metadata?.mimetype ?? "application/octet-stream").slice(0, 200),
+  };
 }
 
-export async function deleteObject(key: string): Promise<void> {
-  await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
+export async function deleteObjects(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  for (let i = 0; i < keys.length; i += 100) {
+    await bucket().remove(keys.slice(i, i + 100));
+  }
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

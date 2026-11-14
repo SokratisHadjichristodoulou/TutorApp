@@ -1,0 +1,120 @@
+// Database types for supabase-js, matching supabase/migrations.
+// Regenerate with `npx supabase gen types typescript --linked` once the CLI is linked.
+
+export type LessonStatus = "scheduled" | "completed" | "cancelled" | "missed";
+export type MaterialKind = "file" | "link" | "note";
+export type TransactionKind = "payment" | "charge";
+
+type Table<Row, Required extends keyof Row = never> = {
+  Row: Row;
+  Insert: Partial<Row> & Pick<Row, Required>;
+  Update: Partial<Row>;
+  Relationships: [];
+};
+
+export type TutorRow = {
+  user_id: string;
+  name: string;
+  email: string;
+  timezone: string;
+  currency: string;
+  rate_cents: number;
+  lesson_minutes: number;
+  meeting_url: string | null;
+  payment_note: string | null;
+  calendar_token: string;
+  onboarded_at: string | null;
+  created_at: string;
+};
+
+export type StudentRow = {
+  id: string;
+  tutor_id: string;
+  name: string;
+  subject: string | null;
+  hue: number;
+  rate_cents: number | null;
+  lesson_minutes: number | null;
+  meeting_url: string | null;
+  parent_name: string | null;
+  parent_email: string | null;
+  parent_phone: string | null;
+  notes: string | null;
+  portal_token: string;
+  archived_at: string | null;
+  created_at: string;
+};
+
+export type LessonRow = {
+  id: string;
+  tutor_id: string;
+  student_id: string;
+  starts_at: string;
+  minutes: number;
+  ends_at: string;
+  status: LessonStatus;
+  topic: string | null;
+  summary: string | null;
+  homework: string | null;
+  private_notes: string | null;
+  price_cents: number;
+  charged: boolean;
+  meeting_url: string | null;
+  series_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MaterialRow = {
+  id: string;
+  tutor_id: string;
+  student_id: string;
+  lesson_id: string | null;
+  kind: MaterialKind;
+  title: string;
+  url: string | null;
+  body: string | null;
+  storage_key: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  from_family: boolean;
+  shared: boolean;
+  created_at: string;
+};
+
+export type TransactionRow = {
+  id: string;
+  tutor_id: string;
+  student_id: string;
+  kind: TransactionKind;
+  amount_cents: number;
+  occurred_on: string; // YYYY-MM-DD
+  method: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      tutors: Table<TutorRow, "user_id" | "name" | "email" | "calendar_token">;
+      students: Table<StudentRow, "tutor_id" | "name" | "portal_token">;
+      // ends_at is written by a trigger; the value sent is ignored.
+      lessons: Table<LessonRow, "tutor_id" | "student_id" | "starts_at" | "minutes" | "ends_at">;
+      materials: Table<MaterialRow, "tutor_id" | "student_id" | "kind" | "title">;
+      transactions: Table<
+        TransactionRow,
+        "tutor_id" | "student_id" | "kind" | "amount_cents" | "occurred_on"
+      >;
+    };
+    Views: { [_ in never]: never };
+    Functions: { [_ in never]: never };
+    Enums: {
+      lesson_status: LessonStatus;
+      material_kind: MaterialKind;
+      transaction_kind: TransactionKind;
+    };
+    CompositeTypes: { [_ in never]: never };
+  };
+};

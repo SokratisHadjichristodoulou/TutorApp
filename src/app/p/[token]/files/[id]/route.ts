@@ -1,7 +1,7 @@
-import { and, eq } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { materials, students } from "@/lib/db/schema";
 import { signDownload } from "@/lib/storage";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { maybe } from "@/lib/supabase/must";
+import { isToken, isUuid } from "@/lib/tokens";
 
 const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
 
@@ -11,19 +11,28 @@ export async function GET(
   { params }: { params: Promise<{ token: string; id: string }> },
 ) {
   const { token, id } = await params;
-  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token) || !/^[0-9a-f-]{36}$/i.test(id))
-    return new Response("Not found", { status: 404 });
+  if (!isToken(token) || !isUuid(id)) return new Response("Not found", { status: 404 });
 
-  const [row] = await db
-    .select({ file: materials, archivedAt: students.archivedAt })
-    .from(materials)
-    .innerJoin(students, eq(materials.studentId, students.id))
-    .where(and(eq(materials.id, id), eq(students.portalToken, token), eq(materials.shared, true)))
-    .limit(1);
-  if (!row?.file.storageKey || row.archivedAt) return new Response("Not found", { status: 404 });
+  const admin = createAdminClient();
+  const student = maybe(
+    await admin.from("students").select("id, archived_at").eq("portal_token", token).maybeSingle(),
+  );
+  if (!student || student.archived_at) return new Response("Not found", { status: 404 });
+
+  // Only this student's files, and only the ones the tutor shares.
+  const file = maybe(
+    await admin
+      .from("materials")
+      .select("storage_key, file_name, title, mime_type")
+      .eq("id", id)
+      .eq("student_id", student.id)
+      .eq("shared", true)
+      .maybeSingle(),
+  );
+  if (!file?.storage_key) return new Response("Not found", { status: 404 });
 
   const download = new URL(request.url).searchParams.has("download");
-  const inline = !download && INLINE.test(row.file.mimeType ?? "");
-  const url = await signDownload(row.file.storageKey, row.file.fileName ?? row.file.title, inline);
+  const inline = !download && INLINE.test(file.mime_type ?? "");
+  const url = await signDownload(file.storage_key, file.file_name ?? file.title, inline);
   return Response.redirect(url, 302);
 }

@@ -1,159 +1,196 @@
-import {
-  boolean,
-  date,
-  index,
-  integer,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uuid,
-} from "drizzle-orm/pg-core";
+/**
+ * The shapes the app works with: camelCase, with real Date objects. Rows come
+ * from Supabase in snake_case with ISO strings (src/lib/supabase/types.ts) and
+ * are converted here, in one place.
+ */
+import type {
+  LessonRow,
+  LessonStatus,
+  MaterialKind,
+  MaterialRow,
+  StudentRow,
+  TransactionKind,
+  TransactionRow,
+  TutorRow,
+} from "@/lib/supabase/types";
 
-export const lessonStatus = pgEnum("lesson_status", [
-  "scheduled",
-  "completed",
-  "cancelled",
-  "missed",
-]);
-export const materialKind = pgEnum("material_kind", ["file", "link", "note"]);
-export const transactionKind = pgEnum("transaction_kind", ["payment", "charge"]);
+export type { LessonStatus } from "@/lib/supabase/types";
 
-const createdAt = timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
-
-/** One row per signed-in tutor. `userId` is the Neon Auth user id. */
-export const tutors = pgTable("tutors", {
-  userId: text("user_id").primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull(),
-  timezone: text("timezone").notNull().default("UTC"),
-  currency: text("currency").notNull().default("EUR"),
+export type Tutor = {
+  userId: string;
+  name: string;
+  email: string;
+  timezone: string;
+  currency: string;
   /** Default price of one hour, in minor units (cents). */
-  rateCents: integer("rate_cents").notNull().default(0),
-  lessonMinutes: integer("lesson_minutes").notNull().default(60),
-  meetingUrl: text("meeting_url"),
+  rateCents: number;
+  lessonMinutes: number;
+  meetingUrl: string | null;
   /** How families should pay, shown on the family page. */
-  paymentNote: text("payment_note"),
-  calendarToken: text("calendar_token").notNull().unique(),
-  onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
-  createdAt,
+  paymentNote: string | null;
+  calendarToken: string;
+  onboardedAt: Date | null;
+  createdAt: Date;
+};
+
+export type Student = {
+  id: string;
+  tutorId: string;
+  name: string;
+  subject: string | null;
+  /** Index into the fixed student colour wheel. */
+  hue: number;
+  /** Hourly rate override; null means the tutor's default. */
+  rateCents: number | null;
+  lessonMinutes: number | null;
+  meetingUrl: string | null;
+  parentName: string | null;
+  parentEmail: string | null;
+  parentPhone: string | null;
+  /** Private to the tutor. */
+  notes: string | null;
+  /** Secret for the family page. Replacing it revokes the old link. */
+  portalToken: string;
+  archivedAt: Date | null;
+  createdAt: Date;
+};
+
+export type Lesson = {
+  id: string;
+  tutorId: string;
+  studentId: string;
+  startsAt: Date;
+  minutes: number;
+  status: LessonStatus;
+  topic: string | null;
+  /** Shared with the family once the lesson is logged. */
+  summary: string | null;
+  homework: string | null;
+  /** Never shown to the family. */
+  privateNotes: string | null;
+  priceCents: number;
+  /** True when this lesson counts towards what the family owes. */
+  charged: boolean;
+  meetingUrl: string | null;
+  /** Lessons created together as a weekly series share this id. */
+  seriesId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type Material = {
+  id: string;
+  tutorId: string;
+  studentId: string;
+  lessonId: string | null;
+  kind: MaterialKind;
+  title: string;
+  url: string | null;
+  body: string | null;
+  storageKey: string | null;
+  fileName: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  /** Uploaded through the family page. */
+  fromFamily: boolean;
+  /** Visible on the family page. */
+  shared: boolean;
+  createdAt: Date;
+};
+
+export type Transaction = {
+  id: string;
+  tutorId: string;
+  studentId: string;
+  kind: TransactionKind;
+  amountCents: number;
+  /** YYYY-MM-DD */
+  occurredOn: string;
+  method: string | null;
+  note: string | null;
+  createdAt: Date;
+};
+
+const date = (value: string | null) => (value ? new Date(value) : null);
+
+export const toTutor = (r: TutorRow): Tutor => ({
+  userId: r.user_id,
+  name: r.name,
+  email: r.email,
+  timezone: r.timezone,
+  currency: r.currency,
+  rateCents: r.rate_cents,
+  lessonMinutes: r.lesson_minutes,
+  meetingUrl: r.meeting_url,
+  paymentNote: r.payment_note,
+  calendarToken: r.calendar_token,
+  onboardedAt: date(r.onboarded_at),
+  createdAt: new Date(r.created_at),
 });
 
-export const students = pgTable(
-  "students",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tutorId: text("tutor_id")
-      .notNull()
-      .references(() => tutors.userId, { onDelete: "cascade" }),
-    name: text("name").notNull(),
-    subject: text("subject"),
-    /** Index into the fixed student colour wheel. */
-    hue: integer("hue").notNull().default(0),
-    /** Hourly rate override; null means the tutor's default. */
-    rateCents: integer("rate_cents"),
-    lessonMinutes: integer("lesson_minutes"),
-    meetingUrl: text("meeting_url"),
-    parentName: text("parent_name"),
-    parentEmail: text("parent_email"),
-    parentPhone: text("parent_phone"),
-    /** Private to the tutor. */
-    notes: text("notes"),
-    /** Secret for the family page. Rotating it revokes the old link. */
-    portalToken: text("portal_token").notNull().unique(),
-    archivedAt: timestamp("archived_at", { withTimezone: true }),
-    createdAt,
-  },
-  (t) => [index("students_tutor_idx").on(t.tutorId)],
-);
+export const toStudent = (r: StudentRow): Student => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  name: r.name,
+  subject: r.subject,
+  hue: r.hue,
+  rateCents: r.rate_cents,
+  lessonMinutes: r.lesson_minutes,
+  meetingUrl: r.meeting_url,
+  parentName: r.parent_name,
+  parentEmail: r.parent_email,
+  parentPhone: r.parent_phone,
+  notes: r.notes,
+  portalToken: r.portal_token,
+  archivedAt: date(r.archived_at),
+  createdAt: new Date(r.created_at),
+});
 
-export const lessons = pgTable(
-  "lessons",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tutorId: text("tutor_id")
-      .notNull()
-      .references(() => tutors.userId, { onDelete: "cascade" }),
-    studentId: uuid("student_id")
-      .notNull()
-      .references(() => students.id, { onDelete: "cascade" }),
-    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
-    minutes: integer("minutes").notNull(),
-    status: lessonStatus("status").notNull().default("scheduled"),
-    topic: text("topic"),
-    /** Shared with the family once the lesson is logged. */
-    summary: text("summary"),
-    homework: text("homework"),
-    /** Never shown to the family. */
-    privateNotes: text("private_notes"),
-    priceCents: integer("price_cents").notNull().default(0),
-    /** True when this lesson counts towards what the family owes. */
-    charged: boolean("charged").notNull().default(false),
-    meetingUrl: text("meeting_url"),
-    /** Lessons created together as a weekly series share this id. */
-    seriesId: uuid("series_id"),
-    createdAt,
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index("lessons_tutor_time_idx").on(t.tutorId, t.startsAt),
-    index("lessons_student_time_idx").on(t.studentId, t.startsAt),
-    index("lessons_series_idx").on(t.seriesId),
-  ],
-);
+export const toLesson = (r: LessonRow): Lesson => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  studentId: r.student_id,
+  startsAt: new Date(r.starts_at),
+  minutes: r.minutes,
+  status: r.status,
+  topic: r.topic,
+  summary: r.summary,
+  homework: r.homework,
+  privateNotes: r.private_notes,
+  priceCents: r.price_cents,
+  charged: r.charged,
+  meetingUrl: r.meeting_url,
+  seriesId: r.series_id,
+  createdAt: new Date(r.created_at),
+  updatedAt: new Date(r.updated_at),
+});
 
-export const materials = pgTable(
-  "materials",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tutorId: text("tutor_id")
-      .notNull()
-      .references(() => tutors.userId, { onDelete: "cascade" }),
-    studentId: uuid("student_id")
-      .notNull()
-      .references(() => students.id, { onDelete: "cascade" }),
-    lessonId: uuid("lesson_id").references(() => lessons.id, { onDelete: "set null" }),
-    kind: materialKind("kind").notNull(),
-    title: text("title").notNull(),
-    url: text("url"),
-    body: text("body"),
-    storageKey: text("storage_key"),
-    fileName: text("file_name"),
-    mimeType: text("mime_type"),
-    sizeBytes: integer("size_bytes"),
-    /** Uploaded through the family page. */
-    fromFamily: boolean("from_family").notNull().default(false),
-    /** Visible on the family page. */
-    shared: boolean("shared").notNull().default(true),
-    createdAt,
-  },
-  (t) => [index("materials_student_idx").on(t.studentId, t.createdAt)],
-);
+export const toMaterial = (r: MaterialRow): Material => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  studentId: r.student_id,
+  lessonId: r.lesson_id,
+  kind: r.kind,
+  title: r.title,
+  url: r.url,
+  body: r.body,
+  storageKey: r.storage_key,
+  fileName: r.file_name,
+  mimeType: r.mime_type,
+  sizeBytes: r.size_bytes,
+  fromFamily: r.from_family,
+  shared: r.shared,
+  createdAt: new Date(r.created_at),
+});
 
-/** Money that is not a lesson: payments received, and extra charges such as books. */
-export const transactions = pgTable(
-  "transactions",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    tutorId: text("tutor_id")
-      .notNull()
-      .references(() => tutors.userId, { onDelete: "cascade" }),
-    studentId: uuid("student_id")
-      .notNull()
-      .references(() => students.id, { onDelete: "cascade" }),
-    kind: transactionKind("kind").notNull(),
-    amountCents: integer("amount_cents").notNull(),
-    occurredOn: date("occurred_on").notNull(),
-    method: text("method"),
-    note: text("note"),
-    createdAt,
-  },
-  (t) => [index("transactions_student_idx").on(t.studentId, t.occurredOn)],
-);
-
-export type Tutor = typeof tutors.$inferSelect;
-export type Student = typeof students.$inferSelect;
-export type Lesson = typeof lessons.$inferSelect;
-export type Material = typeof materials.$inferSelect;
-export type Transaction = typeof transactions.$inferSelect;
-export type LessonStatus = (typeof lessonStatus.enumValues)[number];
+export const toTransaction = (r: TransactionRow): Transaction => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  studentId: r.student_id,
+  kind: r.kind,
+  amountCents: r.amount_cents,
+  occurredOn: r.occurred_on,
+  method: r.method,
+  note: r.note,
+  createdAt: new Date(r.created_at),
+});
