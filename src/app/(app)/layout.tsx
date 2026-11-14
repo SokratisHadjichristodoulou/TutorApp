@@ -45,7 +45,8 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
       </aside>
 
       <header className="sticky top-0 z-30 bg-rail pt-[env(safe-area-inset-top)] text-rail-ink lg:hidden">
-        <div className="flex h-14 items-center justify-between pr-2 pl-4">
+        {/* Held sideways, a phone's notch sits at one side: keep the bar's contents clear of it. */}
+        <div className="flex h-14 items-center justify-between pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]">
           <Link href="/today" className="rounded-control focus-visible:outline-rail-ink">
             <Wordmark className="text-lead" />
           </Link>
@@ -57,7 +58,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
 
       <main
         id="main"
-        className="mx-auto w-full max-w-[72rem] px-4 pt-6 pb-28 sm:px-6 lg:px-10 lg:pt-10 lg:pb-16"
+        className="mx-auto w-full max-w-[72rem] pt-6 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(7rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] lg:px-10 lg:pt-10 lg:pb-16"
       >
         {children}
       </main>

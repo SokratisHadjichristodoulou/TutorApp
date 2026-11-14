@@ -1,5 +1,6 @@
 "use client";
 
+import clsx from "clsx";
 import { MoreHorizontal, Trash2 } from "lucide-react";
 import { useTransition } from "react";
 import { toast } from "sonner";
@@ -22,6 +23,8 @@ export type StatementLine = {
 
 /** Every charge and payment, newest first. Payments and extra charges can be removed here. */
 export function Statement({ lines, readOnly }: { lines: StatementLine[]; readOnly?: boolean }) {
+  // A date from another year ("14 Nov 2025") needs a wider column than "14 Nov".
+  const longDates = lines.some((line) => /\d{4}$/.test(line.dateLabel));
   return (
     <ul>
       {lines.map((line) => (
@@ -29,10 +32,27 @@ export function Statement({ lines, readOnly }: { lines: StatementLine[]; readOnl
           key={`${line.type}-${line.id}`}
           className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
         >
-          <span className="w-[4.75rem] shrink-0 text-ink-2 tabular-nums">{line.dateLabel}</span>
+          {/* The date has its own column from 640px up. On a phone that column goes and the date
+              sits under the title, so neither the title nor the amount is squeezed. */}
+          <span
+            className={clsx(
+              "hidden shrink-0 whitespace-nowrap text-ink-2 tabular-nums sm:block",
+              longDates ? "w-24" : "w-[4.75rem]",
+            )}
+          >
+            {line.dateLabel}
+          </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{line.title}</span>
-            {line.detail ? <span className="block truncate text-ink-2">{line.detail}</span> : null}
+            <span dir="auto" className="line-clamp-2 text-left font-semibold">
+              {line.title}
+            </span>
+            <span className="block truncate text-ink-2">
+              <span className="tabular-nums sm:hidden">
+                {line.dateLabel}
+                {line.detail ? " · " : null}
+              </span>
+              {line.detail ? <bdi>{line.detail}</bdi> : null}
+            </span>
           </span>
           {line.state ? (
             <MoneyStamp
@@ -41,12 +61,12 @@ export function Statement({ lines, readOnly }: { lines: StatementLine[]; readOnl
               className="hidden sm:inline-flex"
             />
           ) : null}
+          {/* An amount is never cut or wrapped: a long one takes its room from the title. */}
           <span
-            className={
-              line.type === "payment"
-                ? "w-24 shrink-0 text-right font-semibold text-done tabular-nums"
-                : "w-24 shrink-0 text-right font-semibold tabular-nums"
-            }
+            className={clsx(
+              "shrink-0 text-right font-semibold whitespace-nowrap tabular-nums sm:min-w-24",
+              line.type === "payment" && "text-done",
+            )}
           >
             {line.type === "payment" ? `− ${line.amount}` : line.amount}
           </span>

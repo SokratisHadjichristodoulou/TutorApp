@@ -1,7 +1,7 @@
 import type { StatementLine } from "@/components/students/statement";
 import type { Ledger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
-import { dayKey, fmtDayShort, fmtMinutes } from "@/lib/time";
+import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 
 const statusWord = { completed: "Lesson", missed: "Missed lesson", cancelled: "Cancelled lesson", scheduled: "Lesson" };
 
@@ -15,7 +15,7 @@ export function statementLines(
     const base = {
       id: line.id,
       type: line.type,
-      dateLabel: fmtDayShort(day, opts.today).replace(/^\w+ /, ""),
+      dateLabel: fmtDate(day, opts.today),
       amount: formatMoney(line.amountCents, opts.currency),
     };
     if (line.type === "lesson") {

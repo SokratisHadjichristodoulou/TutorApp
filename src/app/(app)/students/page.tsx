@@ -38,12 +38,16 @@ function StudentRow({
     <li className="border-b border-line last:border-b-0">
       <Link
         href={`/students/${student.id}`}
-        className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken sm:gap-4 sm:px-5"
+        className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:gap-4 sm:px-5"
       >
         <StudentAvatar name={student.name} hue={student.hue} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">{student.name}</span>
-          <span className="block truncate text-ink-2">
+          {/* The name is how a student is found, so it may take a second line before it is cut:
+              beside a long balance stamp one line leaves room for about ten letters on a phone. */}
+          <span dir="auto" className="line-clamp-2 text-left font-semibold">
+            {student.name}
+          </span>
+          <span dir="auto" className="block truncate text-left text-ink-2">
             {[student.subject, next ?? (student.archivedAt ? "Archived" : "Nothing scheduled")]
               .filter(Boolean)
               .join(" · ")}
@@ -121,7 +125,7 @@ async function Students({ searchParams }: Pick<PageProps<"/students">, "searchPa
       {archived.length > 0 ? (
         <details className="group mt-8">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-control py-2 font-semibold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-4 transition-[rotate] duration-150 ease-out group-open:rotate-90" aria-hidden="true" />
+            <ChevronRight className="size-4 transition-[rotate] duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
             Archived ({archived.length})
           </summary>
           <ul className="mt-2 rounded-panel border border-line bg-surface">

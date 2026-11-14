@@ -10,7 +10,7 @@ import { ledgersByStudent, listStudents, recentPayments } from "@/lib/data/queri
 import { workspaceData } from "@/lib/data/workspace";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
-import { dayKey, fmtDayShort } from "@/lib/time";
+import { dayKey, fmtDate } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Payments" };
 
@@ -39,13 +39,16 @@ async function Payments() {
     const ledger = ledgers.get(studentId)!;
     const open = ledger.lines.filter((l) => l.type !== "payment" && l.state !== "paid");
     const oldest = open[open.length - 1];
-    return oldest ? fmtDayShort(dayKey(oldest.at, tutor.timezone), today).replace(/^\w+ /, "") : null;
+    if (!oldest) return null;
+    // A lesson is an instant; a charge is a calendar date and must not shift with the time zone.
+    const day = oldest.type === "lesson" ? dayKey(oldest.at, tutor.timezone) : oldest.at.toISOString().slice(0, 10);
+    return fmtDate(day, today);
   };
 
   const lines: StatementLine[] = recent.map(({ tx, studentName }) => ({
     id: tx.id,
     type: tx.kind,
-    dateLabel: fmtDayShort(tx.occurredOn, today).replace(/^\w+ /, ""),
+    dateLabel: fmtDate(tx.occurredOn, today),
     title: studentName,
     detail:
       tx.kind === "payment"

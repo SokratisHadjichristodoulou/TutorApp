@@ -19,7 +19,7 @@ import {
   RemindButton,
 } from "@/components/workspace/buttons";
 import { LessonRow } from "@/components/workspace/lesson-row";
-import { Workspace } from "@/components/workspace/workspace";
+import { PaidUpStamp, Workspace } from "@/components/workspace/workspace";
 import {
   getStudent,
   studentLessons,
@@ -32,7 +32,7 @@ import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
 import { whatsappUrl } from "@/lib/share";
-import { dayKey, fmtDayShort, fmtMinutes } from "@/lib/time";
+import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 import { appOrigin } from "@/lib/urls";
 
 export const metadata: Metadata = { title: "Student" };
@@ -81,7 +81,7 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
     sizeBytes: m.sizeBytes,
     fromFamily: m.fromFamily,
     shared: m.shared,
-    dateLabel: fmtDayShort(dayKey(m.createdAt, tz), today).replace(/^\w+ /, ""),
+    dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
   }));
 
   const formValues = {
@@ -105,26 +105,30 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
     <Workspace data={workspace}>
       <Link
         href="/students"
-        className="-ml-2 mb-3 inline-flex h-9 items-center gap-1 rounded-control px-2 font-semibold text-ink-2 hover:text-ink"
+        className="-ml-2 mb-3 inline-flex h-9 items-center gap-1 rounded-control px-2 font-semibold text-ink-2 select-none hover:text-ink active:text-ink pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
       >
         <ChevronLeft className="size-4" aria-hidden="true" />
         Students
       </Link>
 
       <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
-        <div className="flex min-w-0 items-center gap-4">
+        {/* This is the one place a student's name is always shown in full, so it wraps and is
+            never cut. The avatar sits at the top so it does not drift beside a three-line name. */}
+        <div className="flex min-w-0 items-start gap-4">
           <StudentAvatar name={student.name} hue={student.hue} size="lg" />
           <div className="min-w-0">
-            <h1 className="truncate text-display font-bold tracking-[-0.015em]">{student.name}</h1>
+            <h1 dir="auto" className="text-left text-display font-bold tracking-[-0.015em]">
+              {student.name}
+            </h1>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
-              {student.subject ? <span>{student.subject}</span> : null}
+              {student.subject ? <span dir="auto">{student.subject}</span> : null}
               {student.archivedAt ? <Stamped tone="quiet">Archived</Stamped> : null}
               {balance > 0 ? (
                 <Stamped tone="due">Due {formatMoney(balance, tutor.currency)}</Stamped>
               ) : balance < 0 ? (
                 <Stamped tone="upcoming">Credit {formatMoney(-balance, tutor.currency)}</Stamped>
               ) : ledger.chargedCents > 0 ? (
-                <Stamped tone="done">Paid up</Stamped>
+                <PaidUpStamp studentId={student.id} />
               ) : null}
             </p>
           </div>
@@ -270,26 +274,28 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
               <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
                 <div>
                   <dt className="text-meta font-semibold text-ink-2">Parent or guardian</dt>
-                  <dd className="mt-1">{student.parentName ?? <span className="text-ink-3">Not added</span>}</dd>
+                  <dd dir="auto" className="mt-1 text-left">{student.parentName ?? <span className="text-ink-3">Not added</span>}</dd>
                 </div>
                 <div>
                   <dt className="text-meta font-semibold text-ink-2">Contact</dt>
-                  <dd className="mt-1 flex flex-col items-start gap-1">
+                  {/* The icons keep their size beside a long address that wraps, and under a
+                      finger each link is tall enough to hit without catching its neighbour. */}
+                  <dd className="mt-1 flex flex-col items-start gap-1 pointer-coarse:gap-0">
                     {student.parentPhone ? (
                       <>
-                        <a href={`tel:${student.parentPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-2 underline">
-                          <Phone className="size-4 text-ink-2" aria-hidden="true" />
+                        <a href={`tel:${student.parentPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                          <Phone className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
                           {student.parentPhone}
                         </a>
-                        <a href={whatsappUrl(student.parentPhone, "")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 underline">
-                          <MessageCircle className="size-4 text-ink-2" aria-hidden="true" />
+                        <a href={whatsappUrl(student.parentPhone, "")} target="_blank" rel="noreferrer" className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                          <MessageCircle className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
                           Message on WhatsApp
                         </a>
                       </>
                     ) : null}
                     {student.parentEmail ? (
-                      <a href={`mailto:${student.parentEmail}`} className="inline-flex items-center gap-2 underline">
-                        <Mail className="size-4 text-ink-2" aria-hidden="true" />
+                      <a href={`mailto:${student.parentEmail}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                        <Mail className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
                         {student.parentEmail}
                       </a>
                     ) : null}
@@ -326,7 +332,7 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-meta font-semibold text-ink-2">Private notes</dt>
-                  <dd className="mt-1 max-w-[70ch] whitespace-pre-wrap">
+                  <dd dir="auto" className="mt-1 max-w-[70ch] whitespace-pre-wrap">
                     {student.notes ?? <span className="text-ink-3">None. Only you ever see these.</span>}
                   </dd>
                 </div>

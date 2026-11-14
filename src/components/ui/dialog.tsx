@@ -35,7 +35,7 @@ export function Dialog({
             </div>
             <Base.Close
               aria-label="Close"
-              className="-mt-1.5 -mr-2 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-2 transition-[scale,background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.94] sm:size-9"
+              className="-mt-1.5 -mr-2 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-2 transition-[scale,background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.95] sm:size-9"
             >
               <X className="size-5" aria-hidden="true" />
             </Base.Close>

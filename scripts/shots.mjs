@@ -35,7 +35,9 @@ if (!process.env.SHOTS_ANON) {
 }
 
 for (const target of targets) {
-  const [rawName, path] = target.split("=");
+  // Split on the first "=" only, so a path can carry a query string (?tab=payments).
+  const rawName = target.slice(0, target.indexOf("="));
+  const path = target.slice(target.indexOf("=") + 1);
   const full = rawName.endsWith("@full");
   const name = rawName.replace("@full", "");
   await page.goto(`${base}${path}`, { waitUntil: "networkidle" });

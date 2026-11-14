@@ -125,7 +125,7 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
       }}
       onDrop={onDrop}
       className={clsx(
-        "rounded-panel border bg-surface transition-[border-color,box-shadow] duration-150 ease-out",
+        "rounded-panel border bg-surface transition-[border-color] duration-150 ease-out",
         dragging ? "border-focus ring-[3px] ring-focus/25" : "border-line",
       )}
     >
@@ -171,7 +171,7 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
                   className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-sunken"
                 >
                   <div
-                    className="h-full origin-left rounded-full bg-primary transition-[scale] duration-200 ease-out"
+                    className="h-full origin-left rounded-full bg-primary transition-[scale] duration-200 ease-linear"
                     style={{ scale: `${Math.max(u.progress, 0.03)} 1` }}
                   />
                 </div>
