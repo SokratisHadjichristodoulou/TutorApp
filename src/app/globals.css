@@ -1,6 +1,18 @@
 @import "tailwindcss";
 
 /*
+ * Hover styles only where the pointer really hovers and is precise (a mouse or trackpad). On a
+ * phone, or with a stylus, a hover style would stick after the tap; those get :active instead.
+ */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+/*
  * TutorApp visual system. The world is a library borrower's card: a bottle-green cloth rail,
  * a cool green-tinted ground, and three inks that each have one job.
  *   green-black  = done / paid / primary action
@@ -122,6 +134,7 @@
   a,
   label,
   summary,
+  [role="button"],
   [role="tab"],
   [role="menuitem"] {
     touch-action: manipulation;
@@ -135,13 +148,16 @@
     user-select: none;
   }
 
-  /* 16px inputs stop iOS from zooming the page on focus. */
+  /*
+   * 16px inputs stop iOS from zooming the page on focus. The smaller size is for a mouse on a
+   * wide screen only: a phone held sideways is wide too, and would zoom.
+   */
   input,
   select,
   textarea {
     font-size: 1rem;
   }
-  @media (min-width: 640px) {
+  @media (min-width: 640px) and (hover: hover) and (pointer: fine) {
     input,
     select,
     textarea {
@@ -270,8 +286,18 @@
       filter: blur(0);
     }
   }
+  /* With reduced motion the ink arrives and nothing moves. */
+  @keyframes stamp-ink {
+    from {
+      opacity: 0;
+    }
+  }
   .stamp-land {
-    animation: stamp-land 220ms var(--ease-out) both;
+    animation: stamp-land 180ms var(--ease-out) both;
+  }
+  /* Stamped from a dialog: wait for the dialog to clear, and start just before it has gone. */
+  .stamp-land-late {
+    animation-delay: calc(var(--dialog-out) - 40ms);
   }
 
   /* ---- Student colour: one hue per student, set with --hue on the element. ---- */
@@ -294,15 +320,32 @@
   }
 
   /* ---- Dialog: centred on desktop, a bottom sheet on phones. ---- */
+  /* One clock for the dialog, its backdrop and the stamp that waits for it to leave. */
+  :root {
+    --dialog-in: 280ms;
+    --dialog-out: 200ms;
+    --dialog-ease: var(--ease-drawer);
+  }
+  @media (min-width: 640px) {
+    :root {
+      --dialog-in: 180ms;
+      --dialog-out: 130ms;
+      --dialog-ease: var(--ease-out);
+    }
+  }
+
   .dialog-backdrop {
     position: fixed;
     inset: 0;
     background: oklch(0.24 0.035 165 / 0.42);
-    transition: opacity 200ms var(--ease-out);
+    transition: opacity var(--dialog-in) var(--dialog-ease);
   }
   .dialog-backdrop[data-starting-style],
   .dialog-backdrop[data-ending-style] {
     opacity: 0;
+  }
+  .dialog-backdrop[data-ending-style] {
+    transition-duration: var(--dialog-out);
   }
 
   .dialog-popup {
@@ -315,17 +358,17 @@
     box-shadow: var(--shadow-pop);
     inset-inline: 0;
     bottom: 0;
-    max-height: calc(100dvh - 2.5rem);
+    max-height: calc(100dvh - 2.5rem - env(safe-area-inset-top, 0px));
     border-radius: 1rem 1rem 0 0;
     padding-bottom: env(safe-area-inset-bottom);
-    transition: translate 280ms var(--ease-drawer);
+    transition: translate var(--dialog-in) var(--dialog-ease);
   }
   .dialog-popup[data-starting-style],
   .dialog-popup[data-ending-style] {
     translate: 0 100%;
   }
   .dialog-popup[data-ending-style] {
-    transition-duration: 200ms;
+    transition-duration: var(--dialog-out);
   }
 
   @media (min-width: 640px) {
@@ -339,8 +382,8 @@
       border-radius: var(--radius-panel);
       padding-bottom: 0;
       transition:
-        opacity 180ms var(--ease-out),
-        scale 180ms var(--ease-out);
+        opacity var(--dialog-in) var(--dialog-ease),
+        scale var(--dialog-in) var(--dialog-ease);
     }
     .dialog-popup[data-wide] {
       width: min(42rem, calc(100vw - 3rem));
@@ -350,9 +393,6 @@
       translate: -50% -50%;
       opacity: 0;
       scale: 0.97;
-    }
-    .dialog-popup[data-ending-style] {
-      transition-duration: 130ms;
     }
   }
 
@@ -424,6 +464,17 @@
     background: var(--color-line);
   }
 
+  /* ---- Touch: details a finger needs that a mouse does not. ---- */
+  @media (pointer: coarse) {
+    .menu-item {
+      min-height: 2.75rem;
+    }
+  }
+  /* While a sheet is open, dragging down on it must not pull-to-refresh the page behind. */
+  html:has(.dialog-popup) {
+    overscroll-behavior-y: none;
+  }
+
   /* ---- Skeletons: the page keeps its shape while data arrives. ---- */
   @keyframes skeleton-pulse {
     50% {
@@ -438,8 +489,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --dialog-in: 150ms;
+    --dialog-out: 150ms;
+    --dialog-ease: ease;
+  }
   .stamp-land {
-    animation: none;
+    animation-name: stamp-ink;
+    animation-duration: 150ms;
+    animation-timing-function: ease;
   }
   .skeleton {
     animation: none;
@@ -447,7 +505,7 @@
   .dialog-popup,
   .dialog-popup[data-starting-style],
   .dialog-popup[data-ending-style] {
-    transition: opacity 150ms ease;
+    transition: opacity var(--dialog-in) var(--dialog-ease);
     scale: 1;
   }
   .dialog-popup[data-starting-style],

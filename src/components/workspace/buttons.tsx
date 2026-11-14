@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/money";
-import { inviteMessage, reminderMessage } from "@/lib/share";
+import { firstName, inviteMessage, reminderMessage } from "@/lib/share";
 import { useWorkspace, type NewLessonPrefill, type PaymentPrefill } from "./workspace";
 
 type Look = { variant?: "primary" | "secondary" | "ghost"; size?: "md" | "sm" | "lg"; className?: string };
@@ -60,7 +60,7 @@ export function RemindButton({
       icon={<BellRing className="size-4" aria-hidden="true" />}
       onClick={() =>
         ws.share({
-          title: `Remind ${student.parentName?.split(" ")[0] ?? "the family"}`,
+          title: `Remind ${firstName(student.parentName) || "the family"}`,
           subject: `Lessons with ${student.name}: ${formatMoney(balanceCents, ws.currency)} outstanding`,
           studentId,
           text: reminderMessage({

@@ -2,8 +2,17 @@
  * The app writes the message; the tutor sends it from their own WhatsApp or email.
  * Nothing here sends anything by itself.
  */
+const TITLE = /^(dr|prof|mr|mrs|ms|miss|mx|sr|sra|srta|herr|frau|mme|mlle)\.?$/i;
+
+/**
+ * The name to greet someone by: the first word that is a word. "Dr. Okafor" is kept whole
+ * ("Hi Dr.," helps nobody), and a leading emoji or symbol is skipped ("🦊 Fox" is Fox).
+ */
 export function firstName(name: string | null | undefined): string {
-  return (name ?? "").trim().split(/\s+/)[0] ?? "";
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  if (TITLE.test(words[0]) && words.length > 1) return words.join(" ");
+  return words.find((word) => /[\p{L}\p{N}]/u.test(word)) ?? words[0];
 }
 
 function greeting(parentName: string | null | undefined): string {

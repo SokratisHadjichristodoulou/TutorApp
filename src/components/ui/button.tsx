@@ -5,10 +5,14 @@ type Variant = "primary" | "secondary" | "ghost" | "danger" | "join";
 type Size = "md" | "sm" | "lg";
 
 const base =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-control font-semibold transition-[scale,background-color,border-color,color] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-control font-semibold select-none transition-[scale,background-color,border-color,color] duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50";
+
+// Under a finger, a control that looks smaller than 44px still answers to a 44px-tall touch.
+const touchTall =
+  "pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1";
 
 const sizes: Record<Size, string> = {
-  sm: "h-9 px-3 text-meta",
+  sm: `h-9 px-3 text-meta ${touchTall}`,
   md: "h-11 px-4 text-body sm:h-10",
   lg: "h-12 px-5 text-lead",
 };
@@ -84,7 +88,9 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={clsx(
-        "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-2 transition-[scale,background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.94] disabled:pointer-events-none disabled:opacity-50 sm:size-9",
+        "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-2 transition-[scale,background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.95] disabled:pointer-events-none disabled:opacity-50 sm:size-9",
+        // 36px on a wide screen; a touch tablet still gets a 44px target.
+        "sm:pointer-coarse:relative sm:pointer-coarse:after:absolute sm:pointer-coarse:after:-inset-1",
         className,
       )}
       {...rest}

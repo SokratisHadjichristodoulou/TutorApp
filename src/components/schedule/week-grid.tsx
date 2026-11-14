@@ -71,7 +71,7 @@ export function WeekGrid({
               aria-label={`Add a lesson on ${d.label}`}
               title={`Add a lesson on ${d.label}`}
               onClick={() => ws.newLesson({ day: d.day })}
-              className="flex size-8 cursor-pointer items-center justify-center rounded-control text-ink-3 transition-[background-color,color,scale] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.94]"
+              className="flex size-8 cursor-pointer items-center justify-center rounded-control text-ink-3 transition-[background-color,color,scale] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.95]"
             >
               <Plus className="size-4" aria-hidden="true" />
             </button>
@@ -136,7 +136,7 @@ export function WeekGrid({
                   onClick={() => (tone === "upcoming" ? ws.editLesson(lesson) : ws.logLesson(lesson))}
                   style={style}
                   className={clsx(
-                    "absolute z-[5] flex cursor-pointer flex-col overflow-hidden rounded-[6px] px-2 py-1 text-left text-meta leading-tight transition-[scale,box-shadow] duration-150 ease-out hover:z-20 hover:shadow-raised active:scale-[0.98]",
+                    "absolute z-[5] flex cursor-pointer flex-col overflow-hidden rounded-[6px] px-2 py-1 text-left text-meta leading-tight transition-[scale] duration-150 ease-out hover:z-20 hover:shadow-raised active:scale-[0.98]",
                     tone === "upcoming" && "hue-block",
                     tone === "done" && "hue-block-solid",
                     tone === "tolog" && "hue-block border-dashed",

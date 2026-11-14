@@ -53,6 +53,8 @@ function PaymentForm({ prefill, onClose }: { prefill: PaymentPrefill; onClose: (
       if (!result.ok) return setError(result.error);
       const label = amount ? formatMoney(amount, ws.currency) : "";
       toast.success(kind === "payment" ? `Payment of ${label} recorded` : `Charge of ${label} added`);
+      // If this payment clears the balance, the student's "Paid up" stamp lands as the dialog leaves.
+      if (kind === "payment") ws.markLanded("balance", String(form.get("studentId") ?? ""));
       onClose();
     });
   }
