@@ -11,7 +11,14 @@
     // without starting the Worker.
     "directory": "out",
     "binding": "ASSETS",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    // Addresses only the Worker can answer. Without this, a browser that opens one of them as a
+    // page (clicking a file link, "Add to calendar") is given the 404 page by the asset layer and
+    // the Worker never runs. A fetch from code is not a page visit, so tests that only fetch miss
+    // it; scripts/e2e.mjs opens each of these in the browser.
+    // "/students/*" is the old address of a student's page; the router's own data files for the
+    // Students page sit under it too and stay with the asset layer.
+    "run_worker_first": ["/files/*", "/s/*/files/*", "/cal/*", "/api/*", "/students/*", "!/students/__next*"]
   },
   "observability": { "enabled": true }
 }
