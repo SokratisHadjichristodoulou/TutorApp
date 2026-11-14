@@ -82,7 +82,7 @@ function LogForm({
       const student = ws.studentById(lesson.studentId);
       const canShare = outcome === "completed" && student && (summary.trim() || homework.trim());
       toast.success(outcome === "completed" ? "Lesson logged" : "Lesson updated", {
-        description: canShare ? "The family page is up to date." : undefined,
+        description: canShare ? "The parent page is up to date." : undefined,
         action: canShare
           ? {
               label: "Send to parent",
@@ -98,7 +98,7 @@ function LogForm({
                     dateLabel: lesson.dateLabel,
                     summary,
                     homework,
-                    url: student.portalUrl,
+                    url: student.parentUrl ?? student.studentUrl,
                   }),
                 }),
             }
@@ -128,7 +128,7 @@ function LogForm({
           <Field
             label="What you covered"
             htmlFor="log-summary"
-            hint="The family sees this on their page."
+            hint="The parent sees this on their page."
           >
             <Textarea
               id="log-summary"
@@ -139,7 +139,7 @@ function LogForm({
               autoFocus
             />
           </Field>
-          <Field label="Homework" htmlFor="log-homework" optional hint="Also shown to the family.">
+          <Field label="Homework" htmlFor="log-homework" optional hint="Shown to the student and the parent.">
             <Textarea
               id="log-homework"
               name="homework"
@@ -151,7 +151,7 @@ function LogForm({
         </>
       ) : (
         <Field
-          label="Note for the family"
+          label="Note for the parent"
           htmlFor="log-summary"
           optional
           hint="Shown on their page next to this lesson."
@@ -191,7 +191,7 @@ function LogForm({
             <span className="font-semibold">Charge for this lesson</span>
             <span className="block text-meta text-ink-2">
               {charged
-                ? "It is added to what the family owes."
+                ? "It is added to what the parent owes."
                 : "Nothing is added to the balance."}
             </span>
           </span>

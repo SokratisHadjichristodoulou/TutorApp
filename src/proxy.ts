@@ -5,12 +5,13 @@ import type { Database } from "@/lib/supabase/types";
 /**
  * Everything needs a signed-in tutor except:
  *   /auth/*  the sign-in screens
- *   /p/*     family pages, which carry their own secret in the address
+ *   /p/*     parent pages, which carry their own secret in the address
+ *   /s/*     student pages, likewise
  *   /cal/*   calendar feeds, likewise
  * Pages check again on the server (requireTutor), so the app stays safe even
  * if this matcher changes.
  */
-const secretLinks = ["/p", "/cal"];
+const secretLinks = ["/p", "/s", "/cal"];
 const signedOutOnly = ["/auth/sign-in", "/auth/sign-up", "/auth/forgot-password"];
 
 const under = (pathname: string, prefix: string) =>

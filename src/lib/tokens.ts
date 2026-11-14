@@ -1,4 +1,4 @@
-/** 192 bits of randomness, URL-safe. Used for family links and calendar feeds. */
+/** 192 bits of randomness, URL-safe. Used for student and parent links and calendar feeds. */
 export function newToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(24));
   return btoa(String.fromCharCode(...bytes))

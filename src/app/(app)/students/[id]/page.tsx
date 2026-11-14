@@ -13,7 +13,8 @@ import { Stamped } from "@/components/ui/stamps";
 import { StudentAvatar } from "@/components/ui/student";
 import {
   CopyButton,
-  InviteButton,
+  InviteParentButton,
+  InviteStudentButton,
   NewLessonButton,
   RecordPaymentButton,
   RemindButton,
@@ -22,22 +23,25 @@ import { LessonRow } from "@/components/workspace/lesson-row";
 import { PaidUpStamp, Workspace } from "@/components/workspace/workspace";
 import {
   getStudent,
+  listParents,
+  listStudents,
   studentLessons,
   studentMaterials,
   studentTransactions,
 } from "@/lib/data/queries";
 import { statementLines } from "@/lib/data/statement";
-import { toLessonLite, toStudentLite, workspaceData } from "@/lib/data/workspace";
+import { parentOptions, toLessonLite, toStudentLites, workspaceData } from "@/lib/data/workspace";
 import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
-import { whatsappUrl } from "@/lib/share";
+import { firstName, whatsappUrl } from "@/lib/share";
 import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 import { appOrigin } from "@/lib/urls";
 
 export const metadata: Metadata = { title: "Student" };
 
 const tabs: StudentTab[] = ["lessons", "materials", "payments", "details"];
+
 
 async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">) {
   const [tutor, { id }, query] = await Promise.all([requireReadyTutor(), params, searchParams]);
@@ -48,16 +52,19 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
   const now = new Date();
   const tz = tutor.timezone;
   const today = dayKey(now, tz);
-  const [data, lessonRows, materialRows, txRows, origin] = await Promise.all([
+  const [data, lessonRows, materialRows, txRows, everyone, parents, origin] = await Promise.all([
     workspaceData(tutor, now),
     studentLessons(tutor.userId, student.id),
     studentMaterials(tutor.userId, student.id),
     studentTransactions(tutor.userId, student.id),
+    listStudents(tutor.userId, true),
+    listParents(tutor.userId),
     appOrigin(),
   ]);
 
   // An archived student is not in the active list, but their page must still work.
-  const lite = toStudentLite(student, tutor, origin);
+  const active = everyone.filter((s) => !s.archivedAt || s.id === student.id);
+  const lite = toStudentLites(active, parents, tutor, origin).find((s) => s.id === student.id)!;
   const workspace = data.students.some((s) => s.id === student.id)
     ? data
     : { ...data, students: [...data.students, lite] };
@@ -88,15 +95,23 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
     id: student.id,
     name: student.name,
     subject: student.subject,
-    parentName: student.parentName,
-    parentEmail: student.parentEmail,
-    parentPhone: student.parentPhone,
+    parentId: lite.parentId,
+    parentName: lite.parentName,
+    parentEmail: lite.parentEmail,
+    parentPhone: lite.parentPhone,
     rateCents: student.rateCents,
     lessonMinutes: student.lessonMinutes,
     meetingUrl: student.meetingUrl,
     notes: student.notes,
   };
-  const defaults = { currency: tutor.currency, rateCents: tutor.rateCents, lessonMinutes: tutor.lessonMinutes };
+  const defaults = {
+    currency: tutor.currency,
+    rateCents: tutor.rateCents,
+    lessonMinutes: tutor.lessonMinutes,
+    parents: parentOptions(parents, everyone),
+  };
+  const studentFirst = firstName(student.name) || student.name;
+  const parentFirst = firstName(lite.parentName);
   const requestedTab = typeof query.tab === "string" ? (query.tab as StudentTab) : "lessons";
   const initialTab = tabs.includes(requestedTab) ? requestedTab : "lessons";
   const balance = ledger.balanceCents;
@@ -139,37 +154,64 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
             student={formValues}
             defaults={defaults}
             archived={Boolean(student.archivedAt)}
-            portalUrl={lite.portalUrl}
+            siblingNames={lite.siblingNames}
           />
         </div>
       </header>
 
+      {/* Two private links, one for each reader: the student gets the materials, the parent gets
+          the money. Neither needs an account. */}
       <section
-        aria-label="Family page"
-        className="mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-panel border border-line bg-surface px-4 py-4 sm:px-5"
+        aria-label="Pages to share"
+        className="mb-7 rounded-panel border border-line bg-surface"
       >
-        <div className="min-w-0 max-w-[60ch]">
-          <h2 className="font-bold">Family page</h2>
-          <p className="text-ink-2">
-            {student.parentName ? `${student.parentName} opens` : "The family opens"} one private
-            link to see lessons, homework, shared files and the balance. No account needed.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-4 sm:px-5">
+          <div className="min-w-0 max-w-[58ch]">
+            <h2 className="font-bold">Student page</h2>
+            <p className="text-ink-2">
+              For <span dir="auto">{studentFirst}</span>: the materials you share, the homework, and
+              a button to send work back. No money is shown.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <InviteStudentButton studentId={student.id} variant="secondary" />
+            <CopyButton text={lite.studentUrl} done="Link copied">
+              Copy link
+            </CopyButton>
+            <a href={lite.studentUrl} target="_blank" rel="noreferrer" className={buttonClass({ variant: "ghost" })}>
+              <ExternalLink className="size-4" aria-hidden="true" />
+              Preview
+            </a>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <InviteButton studentId={student.id} />
-          <CopyButton text={lite.portalUrl} done="Link copied">
-            Copy link
-          </CopyButton>
-          <a
-            href={lite.portalUrl}
-            target="_blank"
-            rel="noreferrer"
-            className={buttonClass({ variant: "ghost" })}
-          >
-            <ExternalLink className="size-4" aria-hidden="true" />
-            Preview
-          </a>
-        </div>
+        {lite.parentUrl ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5">
+            <div className="min-w-0 max-w-[58ch]">
+              <h2 className="font-bold">Parent page</h2>
+              <p className="text-ink-2">
+                For {parentFirst ? <span dir="auto">{parentFirst}</span> : "the parent"}: what is
+                due, what was paid, and the lesson record
+                {lite.siblingNames.length > 0 ? (
+                  <>
+                    . One page for <span dir="auto">{[student.name, ...lite.siblingNames].join(" and ")}</span>.
+                  </>
+                ) : (
+                  "."
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <InviteParentButton studentId={student.id} variant="secondary" />
+              <CopyButton text={lite.parentUrl} done="Link copied">
+                Copy link
+              </CopyButton>
+              <a href={lite.parentUrl} target="_blank" rel="noreferrer" className={buttonClass({ variant: "ghost" })}>
+                <ExternalLink className="size-4" aria-hidden="true" />
+                Preview
+              </a>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <StudentTabs
@@ -194,7 +236,7 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
                       </NewLessonButton>
                     }
                   >
-                    Add one lesson or a weekly slot. The family sees it on their page straight away.
+                    Add one lesson or a weekly slot. The student and the parent see it on their pages straight away.
                   </EmptyState>
                 )}
               </Panel>
@@ -236,7 +278,7 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {balance > 0 ? (
                     <RemindButton
-                      studentId={student.id}
+                      studentIds={[student.id]}
                       balanceCents={balance}
                       unpaidLessons={ledger.unpaidLessons}
                       size="sm"
@@ -274,32 +316,37 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
               <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
                 <div>
                   <dt className="text-meta font-semibold text-ink-2">Parent or guardian</dt>
-                  <dd dir="auto" className="mt-1 text-left">{student.parentName ?? <span className="text-ink-3">Not added</span>}</dd>
+                  <dd dir="auto" className="mt-1 text-left">
+                    {lite.parentName ?? <span className="text-ink-3">Not added</span>}
+                    {lite.siblingNames.length > 0 ? (
+                      <span className="block text-ink-2">Also the parent of {lite.siblingNames.join(", ")}</span>
+                    ) : null}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-meta font-semibold text-ink-2">Contact</dt>
                   {/* The icons keep their size beside a long address that wraps, and under a
                       finger each link is tall enough to hit without catching its neighbour. */}
                   <dd className="mt-1 flex flex-col items-start gap-1 pointer-coarse:gap-0">
-                    {student.parentPhone ? (
+                    {lite.parentPhone ? (
                       <>
-                        <a href={`tel:${student.parentPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                        <a href={`tel:${lite.parentPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
                           <Phone className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
-                          {student.parentPhone}
+                          {lite.parentPhone}
                         </a>
-                        <a href={whatsappUrl(student.parentPhone, "")} target="_blank" rel="noreferrer" className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                        <a href={whatsappUrl(lite.parentPhone, "")} target="_blank" rel="noreferrer" className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
                           <MessageCircle className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
                           Message on WhatsApp
                         </a>
                       </>
                     ) : null}
-                    {student.parentEmail ? (
-                      <a href={`mailto:${student.parentEmail}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
+                    {lite.parentEmail ? (
+                      <a href={`mailto:${lite.parentEmail}`} className="inline-flex items-start gap-2 underline pointer-coarse:py-2">
                         <Mail className="mt-[3px] size-4 shrink-0 text-ink-2" aria-hidden="true" />
-                        {student.parentEmail}
+                        {lite.parentEmail}
                       </a>
                     ) : null}
-                    {!student.parentPhone && !student.parentEmail ? (
+                    {!lite.parentPhone && !lite.parentEmail ? (
                       <span className="text-ink-3">Not added</span>
                     ) : null}
                   </dd>

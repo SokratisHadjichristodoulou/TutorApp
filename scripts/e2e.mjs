@@ -113,15 +113,46 @@ await step("share dialog opens with a WhatsApp and Email link", async () => {
 });
 
 let studentUrl = "";
-let portalUrl = "";
-await step("open a student page", async () => {
+let studentPageUrl = "";
+let parentPageUrl = "";
+await step("a student has two links: their own page and the parent's", async () => {
   await page.goto(`${base}/students`);
   await page.getByRole("link", { name: /Alex Jansen/ }).click();
   await page.waitForURL("**/students/*");
   await page.getByRole("heading", { name: "Alex Jansen" }).waitFor();
   studentUrl = page.url();
-  portalUrl = await page.getByRole("link", { name: "Preview" }).getAttribute("href");
-  if (!/\/p\/[A-Za-z0-9_-]{20,}$/.test(portalUrl)) throw new Error(`bad portal url ${portalUrl}`);
+  const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
+  studentPageUrl = await links.nth(0).getAttribute("href");
+  parentPageUrl = await links.nth(1).getAttribute("href");
+  if (!/\/s\/[A-Za-z0-9_-]{20,}$/.test(studentPageUrl)) throw new Error(`bad student url ${studentPageUrl}`);
+  if (!/\/p\/[A-Za-z0-9_-]{20,}$/.test(parentPageUrl)) throw new Error(`bad parent url ${parentPageUrl}`);
+  if (studentPageUrl.split("/s/")[1] === parentPageUrl.split("/p/")[1]) throw new Error("the two links share one secret");
+});
+
+await step("the parent's invitation covers both children", async () => {
+  const share = page.getByRole("region", { name: "Pages to share" });
+  await share.getByText("One page for Alex Jansen and Emma Jansen").waitFor();
+  await share.getByRole("button", { name: "Send" }).nth(1).click();
+  const dialog = page.getByRole("dialog", { name: "Send Sofie their page" });
+  await dialog.waitFor();
+  const text = await dialog.locator("#share-text").inputValue();
+  if (!text.includes("Alex and Emma's lessons") || !text.includes(parentPageUrl)) throw new Error(text.slice(0, 160));
+  const wa = await dialog.getByRole("link", { name: "WhatsApp" }).getAttribute("href");
+  if (!wa.startsWith("https://wa.me/31612345678?")) throw new Error(`parent number missing: ${wa.slice(0, 60)}`);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+});
+
+await step("the student's invitation goes to no saved contact and mentions no money", async () => {
+  await page.getByRole("region", { name: "Pages to share" }).getByRole("button", { name: "Send" }).nth(0).click();
+  const dialog = page.getByRole("dialog", { name: "Send Alex their page" });
+  await dialog.waitFor();
+  const text = await dialog.locator("#share-text").inputValue();
+  if (!text.includes(studentPageUrl) || /paid|due|balance/i.test(text)) throw new Error(text.slice(0, 160));
+  const wa = await dialog.getByRole("link", { name: "WhatsApp" }).getAttribute("href");
+  if (!wa.startsWith("https://wa.me/?")) throw new Error(`should have no number: ${wa.slice(0, 60)}`);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
 });
 
 const pdf = Buffer.from(
@@ -184,56 +215,145 @@ await step("calendar feed for the tutor", async () => {
   return `${events} events`;
 });
 
-// ---- The family side: a fresh browser with no cookies. ----
-const family = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: "Europe/Lisbon" });
-const fpage = await family.newPage();
-fpage.on("pageerror", (e) => pageErrors.push(`family: ${String(e).slice(0, 200)}`));
-
-await step("family page opens without an account", async () => {
-  await fpage.goto(portalUrl);
-  await fpage.getByRole("heading", { name: "Alex Jansen" }).waitFor({ timeout: 15000 });
-  await fpage.getByRole("heading", { name: "Next lesson" }).waitFor();
-  await fpage.getByText("Due €45.00").first().waitFor();
-  await fpage.getByText("How to pay").waitFor();
-  await fpage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().waitFor();
-  const text = await fpage.locator("main").innerText();
-  if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the family page");
+await step("add a brother or sister to a parent who is already there", async () => {
+  await page.goto(`${base}/students`);
+  await page.getByRole("button", { name: "Add student" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a student" });
+  await dialog.waitFor();
+  await page.fill("#st-name", "Pedro Costa");
+  const option = await page.locator("#st-parent-choice option", { hasText: "Rui Costa" }).getAttribute("value");
+  await page.selectOption("#st-parent-choice", option);
+  if ((await page.inputValue("#st-email")) !== "rui.costa@example.com") throw new Error("the parent's details were not filled in");
+  await dialog.getByRole("button", { name: "Add student" }).click();
+  await page.waitForURL(/\/students\/[0-9a-f-]{36}$/, { timeout: 20000 });
+  await page.getByRole("region", { name: "Pages to share" }).getByText("One page for Pedro Costa and Mila Costa").waitFor({ timeout: 15000 });
 });
 
-await step("family can download a shared file", async () => {
-  const href = await fpage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().getAttribute("href");
-  const response = await family.request.get(`${base}${href}?download=1`);
+await step("what siblings owe is one line and one reminder for the parent", async () => {
+  await page.goto(`${base}/payments`);
+  await page.getByText("2 children on one bill").waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Remind for all" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remind Sofie" });
+  await dialog.waitFor();
+  const text = await dialog.locator("#share-text").inputValue();
+  if (!text.includes("€90.00 is outstanding for 2 lessons with Alex and Emma.")) throw new Error(text.slice(0, 200));
+  await page.keyboard.press("Escape");
+});
+
+// ---- The student's side: a fresh browser with no cookies. ----
+const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: "Europe/Lisbon" };
+const studentSide = await browser.newContext(phone);
+const spage = await studentSide.newPage();
+spage.on("pageerror", (e) => pageErrors.push(`student: ${String(e).slice(0, 200)}`));
+
+await step("student page opens without an account and shows materials, never money", async () => {
+  await spage.goto(studentPageUrl);
+  await spage.getByRole("heading", { name: "Alex Jansen" }).waitFor({ timeout: 15000 });
+  await spage.getByRole("heading", { name: "Materials" }).waitFor();
+  await spage.getByRole("heading", { name: "Homework" }).waitFor();
+  await spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().waitFor();
+  const text = await spage.locator("body").innerText();
+  if (/€|How to pay|outstanding|\bDue\b|\bPaid\b/i.test(text)) throw new Error("money is visible on the student page");
+  if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the student page");
+});
+
+await step("student can download a shared file", async () => {
+  const href = await spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().getAttribute("href");
+  const response = await studentSide.request.get(`${base}${href}?download=1`);
   const body = await response.body();
   if (response.status() !== 200 || !body.equals(pdf)) throw new Error(`status ${response.status()}`);
 });
 
-await step("family can send a file back", async () => {
-  await fpage.locator('input[type="file"]').setInputFiles({ name: "homework-photo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
-  await fpage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).waitFor({ timeout: 20000 });
-  await fpage.getByRole("link", { name: "homework-photo.png", exact: true }).first().waitFor({ timeout: 15000 });
+await step("student can upload their work", async () => {
+  await spage.locator('input[type="file"]').setInputFiles({ name: "homework-photo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await spage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).waitFor({ timeout: 20000 });
+  await spage.getByRole("link", { name: "homework-photo.png", exact: true }).first().waitFor({ timeout: 15000 });
+  await spage.getByText("Sent by you").first().waitFor();
 });
 
-await step("tutor sees the family's file marked as theirs", async () => {
+await step("student can filter old materials", async () => {
+  await spage.getByRole("radiogroup", { name: "Show" }).getByText(/^From you/).click();
+  await spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).waitFor({ state: "detached", timeout: 5000 });
+  await spage.getByRole("link", { name: "homework-photo.png", exact: true }).first().waitFor();
+  await spage.getByRole("radiogroup", { name: "Show" }).getByText(/^From Maria/).click();
+  await spage.getByRole("link", { name: "homework-photo.png", exact: true }).waitFor({ state: "detached", timeout: 5000 });
+  await spage.getByRole("link", { name: "Desmos graphing calculator" }).first().waitFor();
+});
+
+await step("tutor sees the student's file marked as theirs", async () => {
   await page.goto(`${studentUrl}?tab=materials`);
   await page.getByRole("link", { name: "homework-photo.png", exact: true }).first().waitFor({ timeout: 15000 });
-  await page.getByText("From family").first().waitFor();
+  await page.getByText("From student").first().waitFor();
 });
 
-await step("family calendar feed", async () => {
-  const token = portalUrl.split("/p/")[1];
-  const response = await family.request.get(`${base}/cal/${token}.ics`);
+await step("student calendar feed", async () => {
+  const token = studentPageUrl.split("/s/")[1];
+  const response = await studentSide.request.get(`${base}/cal/${token}.ics`);
   const text = await response.text();
   if (response.status() !== 200 || !text.includes("BEGIN:VEVENT")) throw new Error(`status ${response.status()}`);
+  if (text.includes("Emma Jansen")) throw new Error("a sibling's lessons are in the student's feed");
 });
 
-await step("a wrong family link shows nothing", async () => {
-  await fpage.goto(`${base}/p/${"x".repeat(32)}`);
-  await fpage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
+// ---- The parent's side: another fresh browser. ----
+const parentSide = await browser.newContext(phone);
+const ppage = await parentSide.newPage();
+ppage.on("pageerror", (e) => pageErrors.push(`parent: ${String(e).slice(0, 200)}`));
+
+await step("parent page opens without an account and adds up both children", async () => {
+  await ppage.goto(parentPageUrl);
+  await ppage.getByRole("heading", { name: "Alex and Emma" }).waitFor({ timeout: 15000 });
+  await ppage.getByRole("heading", { name: "To pay" }).waitFor();
+  await ppage.getByText("€90.00", { exact: true }).first().waitFor();
+  await ppage.getByText("How to pay").waitFor();
+  await ppage.getByRole("heading", { name: "Alex Jansen" }).waitFor();
+  await ppage.getByRole("heading", { name: "Emma Jansen" }).waitFor();
+  await ppage.getByText("Due €45.00").first().waitFor();
+  const text = await ppage.locator("body").innerText();
+  if (text.includes("Worksheet 4 - discriminant.pdf") || text.includes("homework-photo.png")) throw new Error("materials are listed on the parent page");
+  if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the parent page");
 });
 
-await step("family cannot reach tutor pages or tutor files", async () => {
-  const today = await family.request.get(`${base}/students`, { maxRedirects: 0 });
-  const file = await family.request.get(`${base}${fileHref}`, { maxRedirects: 0 });
+await step("parent can open the statement and the lesson record", async () => {
+  const alex = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Alex Jansen" }) });
+  await alex.getByText("Payments and charges").click();
+  await alex.getByText("Bank transfer").first().waitFor();
+  await alex.getByText("All lessons so far").click();
+  await alex.getByText("Factorising quadratics with a leading coefficient of 1.", { exact: false }).waitFor();
+});
+
+await step("parent can write to the tutor, and say they have paid", async () => {
+  const paid = await ppage.getByRole("link", { name: "Tell Maria you've paid" }).getAttribute("href");
+  const ask = await ppage.getByRole("link", { name: "A question about a payment" }).getAttribute("href");
+  for (const href of [paid, ask]) {
+    if (!href.startsWith("mailto:") && !href.startsWith("https://wa.me/")) throw new Error(`bad link ${href.slice(0, 60)}`);
+  }
+  if (!decodeURIComponent(paid).includes("I have just paid €90.00 for Alex and Emma's lessons")) throw new Error(decodeURIComponent(paid).slice(0, 200));
+});
+
+await step("parent calendar feed has every child's lessons", async () => {
+  const token = parentPageUrl.split("/p/")[1];
+  const response = await parentSide.request.get(`${base}/cal/${token}.ics`);
+  const text = await response.text();
+  if (response.status() !== 200 || !text.includes("Alex Jansen") || !text.includes("Emma Jansen")) throw new Error(`status ${response.status()}`);
+});
+
+await step("each link only opens its own page", async () => {
+  const studentToken = studentPageUrl.split("/s/")[1];
+  const parentToken = parentPageUrl.split("/p/")[1];
+  await ppage.goto(`${base}/p/${studentToken}`);
+  await ppage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
+  await ppage.goto(`${base}/s/${parentToken}`);
+  await ppage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
+  await ppage.goto(`${base}/s/${"x".repeat(32)}`);
+  await ppage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
+  const fileId = fileHref.split("/").pop();
+  const viaParent = await parentSide.request.get(`${base}/s/${parentToken}/files/${fileId}`, { maxRedirects: 0 });
+  if (viaParent.status() !== 404) throw new Error(`the parent's link opened a file: ${viaParent.status()}`);
+});
+
+await step("neither can reach tutor pages or tutor files", async () => {
+  const today = await studentSide.request.get(`${base}/students`, { maxRedirects: 0 });
+  const file = await parentSide.request.get(`${base}${fileHref}`, { maxRedirects: 0 });
   if (![302, 307, 401].includes(today.status()) || ![302, 307, 401].includes(file.status())) throw new Error(`students ${today.status()}, file ${file.status()}`);
   const to = file.headers()["location"] ?? "";
   if (file.status() !== 401 && !to.includes("/auth/sign-in")) throw new Error(`file redirected to ${to}`);

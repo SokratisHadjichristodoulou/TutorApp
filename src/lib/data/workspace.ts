@@ -1,11 +1,17 @@
 import "server-only";
 import type { LessonLite, StudentLite, WorkspaceData } from "@/components/workspace/types";
-import type { Lesson, Student, Tutor } from "@/lib/db/schema";
+import type { Lesson, Parent, Student, Tutor } from "@/lib/db/schema";
 import { dayKey, fmtDayShort, minutesOfDay, timeKey } from "@/lib/time";
 import { appOrigin } from "@/lib/urls";
-import { listStudents } from "./queries";
+import { listParents, listStudents } from "./queries";
 
-export function toStudentLite(student: Student, tutor: Tutor, origin: string): StudentLite {
+export function toStudentLite(
+  student: Student,
+  tutor: Tutor,
+  origin: string,
+  parent?: Parent | null,
+  siblingNames: string[] = [],
+): StudentLite {
   return {
     id: student.id,
     name: student.name,
@@ -14,11 +20,48 @@ export function toStudentLite(student: Student, tutor: Tutor, origin: string): S
     rateCents: student.rateCents ?? tutor.rateCents,
     lessonMinutes: student.lessonMinutes ?? tutor.lessonMinutes,
     meetingUrl: student.meetingUrl ?? tutor.meetingUrl,
-    parentName: student.parentName,
-    parentEmail: student.parentEmail,
-    parentPhone: student.parentPhone,
-    portalUrl: `${origin}/p/${student.portalToken}`,
+    parentId: parent?.id ?? null,
+    parentName: parent?.name ?? null,
+    parentEmail: parent?.email ?? null,
+    parentPhone: parent?.phone ?? null,
+    parentUrl: parent ? `${origin}/p/${parent.portalToken}` : null,
+    studentUrl: `${origin}/s/${student.studentToken}`,
+    siblingNames,
   };
+}
+
+/** Students as the browser needs them, each with their parent and the siblings who share it. */
+export function toStudentLites(
+  students: Student[],
+  parents: Parent[],
+  tutor: Tutor,
+  origin: string,
+): StudentLite[] {
+  const parentById = new Map(parents.map((p) => [p.id, p]));
+  return students.map((student) =>
+    toStudentLite(
+      student,
+      tutor,
+      origin,
+      student.parentId ? parentById.get(student.parentId) : null,
+      students
+        .filter((other) => other.id !== student.id && other.parentId && other.parentId === student.parentId)
+        .map((other) => other.name),
+    ),
+  );
+}
+
+/** The parents a tutor can pick when adding a brother or sister, each with their children. */
+export function parentOptions(parents: Parent[], students: Student[]) {
+  return parents
+    .map((parent) => ({
+      id: parent.id,
+      name: parent.name,
+      email: parent.email,
+      phone: parent.phone,
+      studentNames: students.filter((s) => s.parentId === parent.id).map((s) => s.name),
+    }))
+    .sort((a, b) => (a.name ?? a.studentNames[0] ?? "").localeCompare(b.name ?? b.studentNames[0] ?? ""));
 }
 
 export function toLessonLite(
@@ -55,7 +98,11 @@ export function toLessonLite(
 
 /** Everything the dialogs (new lesson, log, payment, share) need on any tutor page. */
 export async function workspaceData(tutor: Tutor, now: Date): Promise<WorkspaceData> {
-  const [students, origin] = await Promise.all([listStudents(tutor.userId), appOrigin()]);
+  const [students, parents, origin] = await Promise.all([
+    listStudents(tutor.userId),
+    listParents(tutor.userId),
+    appOrigin(),
+  ]);
   const minutes = minutesOfDay(now, tutor.timezone);
   const slot = Math.min(Math.ceil((minutes + 1) / 30) * 30, 23 * 60 + 30);
   return {
@@ -65,6 +112,6 @@ export async function workspaceData(tutor: Tutor, now: Date): Promise<WorkspaceD
     today: dayKey(now, tutor.timezone),
     nextSlot: `${String(Math.floor(slot / 60)).padStart(2, "0")}:${String(slot % 60).padStart(2, "0")}`,
     paymentNote: tutor.paymentNote,
-    students: students.map((s) => toStudentLite(s, tutor, origin)),
+    students: toStudentLites(students, parents, tutor, origin),
   };
 }

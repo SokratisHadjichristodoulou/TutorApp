@@ -39,7 +39,7 @@ export type Ledger = {
   lines: LedgerLine[];
   chargedCents: number;
   paidCents: number;
-  /** Positive: the family owes this. Negative: they are in credit. */
+  /** Positive: the parent owes this. Negative: they are in credit. */
   balanceCents: number;
   /** How many charged lessons are not fully paid. */
   unpaidLessons: number;

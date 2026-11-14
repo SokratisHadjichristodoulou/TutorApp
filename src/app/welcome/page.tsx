@@ -30,6 +30,7 @@ async function Setup() {
             lessonMinutes: tutor.lessonMinutes,
             meetingUrl: tutor.meetingUrl,
             paymentNote: tutor.paymentNote,
+            phone: tutor.phone,
           }}
         />
       </div>

@@ -21,10 +21,12 @@ export function StudentAvatar({
   name,
   hue,
   size = "md",
+  className,
 }: {
   name: string;
   hue: number;
   size?: "sm" | "md" | "lg";
+  className?: string;
 }) {
   return (
     <span
@@ -35,6 +37,7 @@ export function StudentAvatar({
         size === "sm" && "size-8 text-meta",
         size === "md" && "size-10 text-body",
         size === "lg" && "size-14 text-title",
+        className,
       )}
     >
       {initials(name)}

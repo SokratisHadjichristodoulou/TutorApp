@@ -14,11 +14,16 @@ export type ShareRequest = {
   subject: string;
   studentId: string;
   text: string;
+  /**
+   * Who it goes to. The parent's saved phone and email are filled in; nothing is saved for a
+   * student, so the tutor picks the contact (often the parent, who passes it on).
+   */
+  to?: "parent" | "student";
 };
 
 /**
  * The app writes the message and the tutor sends it from their own WhatsApp or email, so the
- * family hears from the person they know.
+ * parent or student hears from the person they know.
  */
 export function ShareDialog({
   open,
@@ -58,18 +63,21 @@ function ShareForm({ request, onClose }: { request: ShareRequest; onClose: () =>
     }
   }
 
-  const missing = !student?.parentPhone && !student?.parentEmail;
+  const toStudent = request.to === "student";
+  const phone = toStudent ? null : student?.parentPhone;
+  const email = toStudent ? null : student?.parentEmail;
+  const hint = toStudent
+    ? "Pick the student in WhatsApp or type their address. For a young student, send it to the parent to pass on."
+    : !phone && !email
+      ? "No phone or email is saved for this parent yet, so you'll pick the contact yourself."
+      : undefined;
 
   return (
     <div className="flex flex-col gap-4">
       <Field
         label="Message"
         htmlFor="share-text"
-        hint={
-          missing
-            ? "No phone or email is saved for this family yet, so you'll pick the contact yourself."
-            : undefined
-        }
+        hint={hint}
       >
         <Textarea
           id="share-text"
@@ -86,7 +94,7 @@ function ShareForm({ request, onClose }: { request: ShareRequest; onClose: () =>
         </Button>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
           <a
-            href={mailtoUrl(student?.parentEmail, request.subject, text)}
+            href={mailtoUrl(email, request.subject, text)}
             onClick={onClose}
             className={buttonClass({ variant: "secondary" })}
           >
@@ -94,7 +102,7 @@ function ShareForm({ request, onClose }: { request: ShareRequest; onClose: () =>
             Email
           </a>
           <a
-            href={whatsappUrl(student?.parentPhone, text)}
+            href={whatsappUrl(phone, text)}
             target="_blank"
             rel="noreferrer"
             onClick={onClose}

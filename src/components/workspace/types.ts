@@ -10,10 +10,16 @@ export type StudentLite = {
   rateCents: number;
   lessonMinutes: number;
   meetingUrl: string | null;
+  parentId: string | null;
   parentName: string | null;
   parentEmail: string | null;
   parentPhone: string | null;
-  portalUrl: string;
+  /** The parent's page: payments and the lesson record, for all their children. */
+  parentUrl: string | null;
+  /** The student's own page: materials and homework. */
+  studentUrl: string;
+  /** Other students who share this parent. */
+  siblingNames: string[];
 };
 
 export type LessonLite = {

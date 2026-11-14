@@ -67,6 +67,9 @@ only means money due. Lightness and chroma are fixed in CSS (`.hue-dot`, `.hue-s
 - Content sits in white panels separated by hairlines on the tinted ground. Panels sit side by
   side; cards are never nested.
 - On a phone, panels reorder by what needs doing first (next lesson, to log, coming up, owed).
+- The two pages without an account are single columns, 672px at most. The student page leads with
+  the upload and the materials shelf and never shows money. The parent page leads with one figure,
+  what is due, in vermilion, then one panel per child.
 - Narrow screens drop whole columns rather than squeezing them.
 - Radii: 4px stamps, 8px controls, 12px panels. Touch targets are at least 44px on phones.
 

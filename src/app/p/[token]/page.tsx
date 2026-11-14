@@ -1,78 +1,79 @@
-import { CalendarPlus, Download, FileText, Image as ImageIcon, Link2, StickyNote, Video } from "lucide-react";
+import { CalendarPlus, ChevronRight, FolderOpen, Mail, MessageCircle, Phone } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { LogoMark } from "@/components/logo";
-import { FamilyUpload } from "@/components/portal/family-upload";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { Statement } from "@/components/students/statement";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
 import { DateStamp, MoneyStamp, Stamped, StatusStamp, lessonTone } from "@/components/ui/stamps";
-import { fileKind, readableSize } from "@/components/upload";
-import { portalByToken } from "@/lib/data/queries";
+import { StudentAvatar, StudentDot } from "@/components/ui/student";
+import { parentPageByToken } from "@/lib/data/queries";
 import { statementLines } from "@/lib/data/statement";
 import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
-import { firstName } from "@/lib/share";
-import {
-  dayKey,
-  fmtCountdown,
-  fmtDate,
-  fmtDayLong,
-  fmtDayShort,
-  fmtTimeRange,
-  stampParts,
-  zoneCity,
-} from "@/lib/time";
+import { firstName, firstNames, mailtoUrl, whatsappUrl } from "@/lib/share";
+import { dayKey, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts, zoneCity } from "@/lib/time";
 
 export const metadata: Metadata = {
-  title: "Lessons",
+  title: "Payments and lessons",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };
 
-function Section({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
-  return (
-    <section className="rounded-panel border border-line bg-surface">
-      <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 py-2 sm:px-5">
-        <h2 className="text-lead font-bold">{title}</h2>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
+const summaryRow =
+  "flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 font-semibold text-ink-2 hover:text-ink sm:px-5 [&::-webkit-details-marker]:hidden";
 
-async function Family({ params }: Pick<PageProps<"/p/[token]">, "params">) {
+/**
+ * The parent's page: what is due and what was paid, for every child they have with this tutor,
+ * the record of each lesson, and a way to ask the tutor something. Materials are not here; they
+ * are on each student's own page.
+ */
+async function Parent({ params }: Pick<PageProps<"/p/[token]">, "params">) {
   const { token } = await params;
-  const portal = await portalByToken(token);
-  if (!portal) notFound();
+  const page = await parentPageByToken(token);
+  if (!page) notFound();
 
-  const { student, tutor } = portal;
+  const { tutor } = page;
   const now = new Date();
+  const nowMs = now.getTime();
   const tz = tutor.timezone;
   const today = dayKey(now, tz);
-  const nowMs = now.getTime();
-  const endOf = (l: (typeof portal.lessons)[number]) => l.startsAt.getTime() + l.minutes * 60_000;
+  const money = (cents: number) => formatMoney(cents, tutor.currency);
+  const tutorFirst = firstName(tutor.name) || tutor.name;
 
-  const upcoming = portal.lessons
-    .filter((l) => l.status === "scheduled" && endOf(l) > nowMs)
-    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
-  const next = upcoming[0];
-  const later = upcoming.slice(1, 6);
-  const record = portal.lessons.filter((l) => l.status !== "scheduled");
-  const latestHomework = record.find((l) => l.status === "completed" && l.homework);
+  const children = page.children.map(({ student, lessons, transactions }) => {
+    const ledger = buildLedger(lessons, transactions);
+    const endOf = (l: (typeof lessons)[number]) => l.startsAt.getTime() + l.minutes * 60_000;
+    const upcoming = lessons
+      .filter((l) => l.status === "scheduled" && endOf(l) > nowMs)
+      .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    const record = lessons.filter((l) => l.status !== "scheduled");
+    return { student, ledger, upcoming, record };
+  });
 
-  const ledger = buildLedger(portal.lessons, portal.transactions);
-  const balance = ledger.balanceCents;
-  const meetingUrl = (l: (typeof portal.lessons)[number]) =>
-    l.meetingUrl ?? student.meetingUrl ?? tutor.meetingUrl;
-  const nextLink = next ? meetingUrl(next) : null;
-  const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
-  const joinNow = Boolean(next && nextLink && next.startsAt.getTime() - nowMs <= 15 * 60_000);
-  const tutorFirst = firstName(tutor.name);
-  const studentFirst = firstName(student.name);
+  const several = children.length > 1;
+  const names = children.map((c) => c.student.name);
+  const namesShort = firstNames(names);
+  const due = children.reduce((sum, c) => sum + Math.max(c.ledger.balanceCents, 0), 0);
+  const credit = children.reduce((sum, c) => sum + Math.max(-c.ledger.balanceCents, 0), 0);
+  const unpaidLessons = children.reduce(
+    (sum, c) => sum + (c.ledger.balanceCents > 0 ? c.ledger.unpaidLessons : 0),
+    0,
+  );
+  const everCharged = children.some((c) => c.ledger.chargedCents > 0);
+
+  // A message to the tutor opens in WhatsApp when they gave a number, and in email otherwise.
+  const write = (subject: string, text: string) =>
+    tutor.phone ? whatsappUrl(tutor.phone, text) : mailtoUrl(tutor.email, subject, text);
+  const hello = `Hi ${tutorFirst},`;
+  const about = `${namesShort}'s lessons`;
+  const questions: [string, string][] = [
+    ["A question about a payment", `${hello} I have a question about a payment for ${about}: `],
+    ["Move or cancel a lesson", `${hello} could we move or cancel one of ${about}? `],
+    ["Something else", `${hello} a question about ${about}: `],
+  ];
 
   return (
     <>
@@ -83,262 +84,344 @@ async function Family({ params }: Pick<PageProps<"/p/[token]">, "params">) {
             <LogoMark className="size-5" />
             Lessons with {tutor.name}
           </p>
-          <h1 className="mt-3 text-display font-bold tracking-[-0.015em]">{student.name}</h1>
-          {student.subject ? <p className="mt-0.5 text-rail-ink-2">{student.subject}</p> : null}
+          <h1 dir="auto" className="mt-3 text-left text-display font-bold tracking-[-0.015em]">
+            {several ? namesShort : names[0]}
+          </h1>
+          <p className="mt-0.5 text-rail-ink-2">Payments and lesson record</p>
         </div>
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
-        <Section title="Next lesson">
-          {next ? (
-            <div className="p-4 sm:p-5">
-              <div className="flex items-center gap-4">
-                <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
-                <div className="min-w-0">
-                  <p className="text-lead font-bold">{fmtDayLong(dayKey(next.startsAt, tz), today)}</p>
-                  <p className="text-ink-2 tabular-nums">
-                    {fmtTimeRange(next.startsAt, next.minutes, tz)}
-                    {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
-                  </p>
-                </div>
+        {/* The first thing a parent comes for: is anything due, and how do I pay it. */}
+        <section className="rounded-panel border border-line bg-surface">
+          <div className="p-4 sm:p-5">
+            <h2 className="text-meta font-semibold text-ink-2">
+              {due > 0 ? "To pay" : "Balance"}
+            </h2>
+            {due > 0 ? (
+              <>
+                <p className="mt-1 text-display font-bold tracking-[-0.015em] text-due tabular-nums">
+                  {money(due)}
+                </p>
+                <p className="text-ink-2">
+                  Outstanding
+                  {unpaidLessons > 0
+                    ? ` for ${unpaidLessons} ${unpaidLessons === 1 ? "lesson" : "lessons"}`
+                    : ""}
+                  {several ? ", for all children together" : ""}.
+                </p>
+              </>
+            ) : credit > 0 ? (
+              <>
+                <p className="mt-1 text-display font-bold tracking-[-0.015em] text-upcoming tabular-nums">
+                  {money(credit)}
+                </p>
+                <p className="text-ink-2">Paid in advance. It will be used for the next lessons.</p>
+              </>
+            ) : everCharged ? (
+              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Stamped tone="done" className="text-[0.9375rem]">
+                  All paid
+                </Stamped>
+                <span>Everything is paid. Thank you.</span>
+              </p>
+            ) : (
+              <p className="mt-1 text-ink-2">
+                Nothing to pay yet. Lessons appear here once they have taken place.
+              </p>
+            )}
+
+            {due > 0 && tutor.paymentNote ? (
+              <div className="mt-4 rounded-control bg-ground px-3 py-2.5">
+                <p className="text-meta font-semibold text-ink-2">How to pay</p>
+                <p dir="auto" className="mt-0.5 text-left whitespace-pre-wrap">
+                  {tutor.paymentNote}
+                </p>
               </div>
-              {next.topic ? <p className="mt-3 text-ink-2">Planned: {next.topic}</p> : null}
-              <div className="mt-4 flex flex-wrap gap-2">
-                {nextLink ? (
-                  <a
-                    href={nextLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={buttonClass({ variant: joinNow ? "join" : "secondary", size: "lg" })}
-                  >
-                    <Video className="size-5" aria-hidden="true" />
-                    Join the lesson
-                  </a>
-                ) : null}
-                <a href={`/cal/${token}.ics`} className={buttonClass({ variant: "ghost", size: "lg" })}>
-                  <CalendarPlus className="size-5" aria-hidden="true" />
-                  Add to calendar
+            ) : null}
+
+            {due > 0 ? (
+              <div className="mt-4">
+                <a
+                  href={write(
+                    `Payment for ${about}`,
+                    `${hello} I have just paid ${money(due)} for ${about}.`,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={buttonClass({ variant: "secondary", size: "lg", className: "w-full sm:w-auto" })}
+                >
+                  {tutor.phone ? (
+                    <MessageCircle className="size-5" aria-hidden="true" />
+                  ) : (
+                    <Mail className="size-5" aria-hidden="true" />
+                  )}
+                  Tell {tutorFirst} you've paid
                 </a>
               </div>
-              {!nextLink ? (
-                <p className="mt-3 text-ink-2">{tutorFirst} will send the meeting link before the lesson.</p>
-              ) : null}
-            </div>
-          ) : (
-            <p className="p-4 text-ink-2 sm:p-5">
-              No lesson is scheduled yet. When {tutorFirst} adds one it appears here.
-            </p>
-          )}
-          {later.length > 0 ? (
+            ) : null}
+          </div>
+
+          {several ? (
             <ul className="border-t border-line">
-              {later.map((lesson) => (
+              {children.map(({ student, ledger }) => (
                 <li
-                  key={lesson.id}
-                  className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 last:border-b-0 sm:px-5"
+                  key={student.id}
+                  className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0 sm:px-5"
                 >
-                  <span>{fmtDayLong(dayKey(lesson.startsAt, tz), today)}</span>
-                  <span className="text-ink-2 tabular-nums">{fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}</span>
+                  <StudentDot hue={student.hue} />
+                  <a href={`#child-${student.id}`} dir="auto" className="min-w-0 flex-1 truncate text-left font-semibold underline">
+                    {student.name}
+                  </a>
+                  {ledger.balanceCents > 0 ? (
+                    <span className="font-semibold text-due tabular-nums">{money(ledger.balanceCents)}</span>
+                  ) : ledger.balanceCents < 0 ? (
+                    <span className="text-upcoming tabular-nums">{money(-ledger.balanceCents)} credit</span>
+                  ) : (
+                    <span className="text-ink-2">{ledger.chargedCents > 0 ? "Paid" : "Nothing yet"}</span>
+                  )}
                 </li>
               ))}
             </ul>
           ) : null}
-        </Section>
+        </section>
 
-        {latestHomework ? (
-          <Section
-            title="Homework"
-            aside={
-              <span className="text-meta text-ink-2">
-                Set {fmtDayShort(dayKey(latestHomework.startsAt, tz), today)}
-              </span>
-            }
-          >
-            <p className="p-4 whitespace-pre-wrap sm:p-5">{latestHomework.homework}</p>
-          </Section>
-        ) : null}
-
-        <Section
-          title="Balance"
-          aside={
-            balance > 0 ? (
-              <Stamped tone="due" className="text-[0.9375rem]">
-                Due {formatMoney(balance, tutor.currency)}
-              </Stamped>
-            ) : balance < 0 ? (
-              <Stamped tone="upcoming" className="text-[0.9375rem]">
-                Credit {formatMoney(-balance, tutor.currency)}
-              </Stamped>
-            ) : ledger.chargedCents > 0 ? (
-              <Stamped tone="done" className="text-[0.9375rem]">
-                All paid
-              </Stamped>
-            ) : null
-          }
-        >
-          <div className="p-4 sm:p-5">
-            {balance > 0 ? (
-              <p>
-                <span className="font-semibold">{formatMoney(balance, tutor.currency)}</span> is
-                outstanding
-                {ledger.unpaidLessons > 0
-                  ? ` for ${ledger.unpaidLessons} ${ledger.unpaidLessons === 1 ? "lesson" : "lessons"}`
-                  : ""}
-                .
-              </p>
-            ) : balance < 0 ? (
-              <p>
-                You have paid {formatMoney(-balance, tutor.currency)} in advance. It will be used
-                for the next lessons.
-              </p>
-            ) : ledger.chargedCents > 0 ? (
-              <p>Everything is paid. Thank you.</p>
-            ) : (
-              <p className="text-ink-2">Nothing to pay yet. Lessons appear here once they have taken place.</p>
-            )}
-            {balance > 0 && tutor.paymentNote ? (
-              <div className="mt-3 rounded-control bg-ground px-3 py-2.5">
-                <p className="text-meta font-semibold text-ink-2">How to pay</p>
-                <p className="mt-0.5 whitespace-pre-wrap">{tutor.paymentNote}</p>
-              </div>
-            ) : null}
-          </div>
-          {ledger.lines.length > 0 ? (
-            <details className="group border-t border-line">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 font-semibold text-ink-2 hover:text-ink sm:px-5 [&::-webkit-details-marker]:hidden">
-                <span className="group-open:hidden">Show the full statement</span>
-                <span className="hidden group-open:inline">Hide the statement</span>
-              </summary>
-              <div className="border-t border-line">
-                <Statement
-                  readOnly
-                  lines={statementLines(ledger, { timezone: tz, currency: tutor.currency, today })}
-                />
-              </div>
-            </details>
-          ) : null}
-        </Section>
-
-        <Section title="Lessons so far">
-          {record.length > 0 ? (
-            <ul>
-              {record.slice(0, 30).map((lesson) => {
-                const tone = lessonTone(lesson.status, true);
-                const paid = ledger.lessonState.get(lesson.id);
-                return (
-                  <li key={lesson.id} className="flex gap-3 border-b border-line px-4 py-3.5 last:border-b-0 sm:gap-4 sm:px-5">
-                    <DateStamp parts={stampParts(lesson.startsAt, tz)} tone={tone} />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-semibold tabular-nums">
-                          {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
-                        </span>
-                        {tone !== "done" ? <StatusStamp tone={tone} /> : null}
-                        {paid ? (
-                          <MoneyStamp
-                            state={paid}
-                            amount={paid === "paid" ? undefined : formatMoney(lesson.priceCents, tutor.currency)}
-                          />
-                        ) : null}
-                      </p>
-                      {lesson.summary ? (
-                        <p className="mt-1 whitespace-pre-wrap">{lesson.summary}</p>
-                      ) : lesson.status === "completed" ? (
-                        <p className="mt-1 text-ink-2">{lesson.topic ?? "No notes for this lesson."}</p>
-                      ) : null}
-                      {lesson.homework ? (
-                        <p className="mt-1.5 whitespace-pre-wrap text-ink-2">
-                          <span className="font-semibold text-ink">Homework: </span>
-                          {lesson.homework}
-                        </p>
-                      ) : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="p-4 text-ink-2 sm:p-5">
-              After each lesson, {tutorFirst} writes what was covered and any homework here.
-            </p>
-          )}
-        </Section>
-
-        <Section title="Files and links">
-          {portal.materials.length > 0 ? (
-            <ul>
-              {portal.materials.map((item) => {
-                const Icon =
-                  item.kind === "link" ? Link2 : item.kind === "note" ? StickyNote : item.mimeType?.startsWith("image/") ? ImageIcon : FileText;
-                const href =
-                  item.kind === "file" ? `/p/${token}/files/${item.id}` : item.kind === "link" ? item.url! : undefined;
-                const meta = [
-                  item.fromFamily ? "Sent by you" : null,
-                  item.kind === "file" ? fileKind(item.fileName, item.mimeType) : item.kind === "link" ? "Link" : "Note",
-                  item.kind === "file" ? readableSize(item.sizeBytes) : null,
-                  fmtDate(dayKey(item.createdAt, tz), today),
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return (
-                  <li key={item.id} className="border-b border-line last:border-b-0">
-                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
-                      <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2">
-                        <Icon className="size-5" aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        {href ? (
-                          <a href={href} target="_blank" rel="noreferrer" className="block truncate font-semibold underline">
-                            {item.title}
-                          </a>
-                        ) : (
-                          <p className="truncate font-semibold">{item.title}</p>
-                        )}
-                        <p className="text-ink-2 tabular-nums">{meta}</p>
-                      </div>
-                      {item.kind === "file" ? (
-                        <a
-                          href={`/p/${token}/files/${item.id}?download=1`}
-                          aria-label={`Download ${item.title}`}
-                          title="Download"
-                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-[background-color,color,scale] duration-150 ease-out hover:bg-sunken hover:text-ink active:scale-[0.95]"
-                        >
-                          <Download className="size-5" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                    </div>
-                    {item.kind === "note" && item.body ? (
-                      <p className="mx-4 mb-3 rounded-control bg-ground px-3 py-2.5 whitespace-pre-wrap sm:mr-5 sm:ml-[4.5rem]">
-                        {item.body}
+        {children.map(({ student, ledger, upcoming, record }) => {
+          const balance = ledger.balanceCents;
+          const childFirst = firstName(student.name) || student.name;
+          const last = record.find((l) => l.status === "completed");
+          return (
+            <section
+              key={student.id}
+              id={`child-${student.id}`}
+              className="scroll-mt-4 rounded-panel border border-line bg-surface"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <StudentAvatar name={student.name} hue={student.hue} />
+                  <div className="min-w-0">
+                    <h2 dir="auto" className="truncate text-left text-lead font-bold">
+                      {student.name}
+                    </h2>
+                    {student.subject ? (
+                      <p dir="auto" className="truncate text-left text-ink-2">
+                        {student.subject}
                       </p>
                     ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="p-4 text-ink-2 sm:p-5">
-              Worksheets, notes and links from {tutorFirst} will appear here.
-            </p>
-          )}
-          <div className="border-t border-line p-4 sm:px-5">
-            <FamilyUpload token={token} tutorFirstName={tutorFirst} />
-            <p className="mt-2 text-meta text-ink-3">
-              Finished homework or a photo of {studentFirst}'s work. Up to 25 MB per file.
+                  </div>
+                </div>
+                {balance > 0 ? (
+                  <Stamped tone="due" className="text-[0.9375rem]">
+                    Due {money(balance)}
+                  </Stamped>
+                ) : balance < 0 ? (
+                  <Stamped tone="upcoming" className="text-[0.9375rem]">
+                    Credit {money(-balance)}
+                  </Stamped>
+                ) : ledger.chargedCents > 0 ? (
+                  <Stamped tone="done" className="text-[0.9375rem]">
+                    Paid
+                  </Stamped>
+                ) : null}
+              </div>
+
+              {ledger.lines.length > 0 ? (
+                <details className="group border-b border-line">
+                  <summary className={summaryRow}>
+                    <span>
+                      Payments and charges
+                      {ledger.unpaidLessons > 0 && balance > 0 ? (
+                        <span className="font-normal">
+                          {" "}
+                          · {ledger.unpaidLessons} {ledger.unpaidLessons === 1 ? "lesson" : "lessons"} unpaid
+                        </span>
+                      ) : null}
+                    </span>
+                    <ChevronRight
+                      className="size-5 shrink-0 transition-[rotate] duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div className="border-t border-line">
+                    <Statement
+                      readOnly
+                      lines={statementLines(ledger, { timezone: tz, currency: tutor.currency, today })}
+                    />
+                  </div>
+                </details>
+              ) : null}
+
+              <div className="border-b border-line px-4 py-3.5 sm:px-5">
+                <h3 className="text-meta font-semibold text-ink-2">Coming up</h3>
+                {upcoming.length > 0 ? (
+                  <ul className="mt-1.5 flex flex-col gap-1">
+                    {upcoming.slice(0, 3).map((lesson) => (
+                      <li key={lesson.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                        <span className="font-semibold">{fmtDayLong(dayKey(lesson.startsAt, tz), today)}</span>
+                        <span className="text-ink-2 tabular-nums">
+                          {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
+                        </span>
+                      </li>
+                    ))}
+                    {upcoming.length > 3 ? (
+                      <li className="text-ink-2">and {upcoming.length - 3} more scheduled</li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-ink-2">
+                    No lesson is scheduled yet. When {tutorFirst} adds one it appears here.
+                  </p>
+                )}
+              </div>
+
+              {last ? (
+                <div className="border-b border-line px-4 py-3.5 sm:px-5">
+                  <h3 className="text-meta font-semibold text-ink-2">
+                    Last lesson · {fmtDayShort(dayKey(last.startsAt, tz), today)}
+                  </h3>
+                  <p dir="auto" className="mt-1 text-left whitespace-pre-wrap">
+                    {last.summary ?? last.topic ?? "No notes for this lesson."}
+                  </p>
+                  {last.homework ? (
+                    <p dir="auto" className="mt-1.5 text-left whitespace-pre-wrap text-ink-2">
+                      <span className="font-semibold text-ink">Homework: </span>
+                      {last.homework}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {record.length > 0 ? (
+                <details className="group border-b border-line">
+                  <summary className={summaryRow}>
+                    <span>
+                      All lessons so far <span className="font-normal tabular-nums">· {record.length}</span>
+                    </span>
+                    <ChevronRight
+                      className="size-5 shrink-0 transition-[rotate] duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <ul className="border-t border-line">
+                    {record.slice(0, 60).map((lesson) => {
+                      const tone = lessonTone(lesson.status, true);
+                      const paid = ledger.lessonState.get(lesson.id);
+                      return (
+                        <li
+                          key={lesson.id}
+                          className="flex gap-3 border-b border-line px-4 py-3.5 last:border-b-0 sm:gap-4 sm:px-5"
+                        >
+                          <DateStamp parts={stampParts(lesson.startsAt, tz)} tone={tone} />
+                          <div className="min-w-0 flex-1">
+                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-semibold tabular-nums">
+                                {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
+                              </span>
+                              {tone !== "done" ? <StatusStamp tone={tone} /> : null}
+                              {paid ? (
+                                <MoneyStamp
+                                  state={paid}
+                                  amount={paid === "paid" ? undefined : money(lesson.priceCents)}
+                                />
+                              ) : null}
+                            </p>
+                            {lesson.summary ? (
+                              <p dir="auto" className="mt-1 text-left whitespace-pre-wrap">
+                                {lesson.summary}
+                              </p>
+                            ) : lesson.status === "completed" ? (
+                              <p dir="auto" className="mt-1 text-left text-ink-2">
+                                {lesson.topic ?? "No notes for this lesson."}
+                              </p>
+                            ) : null}
+                            {lesson.homework ? (
+                              <p dir="auto" className="mt-1.5 text-left whitespace-pre-wrap text-ink-2">
+                                <span className="font-semibold text-ink">Homework: </span>
+                                {lesson.homework}
+                              </p>
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              ) : (
+                <p className="border-b border-line px-4 py-3.5 text-ink-2 sm:px-5">
+                  After each lesson, {tutorFirst} writes what was covered and any homework here.
+                </p>
+              )}
+
+              <a
+                href={`/s/${student.studentToken}`}
+                className="flex min-h-12 items-center gap-3 rounded-b-panel px-4 font-semibold text-ink-2 transition-[background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:bg-sunken sm:px-5"
+              >
+                <FolderOpen className="size-5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span dir="auto">{childFirst}</span>'s materials and homework
+                </span>
+                <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
+              </a>
+            </section>
+          );
+        })}
+
+        <section className="rounded-panel border border-line bg-surface">
+          <div className="border-b border-line px-4 py-3.5 sm:px-5">
+            <h2 className="text-lead font-bold">Questions?</h2>
+            <p className="text-ink-2">
+              {tutor.phone
+                ? `Pick one and it opens a message to ${tutorFirst} in WhatsApp, ready to finish.`
+                : `Pick one and it opens an email to ${tutorFirst}, ready to finish.`}
             </p>
           </div>
-        </Section>
-
-        <footer className="px-1 pt-2 pb-10 text-meta text-ink-3">
-          <p>
-            Times are shown in {zoneCity(tz)} time. This page is private to your family: anyone
-            with the link can open it, so share it only with people who should see it.
-          </p>
-          <p className="mt-2">
-            Questions? Write to {tutorFirst} at{" "}
-            <a href={`mailto:${tutor.email}`} className="underline">
-              {tutor.email}
+          <ul>
+            {questions.map(([label, text]) => (
+              <li key={label} className="border-b border-line">
+                <a
+                  href={write(label, text)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex min-h-12 items-center gap-3 px-4 font-semibold transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:px-5"
+                >
+                  <span className="min-w-0 flex-1">{label}</span>
+                  <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden="true" />
+                </a>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-col items-start gap-x-6 gap-y-1 px-4 py-3 pointer-coarse:gap-y-0 sm:flex-row sm:flex-wrap sm:px-5">
+            {tutor.phone ? (
+              <a
+                href={`tel:${tutor.phone.replace(/[^\d+]/g, "")}`}
+                className="inline-flex items-center gap-2 underline pointer-coarse:py-2"
+              >
+                <Phone className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
+                {tutor.phone}
+              </a>
+            ) : null}
+            <a
+              href={`mailto:${tutor.email}`}
+              className="inline-flex min-w-0 items-center gap-2 underline pointer-coarse:py-2"
+            >
+              <Mail className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
+              <span className="break-all">{tutor.email}</span>
             </a>
-            .
+          </div>
+        </section>
+
+        <a
+          href={`/cal/${token}.ics`}
+          className={buttonClass({ variant: "ghost", size: "lg", className: "self-start" })}
+        >
+          <CalendarPlus className="size-5" aria-hidden="true" />
+          Add {several ? "all the lessons" : "the lessons"} to your calendar
+        </a>
+
+        <footer className="px-1 pb-10 text-meta text-ink-3">
+          <p>
+            Times are shown in {zoneCity(tz)} time. This page is private to you: anyone with the
+            link can open it, so share it only with people who should see it.
           </p>
         </footer>
       </main>
@@ -356,18 +439,18 @@ function Loading() {
         </div>
       </div>
       <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
-        <Skeleton className="h-44 w-full rounded-panel" />
-        <Skeleton className="h-32 w-full rounded-panel" />
-        <Skeleton className="h-64 w-full rounded-panel" />
+        <Skeleton className="h-40 w-full rounded-panel" />
+        <Skeleton className="h-72 w-full rounded-panel" />
+        <Skeleton className="h-48 w-full rounded-panel" />
       </div>
     </div>
   );
 }
 
-export default function FamilyPage({ params }: PageProps<"/p/[token]">) {
+export default function ParentPage({ params }: PageProps<"/p/[token]">) {
   return (
     <Suspense fallback={<Loading />}>
-      <Family params={params} />
+      <Parent params={params} />
     </Suspense>
   );
 }

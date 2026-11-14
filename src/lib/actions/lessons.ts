@@ -210,7 +210,7 @@ const logInput = z.object({
   price: z.string().trim().max(12),
 });
 
-/** Records what happened in a lesson. This is what the family sees and what creates the charge. */
+/** Records what happened in a lesson. This is what the parent sees and what creates the charge. */
 export async function logLesson(id: string, form: FormData): Promise<ActionResult> {
   const tutor = await requireTutor();
   if (!isUuid(id)) return fail("That lesson no longer exists.");

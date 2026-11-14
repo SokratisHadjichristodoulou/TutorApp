@@ -20,16 +20,42 @@ function greeting(parentName: string | null | undefined): string {
   return first ? `Hi ${first},` : "Hi,";
 }
 
+/** "Alex", "Alex and Mila", "Alex, Mila and Noa": first names, the way a person would say them. */
+export function firstNames(names: string[]): string {
+  const firsts = names.map((n) => firstName(n)).filter(Boolean);
+  if (firsts.length <= 1) return firsts[0] ?? "";
+  return `${firsts.slice(0, -1).join(", ")} and ${firsts[firsts.length - 1]}`;
+}
+
+/** Invites the parent to their page: payments and the lesson record of their children. */
 export function inviteMessage(input: {
   parentName?: string | null;
-  studentName: string;
+  studentNames: string[];
   tutorName: string;
   url: string;
 }): string {
   return [
     greeting(input.parentName),
     "",
-    `Here is ${firstName(input.studentName)}'s lesson page. It always shows the next lesson, what we covered, homework, shared files and the balance:`,
+    `Here is your page for ${firstNames(input.studentNames)}'s lessons. It shows what we covered, the lessons coming up, and what has been paid and what is due:`,
+    input.url,
+    "",
+    "It's a private link, so there is nothing to sign up for.",
+    "",
+    input.tutorName,
+  ].join("\n");
+}
+
+/** Invites the student to their own page: materials and homework, and a place to send work. */
+export function studentInviteMessage(input: {
+  studentName: string;
+  tutorName: string;
+  url: string;
+}): string {
+  return [
+    `Hi ${firstName(input.studentName)},`,
+    "",
+    "Here is your page for our lessons. You'll find the worksheets, notes and links I share, your homework, and a button to send me your work:",
     input.url,
     "",
     "It's a private link, so there is nothing to sign up for.",
@@ -60,7 +86,7 @@ export function lessonMessage(input: {
 
 export function reminderMessage(input: {
   parentName?: string | null;
-  studentName: string;
+  studentNames: string[];
   tutorName: string;
   amount: string;
   unpaidLessons: number;
@@ -74,7 +100,7 @@ export function reminderMessage(input: {
   const lines = [
     greeting(input.parentName),
     "",
-    `A quick reminder that ${input.amount} is outstanding${forWhat} with ${firstName(input.studentName)}.`,
+    `A quick reminder that ${input.amount} is outstanding${forWhat} with ${firstNames(input.studentNames)}.`,
   ];
   if (input.paymentNote?.trim()) lines.push("", input.paymentNote.trim());
   lines.push("", `The full statement is here: ${input.url}`, "", `Thank you, ${input.tutorName}`);

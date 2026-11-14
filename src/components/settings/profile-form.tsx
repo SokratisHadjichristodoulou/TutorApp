@@ -17,6 +17,7 @@ export type ProfileValues = {
   lessonMinutes: number;
   meetingUrl: string | null;
   paymentNote: string | null;
+  phone: string | null;
 };
 
 const LENGTHS = [30, 45, 60, 75, 90, 120];
@@ -55,7 +56,7 @@ export function ProfileForm({ values, firstRun }: { values: ProfileValues; first
     <form onSubmit={onSubmit} className="flex flex-col gap-5">
       <FormError message={error} />
 
-      <Field label="Your name" htmlFor="set-name" hint="Families see this on their page and in messages.">
+      <Field label="Your name" htmlFor="set-name" hint="Students and parents see this on their pages and in messages.">
         <Input id="set-name" name="name" required maxLength={80} defaultValue={values.name} autoComplete="name" />
       </Field>
 
@@ -129,10 +130,10 @@ export function ProfileForm({ values, firstRun }: { values: ProfileValues; first
       </Field>
 
       <Field
-        label="How families pay you"
+        label="How parents pay you"
         htmlFor="set-pay"
         optional
-        hint="Shown next to the balance on each family page, and added to payment reminders."
+        hint="Shown next to the balance on each parent page, and added to payment reminders."
       >
         <Textarea
           id="set-pay"
@@ -141,6 +142,25 @@ export function ProfileForm({ values, firstRun }: { values: ProfileValues; first
           maxLength={600}
           placeholder="Bank transfer to NL00 BANK 0123 4567 89, or cash at the lesson."
           defaultValue={values.paymentNote ?? ""}
+        />
+      </Field>
+
+      <Field
+        label="Your mobile (WhatsApp)"
+        htmlFor="set-phone"
+        optional
+        hint="With the country code. Parents get a button to message you with a question. Without it they write to your email."
+        className="max-w-sm"
+      >
+        <Input
+          id="set-phone"
+          name="phone"
+          type="tel"
+          inputMode="tel"
+          maxLength={32}
+          autoComplete="tel"
+          placeholder="+31 6 1234 5678"
+          defaultValue={values.phone ?? ""}
         />
       </Field>
 

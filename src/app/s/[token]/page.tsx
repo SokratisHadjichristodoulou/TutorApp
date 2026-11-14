@@ -1,0 +1,190 @@
+import { CalendarPlus, Video } from "lucide-react";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { LogoMark } from "@/components/logo";
+import { StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
+import { AutoRefresh } from "@/components/shell/auto-refresh";
+import { buttonClass } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/layout";
+import { DateStamp } from "@/components/ui/stamps";
+import { studentPageByToken } from "@/lib/data/queries";
+import { firstName } from "@/lib/share";
+import {
+  dayKey,
+  fmtCountdown,
+  fmtDate,
+  fmtDayLong,
+  fmtDayShort,
+  fmtTimeRange,
+  stampParts,
+  zoneCity,
+} from "@/lib/time";
+
+export const metadata: Metadata = {
+  title: "Your materials",
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
+};
+
+/**
+ * The student's own page: the materials shelf, the homework and the next lesson to join.
+ * Money never appears here; that is on the parent's page, behind a different link.
+ */
+async function Student({ params }: Pick<PageProps<"/s/[token]">, "params">) {
+  const { token } = await params;
+  const page = await studentPageByToken(token);
+  if (!page) notFound();
+
+  const { student, tutor, nextLesson: next, homeworkLesson: homework } = page;
+  const now = new Date();
+  const tz = tutor.timezone;
+  const today = dayKey(now, tz);
+  const tutorFirst = firstName(tutor.name) || tutor.name;
+
+  const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: tz });
+  const items: StudentMaterial[] = page.materials.map((m) => ({
+    id: m.id,
+    kind: m.kind,
+    title: m.title,
+    url: m.url,
+    body: m.body,
+    fileName: m.fileName,
+    mimeType: m.mimeType,
+    sizeBytes: m.sizeBytes,
+    fromStudent: m.fromFamily,
+    dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
+    month: month.format(m.createdAt),
+  }));
+
+  const nextLink = next ? (next.meetingUrl ?? student.meetingUrl ?? tutor.meetingUrl) : null;
+  const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
+  const joinNow = Boolean(next && nextLink && next.startsAt.getTime() - now.getTime() <= 15 * 60_000);
+
+  return (
+    <>
+      <AutoRefresh />
+      <header className="bg-rail pt-[env(safe-area-inset-top)] text-rail-ink">
+        <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
+          <p className="flex items-center gap-2 text-rail-ink-2">
+            <LogoMark className="size-5" />
+            Lessons with {tutor.name}
+          </p>
+          <h1 dir="auto" className="mt-3 text-left text-display font-bold tracking-[-0.015em]">
+            {student.name}
+          </h1>
+          {student.subject ? (
+            <p dir="auto" className="mt-0.5 text-left text-rail-ink-2">
+              {student.subject}
+            </p>
+          ) : null}
+        </div>
+      </header>
+
+      <main className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
+        {next ? (
+          <section
+            aria-label="Next lesson"
+            className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-panel border border-line bg-surface px-4 py-3.5 sm:px-5"
+          >
+            <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
+            <div className="min-w-0 flex-1 basis-40">
+              <p className="text-meta font-semibold text-ink-2">Next lesson</p>
+              <p className="font-bold">{fmtDayLong(dayKey(next.startsAt, tz), today)}</p>
+              <p className="text-ink-2 tabular-nums">
+                {fmtTimeRange(next.startsAt, next.minutes, tz)}
+                {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
+              </p>
+            </div>
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              {nextLink ? (
+                <a
+                  href={nextLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={buttonClass({
+                    variant: joinNow ? "join" : "secondary",
+                    size: "lg",
+                    className: "flex-1 sm:flex-none",
+                  })}
+                >
+                  <Video className="size-5" aria-hidden="true" />
+                  Join
+                </a>
+              ) : null}
+              <a
+                href={`/cal/${token}.ics`}
+                aria-label="Add your lessons to your calendar"
+                title="Add to calendar"
+                className={buttonClass({ variant: "ghost", size: "lg" })}
+              >
+                <CalendarPlus className="size-5" aria-hidden="true" />
+                <span className={nextLink ? "sm:sr-only" : undefined}>Calendar</span>
+              </a>
+            </div>
+          </section>
+        ) : null}
+
+        {homework?.homework ? (
+          <section className="rounded-panel border border-line bg-surface">
+            <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 py-2 sm:px-5">
+              <h2 className="text-lead font-bold">Homework</h2>
+              <span className="text-meta text-ink-2">
+                Set {fmtDayShort(dayKey(homework.startsAt, tz), today)}
+              </span>
+            </div>
+            <p dir="auto" className="p-4 text-left whitespace-pre-wrap sm:p-5">
+              {homework.homework}
+            </p>
+          </section>
+        ) : null}
+
+        <section className="rounded-panel border border-line bg-surface">
+          <div className="flex min-h-14 items-center border-b border-line px-4 py-2 sm:px-5">
+            <h2 className="text-lead font-bold">Materials</h2>
+          </div>
+          <StudentMaterials token={token} tutorFirstName={tutorFirst} items={items} />
+        </section>
+
+        <footer className="px-1 pt-2 pb-10 text-meta text-ink-3">
+          <p>
+            Times are shown in {zoneCity(tz)} time. This page is yours: anyone with the link can
+            open it, so keep it to yourself.
+          </p>
+          <p className="mt-2">
+            Something missing? Write to {tutorFirst} at{" "}
+            <a href={`mailto:${tutor.email}`} className="underline">
+              {tutor.email}
+            </a>
+            .
+          </p>
+        </footer>
+      </main>
+    </>
+  );
+}
+
+function Loading() {
+  return (
+    <div role="status" aria-label="Loading">
+      <div className="bg-rail">
+        <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
+          <div className="h-5 w-44 rounded-[6px] bg-rail-hover" />
+          <div className="mt-4 h-8 w-56 rounded-[6px] bg-rail-hover" />
+        </div>
+      </div>
+      <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
+        <Skeleton className="h-20 w-full rounded-panel" />
+        <Skeleton className="h-80 w-full rounded-panel" />
+      </div>
+    </div>
+  );
+}
+
+export default function StudentPage({ params }: PageProps<"/s/[token]">) {
+  return (
+    <Suspense fallback={<Loading />}>
+      <Student params={params} />
+    </Suspense>
+  );
+}

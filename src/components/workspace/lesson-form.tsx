@@ -223,7 +223,7 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         label="Meeting link"
         htmlFor="lesson-link"
         optional
-        hint="Your Zoom, Meet or Teams link. It becomes the Join button for you and the family."
+        hint="Your Zoom, Meet or Teams link. It becomes the Join button for you and the student."
       >
         <Input
           id="lesson-link"

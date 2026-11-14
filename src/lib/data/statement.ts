@@ -5,7 +5,7 @@ import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 
 const statusWord = { completed: "Lesson", missed: "Missed lesson", cancelled: "Cancelled lesson", scheduled: "Lesson" };
 
-/** Ledger lines as plain text rows, for the tutor's statement and the family page. */
+/** Ledger lines as plain text rows, for the tutor's statement and the parent page. */
 export function statementLines(
   ledger: Ledger,
   opts: { timezone: string; currency: string; today: string },

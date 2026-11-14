@@ -18,7 +18,9 @@ import {
 } from "@/lib/data/queries";
 import { toLessonLite, workspaceData } from "@/lib/data/workspace";
 import { formatMoney } from "@/lib/money";
+import { owedByParent } from "@/lib/owed";
 import { requireReadyTutor } from "@/lib/session";
+import { firstNames } from "@/lib/share";
 import {
   addDays,
   dayBounds,
@@ -52,11 +54,9 @@ async function Today() {
   const lite = (lesson: (typeof coming)[number]) =>
     toLessonLite(lesson, tutor, now, studentMeeting.get(lesson.studentId));
 
-  const owed = data.students
-    .map((student) => ({ student, ledger: ledgers.get(student.id) }))
-    .filter((row) => (row.ledger?.balanceCents ?? 0) > 0)
-    .sort((a, b) => b.ledger!.balanceCents - a.ledger!.balanceCents);
-  const owedTotal = owed.reduce((sum, row) => sum + row.ledger!.balanceCents, 0);
+  // One row per parent: brothers and sisters are billed, and reminded, together.
+  const owed = owedByParent(data.students, ledgers);
+  const owedTotal = owed.reduce((sum, group) => sum + group.balanceCents, 0);
 
   const upcoming = coming.filter((l) => l.status === "scheduled" && l.id !== next?.id);
   const nextLite = next ? lite(next) : null;
@@ -87,7 +87,7 @@ async function Today() {
             {[
               ["Add a student", "Their name, the parent's contact and your rate for them."],
               ["Put the lessons in", "One-off or every week. Add your meeting link once."],
-              ["Send the family their page", "One private link with lessons, homework, files and the balance."],
+              ["Send two private links", "The student gets their materials. The parent gets the lesson record and the balance."],
             ].map(([title, body], index) => (
               <li key={title} className="flex gap-3">
                 <span className="stamp stamp-quiet h-fit">{index + 1}</span>
@@ -237,7 +237,7 @@ async function Today() {
               ) : (
                 <EmptyState title="All caught up">
                   After a lesson ends it waits here until you log it. That is what puts it on the
-                  family's page and on their bill.
+                  parent's page and on their bill.
                 </EmptyState>
               )}
             </Panel>
@@ -256,45 +256,59 @@ async function Today() {
             >
               {owed.length > 0 ? (
                 <ul>
-                  {owed.slice(0, 5).map(({ student, ledger }) => (
-                    <li
-                      key={student.id}
-                      className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
-                    >
-                      <StudentAvatar name={student.name} hue={student.hue} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <Link
-                          href={`/students/${student.id}?tab=payments`}
-                          dir="auto"
-                          className="block truncate text-left font-semibold hover:underline"
-                        >
-                          {student.name}
-                        </Link>
-                        <p className="text-ink-2 tabular-nums">
-                          {formatMoney(ledger!.balanceCents, tutor.currency)}
-                          {ledger!.unpaidLessons > 0
-                            ? ` · ${ledger!.unpaidLessons} ${ledger!.unpaidLessons === 1 ? "lesson" : "lessons"}`
-                            : ""}
-                        </p>
-                      </div>
-                      <RemindButton
-                        studentId={student.id}
-                        balanceCents={ledger!.balanceCents}
-                        unpaidLessons={ledger!.unpaidLessons}
-                      />
-                    </li>
-                  ))}
+                  {owed.slice(0, 5).map((group) => {
+                    const first = group.rows[0].student;
+                    const names = group.rows.map((row) => row.student.name);
+                    return (
+                      <li
+                        key={group.key}
+                        className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
+                      >
+                        <span className="flex shrink-0 -space-x-2">
+                          {group.rows.slice(0, 2).map(({ student }) => (
+                            <StudentAvatar
+                              key={student.id}
+                              name={student.name}
+                              hue={student.hue}
+                              size="sm"
+                              className="ring-2 ring-surface"
+                            />
+                          ))}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <Link
+                            href={`/students/${first.id}?tab=payments`}
+                            dir="auto"
+                            className="block truncate text-left font-semibold hover:underline"
+                          >
+                            {names.length > 1 ? firstNames(names) : first.name}
+                          </Link>
+                          <p className="text-ink-2 tabular-nums">
+                            {formatMoney(group.balanceCents, tutor.currency)}
+                            {group.unpaidLessons > 0
+                              ? ` · ${group.unpaidLessons} ${group.unpaidLessons === 1 ? "lesson" : "lessons"}`
+                              : ""}
+                          </p>
+                        </div>
+                        <RemindButton
+                          studentIds={group.rows.map((row) => row.student.id)}
+                          balanceCents={group.balanceCents}
+                          unpaidLessons={group.unpaidLessons}
+                        />
+                      </li>
+                    );
+                  })}
                   {owed.length > 5 ? (
                     <li className="px-4 py-3 sm:px-5">
                       <Link href="/payments" className="text-ink-2 underline">
-                        See all {owed.length} families
+                        See all {owed.length}
                       </Link>
                     </li>
                   ) : null}
                 </ul>
               ) : (
                 <EmptyState title="Nobody owes you anything">
-                  A logged lesson adds its price to the family's balance. Record a payment and it
+                  A logged lesson adds its price to the parent's balance. Record a payment and it
                   clears the oldest lessons first.
                 </EmptyState>
               )}

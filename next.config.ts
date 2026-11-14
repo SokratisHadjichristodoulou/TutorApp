@@ -21,8 +21,9 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Family pages and calendar feeds carry a secret in the address: never leak it onwards.
-        source: "/(p|cal)/:path*",
+        // Parent pages, student pages and calendar feeds carry a secret in the address: never
+        // leak it onwards.
+        source: "/(p|s|cal)/:path*",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
         ],

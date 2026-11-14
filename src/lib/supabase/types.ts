@@ -22,25 +22,34 @@ export type TutorRow = {
   lesson_minutes: number;
   meeting_url: string | null;
   payment_note: string | null;
+  phone: string | null;
   calendar_token: string;
   onboarded_at: string | null;
+  created_at: string;
+};
+
+export type ParentRow = {
+  id: string;
+  tutor_id: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  portal_token: string;
   created_at: string;
 };
 
 export type StudentRow = {
   id: string;
   tutor_id: string;
+  parent_id: string | null;
   name: string;
   subject: string | null;
   hue: number;
   rate_cents: number | null;
   lesson_minutes: number | null;
   meeting_url: string | null;
-  parent_name: string | null;
-  parent_email: string | null;
-  parent_phone: string | null;
   notes: string | null;
-  portal_token: string;
+  student_token: string;
   archived_at: string | null;
   created_at: string;
 };
@@ -99,7 +108,8 @@ export type Database = {
   public: {
     Tables: {
       tutors: Table<TutorRow, "user_id" | "name" | "email" | "calendar_token">;
-      students: Table<StudentRow, "tutor_id" | "name" | "portal_token">;
+      parents: Table<ParentRow, "tutor_id" | "portal_token">;
+      students: Table<StudentRow, "tutor_id" | "name" | "student_token">;
       // ends_at is written by a trigger; the value sent is ignored.
       lessons: Table<LessonRow, "tutor_id" | "student_id" | "starts_at" | "minutes" | "ends_at">;
       materials: Table<MaterialRow, "tutor_id" | "student_id" | "kind" | "title">;

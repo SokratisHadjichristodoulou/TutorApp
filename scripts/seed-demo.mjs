@@ -38,6 +38,7 @@ const tutorId = tutor.user_id;
 const files = must(await admin.from("materials").select("storage_key").eq("tutor_id", tutorId).not("storage_key", "is", null));
 if (files.length) await admin.storage.from("materials").remove(files.map((f) => f.storage_key));
 must(await admin.from("students").delete().eq("tutor_id", tutorId).select("id"));
+must(await admin.from("parents").delete().eq("tutor_id", tutorId).select("id"));
 if (command === "remove") {
   console.log("removed the sample data");
   process.exit(0);
@@ -58,17 +59,35 @@ const soon = (hours) => {
 };
 const day = (days) => at(days, 12).toISOString().slice(0, 10);
 
+// One parent can have several children: Sofie Jansen is the parent of both Alex and Emma.
+const parents = must(
+  await admin
+    .from("parents")
+    .insert(
+      [
+        { name: "Sofie Jansen", email: "sofie.jansen@example.com", phone: "+31 6 1234 5678" },
+        { name: "Rui Costa", email: "rui.costa@example.com", phone: "+351 912 345 678" },
+        { name: "Anna Fischer", email: "anna.fischer@example.com", phone: "+49 151 2345 6789" },
+        { name: "Camille Dubois", email: "camille.dubois@example.com" },
+        { name: "Inês Silva", phone: "+351 913 222 111" },
+      ].map((p) => ({ ...p, tutor_id: tutorId, portal_token: token() })),
+    )
+    .select("id, name"),
+);
+const parentId = Object.fromEntries(parents.map((p) => [p.name.split(" ")[0], p.id]));
+
 const students = must(
   await admin
     .from("students")
     .insert(
       [
-        { name: "Alex Jansen", subject: "Maths, Year 10", hue: 0, parent_name: "Sofie Jansen", parent_email: "sofie.jansen@example.com", parent_phone: "+31 6 1234 5678" },
-        { name: "Mila Costa", subject: "English, IGCSE", hue: 3, rate_cents: 5000, parent_name: "Rui Costa", parent_email: "rui.costa@example.com", parent_phone: "+351 912 345 678", notes: "Exam in May. Struggles with timed essays; strong on reading." },
-        { name: "Noah Fischer", subject: "Physics, A-level", hue: 2, parent_name: "Anna Fischer", parent_email: "anna.fischer@example.com", parent_phone: "+49 151 2345 6789" },
-        { name: "Léa Dubois-Martin", subject: "French conversation", hue: 4, lesson_minutes: 45, parent_name: "Camille Dubois", parent_email: "camille.dubois@example.com" },
-        { name: "Tomás Silva", subject: "Maths, Year 8", hue: 1, rate_cents: 4000, parent_name: "Inês Silva", parent_phone: "+351 913 222 111" },
-      ].map((s) => ({ ...s, tutor_id: tutorId, portal_token: token() })),
+        { name: "Alex Jansen", subject: "Maths, Year 10", hue: 0, parent: "Sofie" },
+        { name: "Emma Jansen", subject: "English, Year 7", hue: 5, parent: "Sofie" },
+        { name: "Mila Costa", subject: "English, IGCSE", hue: 3, rate_cents: 5000, parent: "Rui", notes: "Exam in May. Struggles with timed essays; strong on reading." },
+        { name: "Noah Fischer", subject: "Physics, A-level", hue: 2, parent: "Anna" },
+        { name: "Léa Dubois-Martin", subject: "French conversation", hue: 4, lesson_minutes: 45, parent: "Camille" },
+        { name: "Tomás Silva", subject: "Maths, Year 8", hue: 1, rate_cents: 4000, parent: "Inês" },
+      ].map(({ parent, ...s }) => ({ ...s, tutor_id: tutorId, parent_id: parentId[parent], student_token: token() })),
     )
     .select("id, name"),
 );
@@ -96,6 +115,8 @@ must(
       lesson("Alex", at(2, 17), 60, "scheduled", 4500, { topic: "Quadratics: the discriminant" }),
       lesson("Alex", at(9, 17), 60, "scheduled", 4500),
       lesson("Alex", at(16, 17), 60, "scheduled", 4500),
+      lesson("Emma", at(-6, 16), 60, "completed", 4500, { topic: "Reading comprehension", summary: "Two short texts, finding evidence for an answer and quoting it properly.", homework: "Read chapter 3 and write down five new words." }),
+      lesson("Emma", at(1, 16), 60, "scheduled", 4500, { topic: "Writing a book review" }),
       lesson("Mila", at(-11, 16), 60, "completed", 5000, { topic: "Essay structure", summary: "Planning a five-paragraph argument and writing strong topic sentences.", homework: "Plan (do not write) the essay on page 42." }),
       lesson("Mila", at(-4, 16), 60, "completed", 5000, { topic: "Timed essay", summary: "One timed essay in 40 minutes, then we marked it together against the scheme." }),
       lesson("Mila", at(-1, 18), 60, "scheduled", 5000, { topic: "Unseen poetry" }),
@@ -135,6 +156,7 @@ must(
     .insert(
       [
         { student_id: id.Alex, kind: "link", title: "Khan Academy: quadratics practice", url: "https://www.khanacademy.org/math/algebra/x2f8bb11595b61c86:quadratic-functions-equations" },
+        { student_id: id.Emma, kind: "link", title: "Reading list for Year 7", url: "https://www.booktrust.org.uk/books-and-reading/our-recommendations/" },
         { student_id: id.Alex, kind: "note", title: "Formula sheet: quadratics", body: "Quadratic formula: x = (-b ± √(b² - 4ac)) / 2a\nDiscriminant: b² - 4ac. Positive: two roots. Zero: one. Negative: none.\nTurning point of (x + p)² + q is (-p, q)." },
       ].map((m) => ({ ...m, tutor_id: tutorId })),
     )

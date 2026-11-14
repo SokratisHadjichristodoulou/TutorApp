@@ -22,30 +22,35 @@ managed sign-in (Neon Auth) and private file storage. Chosen because it gives a 
   usually one-to-one. They run the whole business alone: planning lessons, sharing worksheets,
   chasing homework, keeping parents informed and getting paid. They use the app between lessons,
   often on a phone, and right after a lesson to log what happened.
-- **The family (secondary).** A parent, and often the student, who wants to know three things
-  without asking: when the next lesson is, how the last one went, and what is owed. They open a
-  private link the tutor sent them. They never create an account.
+- **The student (secondary).** Wants the worksheets, notes and links from their tutor in one
+  place, a way to hand work in, and the homework. They open their own private link and never see
+  money.
+- **The parent (secondary).** Wants to know what is owed and how to pay it, how the lessons are
+  going, and how to reach the tutor. One parent may have several children with the same tutor and
+  sees them on one page. Neither the student nor the parent creates an account.
 
 ## Product Purpose
 
-One place that holds everything a tutor and a family share: the materials, the lesson schedule and
+One place that holds everything a tutor, a student and a parent share: the materials, the lesson schedule and
 history, and the money. Success is a tutor who no longer keeps a spreadsheet, a notes app and a chat
 thread per student, and a parent who never has to ask "when is the next lesson?" or "how much do I
 owe?".
 
 ## Positioning
 
-The family side needs no sign-up. Each student has one private link that always shows the current
-state: next lesson and its join link, what was covered, homework, shared files and the balance.
-The tutor's routine work (logging a lesson) is what keeps the parent's page up to date, so
-keeping parents informed costs no extra effort.
+Neither side needs to sign up, and each gets a page made for what they do. The student's link
+opens their materials: everything shared, a way to upload work, the homework and the next lesson's
+join link. The parent's link opens the money: one total for all their children, each child's
+statement and lesson record, and a way to ask the tutor something. The tutor's routine work
+(logging a lesson) is what keeps both pages up to date, so keeping parents informed costs no
+extra effort.
 
 ## Operating Context
 
 - Lessons happen on the tutor's own video tool (Zoom, Google Meet, Teams). The app stores the link
   and puts a Join button in front of both sides; it does not host video.
 - Tutors talk to parents on WhatsApp and email. The app writes the message (lesson summary, payment
-  reminder, portal invite) and hands it to those apps; it does not send messages itself.
+  reminder, page invitation) and hands it to those apps; it does not send messages itself.
 - Payments happen outside the app (bank transfer, cash, Revolut and similar). The app records what
   was charged and what was received and shows the difference.
 - Calendars: both sides can subscribe to a calendar feed so lessons appear in Google, Apple or
@@ -53,18 +58,20 @@ keeping parents informed costs no extra effort.
 
 ## Capabilities and Constraints
 
-- Accounts: tutors sign up with email and password or Google. Families use a private, revocable
-  link per student.
-- Students: contact details for the parent, subject, hourly rate, default lesson length, meeting
-  link, private notes.
+- Accounts: tutors sign up with email and password. Each student has a private, revocable link,
+  and each parent has their own.
+- Students: subject, hourly rate, default lesson length, meeting link, private notes.
+- Parents: name, phone and email. One parent can have several students; their balances are shown
+  and reminded together, while each student keeps their own statement.
 - Materials: files (stored privately), links and notes per student, optionally tied to a lesson.
-  Families can upload files back (homework).
+  Students can upload files back (homework).
 - Lessons: one-off or weekly repeating; scheduled, completed, cancelled or missed. A completed
-  lesson carries a summary and homework that the family sees, and private notes only the tutor sees.
+  lesson carries a summary the parent sees, homework both see, and private notes only the tutor
+  sees.
 - Money: a completed (or charged) lesson adds a charge; a recorded payment reduces the balance.
   Payments settle the oldest lessons first. Credit is supported (paying in advance).
 - One currency and one time zone per tutor.
-- Not decided: grouping siblings under one family balance, group lessons, taking card payments,
+- Not decided: one payment split across siblings, group lessons, taking card payments,
   sending email from the app, multiple tutors in one organisation.
 
 ## Brand Commitments
@@ -78,14 +85,16 @@ the product before a tutor adds their own are sample data and must never be pres
 
 ## Product Principles
 
-1. **Logging a lesson is the only chore.** Everything the family sees follows from it.
-2. **The family never has to ask.** Next lesson, last lesson, homework, balance: always one tap away.
+1. **Logging a lesson is the only chore.** Everything the student and the parent see follows from
+   it.
+2. **Nobody has to ask.** Materials and homework for the student; balance, last lesson and next
+   lesson for the parent: always one tap away.
 3. **Money is stated plainly.** One number owed, with the lessons and payments that explain it.
 4. **Nothing to learn.** A tutor should be able to use it the first evening without a manual.
-5. **Private by default.** A student's files and history are visible only to the tutor and to
-   whoever holds that student's link.
+5. **Private by default.** A student's files are visible only to the tutor and to whoever holds
+   that student's link; the money only to the tutor and whoever holds the parent's link.
 
 ## Accessibility & Inclusion
 
-Parents of any age and device open the family page, often on a phone. Text must be readable without
+Students and parents of any age and device open their pages, often on a phone. Text must be readable without
 zooming, every action reachable by keyboard and touch, and contrast at least WCAG AA.

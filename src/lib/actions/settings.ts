@@ -13,13 +13,18 @@ import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, type ActionResult } from "./result";
 
 const settingsInput = z.object({
-  name: z.string().trim().min(1, "Enter the name families know you by.").max(80),
+  name: z.string().trim().min(1, "Enter the name parents know you by.").max(80),
   timezone: z.string().refine(isValidTimezone, "Choose a time zone."),
   currency: z.enum(CURRENCIES.map((c) => c[0]) as [string, ...string[]], "Choose a currency."),
   rate: z.string().trim().max(12),
   lessonMinutes: z.coerce.number().int().min(10, "A lesson is at least 10 minutes.").max(480),
   meetingUrl: z.string().trim().max(500),
   paymentNote: z.string().trim().max(600),
+  phone: z
+    .string()
+    .trim()
+    .max(32)
+    .refine((v) => v === "" || /^\+?[\d\s().-]{6,}$/.test(v), "Use a phone number with the country code, like +31 6 1234 5678."),
 });
 
 async function save(form: FormData, onboarding: boolean): Promise<ActionResult> {
@@ -32,6 +37,7 @@ async function save(form: FormData, onboarding: boolean): Promise<ActionResult> 
     lessonMinutes: String(form.get("lessonMinutes") ?? "60"),
     meetingUrl: String(form.get("meetingUrl") ?? ""),
     paymentNote: String(form.get("paymentNote") ?? ""),
+    phone: String(form.get("phone") ?? ""),
   });
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const input = parsed.data;
@@ -57,6 +63,7 @@ async function save(form: FormData, onboarding: boolean): Promise<ActionResult> 
         lesson_minutes: input.lessonMinutes,
         meeting_url: meetingUrl,
         payment_note: input.paymentNote || null,
+        phone: input.phone || null,
         ...(onboarding ? { onboarded_at: new Date().toISOString() } : {}),
       })
       .eq("user_id", tutor.userId)

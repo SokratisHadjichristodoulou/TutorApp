@@ -1,12 +1,12 @@
 "use client";
 
-import { Archive, ArchiveRestore, ExternalLink, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
-import { Menu, MenuContent, MenuItem, MenuLink, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
-import { deleteStudent, rotatePortalLink, setStudentArchived } from "@/lib/actions/students";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { deleteStudent, rotateParentLink, rotateStudentLink, setStudentArchived } from "@/lib/actions/students";
 import { StudentDialog, type StudentFormValues, type TutorDefaults } from "./student-form";
 
 export function EditStudentButton({
@@ -31,15 +31,16 @@ export function StudentMenu({
   student,
   defaults,
   archived,
-  portalUrl,
+  siblingNames,
 }: {
   student: StudentFormValues;
   defaults: TutorDefaults;
   archived: boolean;
-  portalUrl: string;
+  /** Other students on the same parent page. */
+  siblingNames: string[];
 }) {
   const [editing, setEditing] = useState(false);
-  const [confirm, setConfirm] = useState<"delete" | "rotate" | null>(null);
+  const [confirm, setConfirm] = useState<"delete" | "rotate-student" | "rotate-parent" | null>(null);
   const [pending, startTransition] = useTransition();
 
   return (
@@ -57,14 +58,16 @@ export function StudentMenu({
             <Pencil aria-hidden="true" />
             Edit details
           </MenuItem>
-          <MenuLink href={portalUrl} target="_blank" rel="noreferrer">
-            <ExternalLink aria-hidden="true" />
-            Open the family page
-          </MenuLink>
-          <MenuItem onClick={() => setConfirm("rotate")}>
+          <MenuItem onClick={() => setConfirm("rotate-student")}>
             <RefreshCw aria-hidden="true" />
-            Make a new family link
+            New link for the student
           </MenuItem>
+          {student.parentId ? (
+            <MenuItem onClick={() => setConfirm("rotate-parent")}>
+              <RefreshCw aria-hidden="true" />
+              New link for the parent
+            </MenuItem>
+          ) : null}
           <MenuItem
             onClick={() =>
               startTransition(async () => {
@@ -88,26 +91,52 @@ export function StudentMenu({
       <StudentDialog open={editing} onOpenChange={setEditing} student={student} defaults={defaults} />
 
       <ConfirmDialog
-        open={confirm === "rotate"}
+        open={confirm === "rotate-student"}
         onOpenChange={(open) => !open && setConfirm(null)}
-        title="Make a new family link?"
+        title="Make a new link for the student?"
         confirmLabel="Make a new link"
         pending={pending}
         onConfirm={() =>
           startTransition(async () => {
-            const result = await rotatePortalLink(student.id);
+            const result = await rotateStudentLink(student.id);
             if (!result.ok) {
               toast.error(result.error);
               return;
             }
             setConfirm(null);
-            toast.success("New link ready. Send it to the family.");
+            toast.success(`New link ready. Send it to ${student.name}.`);
           })
         }
       >
         <p>
-          The link the family has now stops working straight away. Use this if it was shared with
-          someone who shouldn't have it.
+          The link {student.name} has now stops working straight away. Use this if it was shared
+          with someone who shouldn't have it. The parent's link stays as it is.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirm === "rotate-parent"}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title="Make a new link for the parent?"
+        confirmLabel="Make a new link"
+        pending={pending}
+        onConfirm={() =>
+          startTransition(async () => {
+            if (!student.parentId) return;
+            const result = await rotateParentLink(student.parentId);
+            if (!result.ok) {
+              toast.error(result.error);
+              return;
+            }
+            setConfirm(null);
+            toast.success("New link ready. Send it to the parent.");
+          })
+        }
+      >
+        <p>
+          The link the parent has now stops working straight away
+          {siblingNames.length > 0 ? `, for ${[student.name, ...siblingNames].join(" and ")} alike` : ""}. Use
+          this if it was shared with someone who shouldn't have it.
         </p>
       </ConfirmDialog>
 
@@ -125,7 +154,7 @@ export function StudentMenu({
         }
       >
         <p>
-          This removes every lesson, file and payment for {student.name}, and their family page.
+          This removes every lesson, file and payment for {student.name}, and their page.
           It can't be undone. To keep the history, archive them instead.
         </p>
       </ConfirmDialog>

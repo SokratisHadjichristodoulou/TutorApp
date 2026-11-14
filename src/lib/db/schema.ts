@@ -8,6 +8,7 @@ import type {
   LessonStatus,
   MaterialKind,
   MaterialRow,
+  ParentRow,
   StudentRow,
   TransactionKind,
   TransactionRow,
@@ -26,16 +27,31 @@ export type Tutor = {
   rateCents: number;
   lessonMinutes: number;
   meetingUrl: string | null;
-  /** How families should pay, shown on the family page. */
+  /** How parents should pay, shown on the parent page. */
   paymentNote: string | null;
+  /** A number parents can message, shown on the parent page. */
+  phone: string | null;
   calendarToken: string;
   onboardedAt: Date | null;
+  createdAt: Date;
+};
+
+/** A parent or guardian. One parent can have several students (siblings). */
+export type Parent = {
+  id: string;
+  tutorId: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  /** Secret for the parent page (payments). Replacing it revokes the old link. */
+  portalToken: string;
   createdAt: Date;
 };
 
 export type Student = {
   id: string;
   tutorId: string;
+  parentId: string | null;
   name: string;
   subject: string | null;
   /** Index into the fixed student colour wheel. */
@@ -44,13 +60,10 @@ export type Student = {
   rateCents: number | null;
   lessonMinutes: number | null;
   meetingUrl: string | null;
-  parentName: string | null;
-  parentEmail: string | null;
-  parentPhone: string | null;
   /** Private to the tutor. */
   notes: string | null;
-  /** Secret for the family page. Replacing it revokes the old link. */
-  portalToken: string;
+  /** Secret for the student page (materials). Replacing it revokes the old link. */
+  studentToken: string;
   archivedAt: Date | null;
   createdAt: Date;
 };
@@ -63,13 +76,13 @@ export type Lesson = {
   minutes: number;
   status: LessonStatus;
   topic: string | null;
-  /** Shared with the family once the lesson is logged. */
+  /** Shown on the parent page once the lesson is logged. */
   summary: string | null;
   homework: string | null;
-  /** Never shown to the family. */
+  /** Never shown to the student or the parent. */
   privateNotes: string | null;
   priceCents: number;
-  /** True when this lesson counts towards what the family owes. */
+  /** True when this lesson counts towards what the parent owes. */
   charged: boolean;
   meetingUrl: string | null;
   /** Lessons created together as a weekly series share this id. */
@@ -91,9 +104,9 @@ export type Material = {
   fileName: string | null;
   mimeType: string | null;
   sizeBytes: number | null;
-  /** Uploaded through the family page. */
+  /** Uploaded by the student, through their page. */
   fromFamily: boolean;
-  /** Visible on the family page. */
+  /** Visible on the student's page. */
   shared: boolean;
   createdAt: Date;
 };
@@ -123,25 +136,34 @@ export const toTutor = (r: TutorRow): Tutor => ({
   lessonMinutes: r.lesson_minutes,
   meetingUrl: r.meeting_url,
   paymentNote: r.payment_note,
+  phone: r.phone,
   calendarToken: r.calendar_token,
   onboardedAt: date(r.onboarded_at),
+  createdAt: new Date(r.created_at),
+});
+
+export const toParent = (r: ParentRow): Parent => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  name: r.name,
+  email: r.email,
+  phone: r.phone,
+  portalToken: r.portal_token,
   createdAt: new Date(r.created_at),
 });
 
 export const toStudent = (r: StudentRow): Student => ({
   id: r.id,
   tutorId: r.tutor_id,
+  parentId: r.parent_id,
   name: r.name,
   subject: r.subject,
   hue: r.hue,
   rateCents: r.rate_cents,
   lessonMinutes: r.lesson_minutes,
   meetingUrl: r.meeting_url,
-  parentName: r.parent_name,
-  parentEmail: r.parent_email,
-  parentPhone: r.parent_phone,
   notes: r.notes,
-  portalToken: r.portal_token,
+  studentToken: r.student_token,
   archivedAt: date(r.archived_at),
   createdAt: new Date(r.created_at),
 });
