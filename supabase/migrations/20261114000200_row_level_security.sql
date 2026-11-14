@@ -22,6 +22,10 @@ revoke all on public.tutors, public.students, public.lessons, public.materials, 
 grant select, insert, update on public.tutors to authenticated;
 grant select, insert, update, delete on public.students, public.lessons, public.materials, public.transactions to authenticated;
 
+-- The server's service role (family pages, calendar feeds, family uploads). Stated here because
+-- the project does not expose new tables to the API roles automatically.
+grant select, insert, update, delete on public.tutors, public.students, public.lessons, public.materials, public.transactions to service_role;
+
 -- tutors: a user manages exactly one row, their own.
 drop policy if exists tutors_select_own on public.tutors;
 create policy tutors_select_own on public.tutors

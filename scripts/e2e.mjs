@@ -2,6 +2,7 @@
 //   node scripts/e2e.mjs            (expects `npm run dev` on :3000 and the account in .env.local)
 import { chromium } from "playwright-core";
 import { config } from "dotenv";
+import { execFileSync } from "node:child_process";
 
 config({ path: ".env.local", quiet: true });
 const base = process.env.SHOTS_BASE_URL ?? "http://localhost:3000";
@@ -26,6 +27,32 @@ const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 200)));
 page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text().slice(0, 200)));
 const toast = (text) => page.locator("[data-sonner-toast]", { hasText: text }).first().waitFor({ timeout: 15000 });
+
+await step("create the throwaway account, or find it already there", async () => {
+  await page.goto(`${base}/auth/sign-up`);
+  await page.fill("#name", "Maria Rossi");
+  await page.fill("#email", process.env.DEV_TEST_EMAIL);
+  await page.fill("#password", process.env.DEV_TEST_PASSWORD);
+  await page.click('button[type="submit"]');
+  const outcome = await Promise.race([
+    page.waitForURL("**/welcome", { timeout: 20000 }).then(() => "new"),
+    page.locator('[role="alert"]').waitFor({ timeout: 20000 }).then(() => "exists"),
+    page.getByRole("heading", { name: "Check your email" }).waitFor({ timeout: 20000 }).then(() => "confirm"),
+  ]);
+  if (outcome === "confirm") throw new Error("the project asks new users to confirm their email");
+  if (outcome === "exists") return "account already existed";
+  await page.fill("#set-rate", "45");
+  await page.fill("#set-link", "meet.google.com/abc-defg-hij");
+  await page.fill("#set-pay", "Bank transfer to NL00 BANK 0123 4567 89 (M. Rossi), or cash at the lesson.");
+  await page.getByRole("button", { name: "Start using TutorApp" }).click();
+  await page.waitForURL("**/today", { timeout: 20000 });
+  await page.goto(`${base}/settings`);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL("**/auth/sign-in", { timeout: 15000 });
+  return "signed up and set up";
+});
+
+await step("load the sample data", async () => execFileSync("node", ["scripts/seed-demo.mjs", "add"], { encoding: "utf8" }).trim());
 
 await step("signed-out visitor is sent to sign-in", async () => {
   await page.goto(`${base}/today`);
