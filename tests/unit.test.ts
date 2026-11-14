@@ -16,6 +16,20 @@ import {
   weekdayIndex,
   zonedToUtc,
 } from "@/lib/time";
+import {
+  aboutPivot,
+  densify,
+  erase,
+  hits,
+  itemAt,
+  makeStroke,
+  snapAngle,
+  sweep,
+  toLocal,
+  toWorld,
+  touchesBox,
+  worldBox,
+} from "@/components/whiteboard/geometry";
 import { PARENT_PAGE, STUDENT_PAGE, accessToken, handle, keyBelongsTo, newStorageKey } from "@/worker/index";
 
 const lesson = (id: string, iso: string, priceCents: number, extra = {}) => ({
@@ -312,4 +326,58 @@ test("worker: a storage key only belongs to its own tutor and student", () => {
   assert.equal(keyBelongsTo(key, STUDENT_ID, STUDENT_ID), false);
   assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/${STUDENT_ID}/../../other`, TUTOR_ID, STUDENT_ID), false);
   assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/x/a","b`, TUTOR_ID), false);
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* Whiteboard geometry                                                                          */
+/* ------------------------------------------------------------------------------------------ */
+
+test("whiteboard: placing, turning and scaling an item round-trips", () => {
+  const item = { x: 10, y: -4, r: 0.7, s: 2.5 };
+  const p = { x: 3, y: 8 };
+  const back = toLocal(toWorld(p, item), item);
+  assert.ok(Math.abs(back.x - p.x) < 1e-9 && Math.abs(back.y - p.y) < 1e-9);
+
+  // A quarter turn about (0, 0) carries an item at (10, 0) to (0, 10), and doubles it.
+  const turned = aboutPivot({ x: 10, y: 0, r: 0, s: 1 }, { x: 0, y: 0 }, Math.PI / 2, 2);
+  assert.ok(Math.abs(turned.x) < 1e-9);
+  assert.ok(Math.abs(turned.y - 20) < 1e-9);
+  assert.ok(Math.abs(turned.r - Math.PI / 2) < 1e-9);
+  assert.equal(turned.s, 2);
+  assert.ok(Math.abs(snapAngle(0.27) - Math.PI / 12) < 1e-9);
+});
+
+test("whiteboard: ink is hit where it is drawn, pictures anywhere inside", () => {
+  const line = makeStroke([0, 0, 100, 0], "#000", 4, "line");
+  assert.equal(line.kind, "line");
+  assert.equal(hits(line, { x: 50, y: 1 }, 2), true);
+  assert.equal(hits(line, { x: 50, y: 20 }, 2), false);
+  const picture = { id: "p", kind: "image" as const, imageId: "i", w: 100, h: 50, x: 0, y: 0, r: Math.PI / 2, s: 1, color: "" };
+  // Turned a quarter, it is 50 wide and 100 tall.
+  assert.equal(hits(picture, { x: 0, y: 45 }, 0), true);
+  assert.equal(hits(picture, { x: 45, y: 0 }, 0), false);
+  assert.deepEqual(
+    [Math.round(worldBox(picture).minX), Math.round(worldBox(picture).maxY)],
+    [-25, 50],
+  );
+  assert.equal(itemAt([line, picture], { x: 0, y: 0 }, 2)?.id, "p");
+  assert.equal(touchesBox(line, { minX: 40, minY: -5, maxX: 60, maxY: 5 }), true);
+  assert.equal(touchesBox(line, { minX: 40, minY: 10, maxX: 60, maxY: 20 }), false);
+});
+
+test("whiteboard: the eraser cuts ink in two and leaves text and pictures", () => {
+  const stroke = makeStroke([0, 0, 50, 0, 100, 0], "#000", 2);
+  const text = { id: "t", kind: "text" as const, text: "hi", size: 20, w: 20, h: 25, x: 50, y: 0, r: 0, s: 1, color: "#000" };
+  const after = erase([stroke, text], { x: 50, y: 0 }, 5);
+  const pieces = after.filter((i) => i.kind === "stroke");
+  assert.equal(pieces.length, 2);
+  assert.ok(after.some((i) => i.id === "t"));
+  // Nothing under the eraser: the very same array comes back, so nothing is recorded for Undo.
+  const untouched = [stroke];
+  assert.equal(erase(untouched, { x: 50, y: 40 }, 5), untouched);
+  // A whole stroke under the eraser is gone.
+  assert.equal(erase([makeStroke([0, 0, 2, 0], "#000", 2)], { x: 1, y: 0 }, 10).length, 0);
+  // Fast movements are swept, not skipped.
+  assert.ok(sweep({ x: 0, y: 0 }, { x: 100, y: 0 }, 10).length >= 20);
+  assert.equal(densify([0, 0, 10, 0], 2).length, 12);
 });

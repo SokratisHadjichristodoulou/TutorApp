@@ -18,6 +18,10 @@ each parent.
   either page.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
   calendars.
+- **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
+  pictures pasted, dropped or chosen from a file. The select tool moves, resizes, turns, recolours,
+  copies and deletes anything; Undo and Redo cover every change. Boards are saved in the tutor's
+  browser as they draw. "Send to student" puts a picture of the board into a student's materials.
 
 ## Stack
 
@@ -178,6 +182,9 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 - `src/lib/live.ts` has `refresh()`, which re-reads the page on screen after a change, and
   `redirect()`.
 - `src/lib/ledger.ts` turns lessons and payments into a balance and decides which lessons are paid.
+- `src/components/whiteboard` is the whiteboard: `geometry.ts` (the model, hit testing, the
+  eraser; unit-tested), `render.ts` (drawing on a canvas, export to PNG), `store.ts` (boards in
+  the browser's IndexedDB) and `board.tsx` (tools, gestures, keyboard shortcuts).
 - `public/_headers` sets the security headers of the static files.
 - `PRODUCT.md` and `DESIGN.md` record what the product is for and how it should look.
 
@@ -188,3 +195,5 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
   link never opens the money, and a parent's link never opens the files.
 - The app does not send messages or take payments. It writes the message and records the money.
 - One currency and one time zone per tutor.
+- Whiteboards live in the browser they were drawn in. Clearing the browser's site data removes
+  them; a board sent to a student is safe in their materials.
