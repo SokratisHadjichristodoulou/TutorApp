@@ -32,6 +32,28 @@ const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 200)));
 page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text().slice(0, 200)));
+/**
+ * Clicks a link that opens in a new tab, the way a person does, and checks the tab ends up at
+ * the stored file. Fetching the address from code is not enough: Cloudflare treats a page visit
+ * differently (it once answered these with the 404 page while every fetch worked).
+ */
+const opensFile = async (from, link) => {
+  const [tab] = await Promise.all([from.context().waitForEvent("page", { timeout: 15000 }), link.click()]);
+  await tab.waitForLoadState("domcontentloaded").catch(() => undefined);
+  const url = tab.url();
+  const notHere = await tab.getByRole("heading", { name: "This page isn't here" }).count();
+  await tab.close();
+  if (notHere || !url.includes("/storage/v1/object/sign/")) throw new Error(`the link opened ${url.slice(0, 80)}`);
+  return "opened from a click";
+};
+/** Opens an address as a page visit and expects the browser to download it, like "Add to calendar". */
+const downloads = async (from, url) => {
+  const [download] = await Promise.all([
+    from.waitForEvent("download", { timeout: 15000 }),
+    from.goto(url).catch(() => undefined),
+  ]);
+  return download.suggestedFilename();
+};
 const toast = (text) => page.locator("[data-sonner-toast]", { hasText: text }).first().waitFor({ timeout: 15000 });
 
 await step("create the throwaway account, or find it already there", async () => {
@@ -181,6 +203,10 @@ await step("tutor can download the uploaded file", async () => {
   return `${body.length} bytes round-tripped`;
 });
 
+await step("tutor opens the uploaded file by clicking it", async () =>
+  opensFile(page, page.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first()),
+);
+
 await step("add a link to materials", async () => {
   await page.getByRole("button", { name: "Add a link" }).click();
   await page.fill("#mat-url", "desmos.com/calculator");
@@ -270,6 +296,10 @@ await step("student can download a shared file", async () => {
   if (response.status() !== 200 || !body.equals(pdf)) throw new Error(`status ${response.status()}`);
 });
 
+await step("student opens a shared file by clicking it", async () =>
+  opensFile(spage, spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first()),
+);
+
 await step("student can upload their work", async () => {
   await spage.locator('input[type="file"]').setInputFiles({ name: "homework-photo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
   await spage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).waitFor({ timeout: 20000 });
@@ -292,12 +322,31 @@ await step("tutor sees the student's file marked as theirs", async () => {
   await page.getByText("From student").first().waitFor();
 });
 
+await step("tutor opens the student's file by clicking it", async () =>
+  opensFile(page, page.getByRole("link", { name: "homework-photo.png", exact: true }).first()),
+);
+
+await step("an old address of a student's page still opens it", async () => {
+  const id = studentUrl.split("id=")[1].split("&")[0];
+  await page.goto(`${base}/students/${id}`);
+  await page.waitForURL(`**/student?id=${id}`, { timeout: 15000 });
+  await page.getByRole("heading", { name: "Alex Jansen" }).waitFor();
+});
+
 await step("student calendar feed", async () => {
   const token = studentPageUrl.split("/s/")[1];
   const response = await studentSide.request.get(`${base}/cal/${token}.ics`);
   const text = await response.text();
   if (response.status() !== 200 || !text.includes("BEGIN:VEVENT")) throw new Error(`status ${response.status()}`);
   if (text.includes("Emma Jansen")) throw new Error("a sibling's lessons are in the student's feed");
+});
+
+await step("student's Add to calendar button downloads the feed", async () => {
+  const href = await spage.getByRole("link", { name: "Add your lessons to your calendar" }).getAttribute("href");
+  const name = await downloads(spage, `${base}${href}`);
+  if (!name.endsWith(".ics")) throw new Error(`downloaded ${name}`);
+  await spage.goto(studentPageUrl);
+  return name.replace(/^.{6}.*(\.ics)$/, "<token>$1");
 });
 
 // ---- The parent's side: another fresh browser. ----
