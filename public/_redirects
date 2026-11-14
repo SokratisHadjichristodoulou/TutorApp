@@ -1,0 +1,9 @@
+# Read by Cloudflare's static assets, before any code runs. See README, "Why the site is static".
+
+/ /today 302
+
+# The private links. Every /s/<link> gets the same static page, which reads the secret from the
+# address in the browser; the same for /p/<link>. Deeper addresses (/s/<link>/files/<id>) do not
+# match and go to the Worker.
+/s/:token /s 200
+/p/:token /p 200

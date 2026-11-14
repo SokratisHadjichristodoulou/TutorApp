@@ -12,3 +12,8 @@ export function safeHttpUrl(input: string | null | undefined): string | null {
     return null;
   }
 }
+
+/** A student's page in the tutor's workspace, optionally opened on one of its tabs. */
+export function studentHref(id: string, tab?: "lessons" | "materials" | "payments" | "details"): string {
+  return `/student?id=${id}${tab ? `&tab=${tab}` : ""}`;
+}

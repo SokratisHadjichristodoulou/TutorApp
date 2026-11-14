@@ -12,7 +12,7 @@ const labels: [StudentTab, string][] = [
   ["details", "Details"],
 ];
 
-/** Panels are rendered on the server and handed in, so switching tabs never waits. */
+/** Panels are handed in already drawn, so switching tabs never waits. */
 export function StudentTabs({
   initial,
   panels,

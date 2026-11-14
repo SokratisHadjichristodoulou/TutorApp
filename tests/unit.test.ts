@@ -16,6 +16,7 @@ import {
   weekdayIndex,
   zonedToUtc,
 } from "@/lib/time";
+import { PARENT_PAGE, STUDENT_PAGE, accessToken, handle, keyBelongsTo, newStorageKey } from "@/worker/index";
 
 const lesson = (id: string, iso: string, priceCents: number, extra = {}) => ({
   id,
@@ -181,4 +182,134 @@ test("calendar feed is valid enough for calendar apps", () => {
   assert.match(ics, /SUMMARY:Lesson\; with\\, punctuation/);
   assert.match(ics, /STATUS:CANCELLED/);
   for (const line of ics.split("\r\n")) assert.ok(Buffer.byteLength(line) <= 75, `line too long: ${line}`);
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* The Worker: what each secret link may read                                                   */
+/* ------------------------------------------------------------------------------------------ */
+
+const env = {
+  ASSETS: { fetch: async () => new Response("asset") },
+  NEXT_PUBLIC_SUPABASE_URL: "https://db.example",
+  SUPABASE_SERVICE_ROLE_KEY: "service-key",
+};
+const STUDENT_TOKEN = "s".repeat(32);
+const PARENT_TOKEN = "p".repeat(32);
+const STUDENT_ID = "11111111-1111-4111-8111-111111111111";
+const TUTOR_ID = "22222222-2222-4222-8222-222222222222";
+
+/** A stand-in for Supabase that answers every read with rows carrying every column. */
+async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; asked: string[] }> {
+  const asked: string[] = [];
+  const everything = {
+    students: { id: STUDENT_ID, tutor_id: TUTOR_ID, parent_id: "pp", name: "Alex Jansen", subject: "Maths", hue: 1, rate_cents: 4500, notes: "PRIVATE", meeting_url: null, student_token: STUDENT_TOKEN, archived_at: null },
+    parents: { id: "33333333-3333-4333-8333-333333333333", tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
+    tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
+    lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z" },
+    materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z" },
+    transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
+  };
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    asked.push(url.pathname + url.search);
+    const table = url.pathname.split("/").pop() as keyof typeof everything;
+    // Like the real API: only the columns that were asked for come back.
+    const columns = (url.searchParams.get("select") ?? "").split(",");
+    const row = Object.fromEntries(Object.entries(everything[table] ?? {}).filter(([k]) => columns.includes(k)));
+    return new Response(JSON.stringify([row]), { headers: { "content-range": "0-0/1" } });
+  }) as typeof fetch;
+  try {
+    return { result: await run(), asked };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("worker: a student link never reads or returns money, or private notes", async () => {
+  const { result, asked } = await withFakeSupabase(() =>
+    handle(new Request(`https://app.example/api/s/${STUDENT_TOKEN}`), env),
+  );
+  const body = await result.text();
+  assert.equal(result.status, 200);
+  assert.match(body, /Worksheet/);
+  assert.match(body, /Ex\. 4/);
+  for (const text of [...asked, body]) {
+    assert.doesNotMatch(text, /price_cents|rate_cents|amount_cents|currency|payment_note|transactions|private_notes|PRIVATE|IBAN|4500/);
+    assert.doesNotMatch(text, /[(,=]notes\b/);
+  }
+  for (const select of Object.values(STUDENT_PAGE)) assert.doesNotMatch(select, /cents|currency|payment|notes/);
+});
+
+test("worker: a parent link never reads or returns files, or private notes", async () => {
+  const { result, asked } = await withFakeSupabase(() =>
+    handle(new Request(`https://app.example/api/p/${PARENT_TOKEN}`), env),
+  );
+  const body = await result.text();
+  assert.equal(result.status, 200);
+  assert.match(body, /"price_cents":4500/);
+  assert.match(body, /"amount_cents":4500/);
+  for (const text of [...asked, body]) {
+    assert.doesNotMatch(text, /materials|storage|file_name|private_notes|PRIVATE|Worksheet/);
+    assert.doesNotMatch(text, /[(,=]notes\b/);
+  }
+  for (const select of Object.values(PARENT_PAGE)) assert.doesNotMatch(select, /storage|file|notes|url/);
+});
+
+test("worker: a link that is not a token reads nothing", async () => {
+  for (const path of ["/api/s/short", "/api/p/has.dots.in.it.aaaaaaaaaaaaaaaa", `/api/s/${"x".repeat(80)}`, "/cal/nope.ics"]) {
+    const { result, asked } = await withFakeSupabase(() => handle(new Request(`https://app.example${path}`), env));
+    assert.equal(result.status, 404, path);
+    assert.deepEqual(asked, [], path);
+  }
+});
+
+test("worker: tutor endpoints refuse a request without a session, and writes from another site", async () => {
+  const signedOut = await withFakeSupabase(() =>
+    handle(new Request("https://app.example/api/uploads", { method: "POST", body: "{}" }), env),
+  );
+  assert.equal(signedOut.result.status, 401);
+  assert.deepEqual(signedOut.asked, []);
+
+  const file = await withFakeSupabase(() => handle(new Request(`https://app.example/files/${STUDENT_ID}`), env));
+  assert.equal(file.result.status, 302);
+  assert.equal(file.result.headers.get("location"), "/auth/sign-in");
+
+  const foreign = await withFakeSupabase(() =>
+    handle(
+      new Request("https://app.example/api/uploads", {
+        method: "POST",
+        headers: { origin: "https://evil.example", authorization: "Bearer abc" },
+        body: "{}",
+      }),
+      env,
+    ),
+  );
+  assert.equal(foreign.result.status, 404);
+  assert.deepEqual(foreign.asked, []);
+});
+
+test("worker: reads the session from the Authorization header or the Supabase cookie", () => {
+  const session = JSON.stringify({ access_token: "tok-é", refresh_token: "r" });
+  const encoded = "base64-" + Buffer.from(session).toString("base64url");
+  const request = (headers: Record<string, string>) => new Request("https://app.example/files/x", { headers });
+  assert.equal(accessToken(request({ authorization: "Bearer abc" })), "abc");
+  assert.equal(accessToken(request({ cookie: `other=1; sb-abcdefgh-auth-token=${encoded}` })), "tok-é");
+  const half = Math.floor(encoded.length / 2);
+  assert.equal(
+    accessToken(request({ cookie: `sb-abcdefgh-auth-token.1=${encoded.slice(half)}; sb-abcdefgh-auth-token.0=${encoded.slice(0, half)}` })),
+    "tok-é",
+  );
+  assert.equal(accessToken(request({ cookie: "sb-abcdefgh-auth-token=base64-not-json" })), null);
+  assert.equal(accessToken(request({})), null);
+});
+
+test("worker: a storage key only belongs to its own tutor and student", () => {
+  const key = newStorageKey(TUTOR_ID, STUDENT_ID, "Hausaufgabe (März).pdf");
+  assert.match(key, new RegExp(`^t/${TUTOR_ID}/s/${STUDENT_ID}/[0-9a-f-]{36}/Hausaufgabe_Ma_rz_.pdf$`));
+  assert.equal(keyBelongsTo(key, TUTOR_ID, STUDENT_ID), true);
+  assert.equal(keyBelongsTo(key, TUTOR_ID), true);
+  assert.equal(keyBelongsTo(key, STUDENT_ID, STUDENT_ID), false);
+  assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/${STUDENT_ID}/../../other`, TUTOR_ID, STUDENT_ID), false);
+  assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/x/a","b`, TUTOR_ID), false);
 });

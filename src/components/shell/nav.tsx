@@ -16,6 +16,8 @@ const destinations = [
 ];
 
 function isCurrent(pathname: string, href: string) {
+  // One student's page (/student) belongs under Students.
+  if (href === "/students" && pathname === "/student") return true;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

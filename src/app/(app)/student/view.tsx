@@ -1,13 +1,14 @@
+"use client";
+
 import { ChevronLeft, ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
-import type { Metadata } from "next";
 import Link from "@/components/link";
-import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { Loaded } from "@/components/shell/loaded";
 import { MaterialsPanel, type MaterialItem } from "@/components/students/materials";
 import { Statement } from "@/components/students/statement";
 import { EditStudentButton, StudentMenu } from "@/components/students/student-actions";
 import { StudentTabs, type StudentTab } from "@/components/students/student-tabs";
 import { buttonClass } from "@/components/ui/button";
+import { NotHere } from "@/components/shell/not-here";
 import { EmptyState, PageSkeleton, Panel } from "@/components/ui/layout";
 import { Stamped } from "@/components/ui/stamps";
 import { StudentAvatar } from "@/components/ui/student";
@@ -36,18 +37,17 @@ import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
 import { firstName, whatsappUrl } from "@/lib/share";
 import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
+import { isUuid } from "@/lib/tokens";
 import { appOrigin } from "@/lib/urls";
-
-export const metadata: Metadata = { title: "Student" };
 
 const tabs: StudentTab[] = ["lessons", "materials", "payments", "details"];
 
 
-async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">) {
-  const [tutor, { id }, query] = await Promise.all([requireReadyTutor(), params, searchParams]);
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const student = await getStudent(tutor.userId, id);
-  if (!student) notFound();
+async function loadStudent(query: URLSearchParams) {
+  const tutor = await requireReadyTutor();
+  const id = query.get("id") ?? "";
+  const student = isUuid(id) ? await getStudent(tutor.userId, id) : undefined;
+  if (!student) return <NotHere />;
 
   const now = new Date();
   const tz = tutor.timezone;
@@ -112,12 +112,12 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
   };
   const studentFirst = firstName(student.name) || student.name;
   const parentFirst = firstName(lite.parentName);
-  const requestedTab = typeof query.tab === "string" ? (query.tab as StudentTab) : "lessons";
+  const requestedTab = (query.get("tab") ?? "lessons") as StudentTab;
   const initialTab = tabs.includes(requestedTab) ? requestedTab : "lessons";
   const balance = ledger.balanceCents;
 
   return (
-    <Workspace data={workspace}>
+    <Workspace key={student.id} data={workspace}>
       <Link
         href="/students"
         className="-ml-2 mb-3 inline-flex h-9 items-center gap-1 rounded-control px-2 font-semibold text-ink-2 select-none hover:text-ink active:text-ink pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
@@ -392,10 +392,6 @@ async function StudentPage({ params, searchParams }: PageProps<"/students/[id]">
   );
 }
 
-export default function Page(props: PageProps<"/students/[id]">) {
-  return (
-    <Suspense fallback={<PageSkeleton rows={5} />}>
-      <StudentPage {...props} />
-    </Suspense>
-  );
+export default function StudentView() {
+  return <Loaded load={loadStudent} fallback={<PageSkeleton rows={5} />} />;
 }

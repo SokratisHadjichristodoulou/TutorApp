@@ -1,4 +1,3 @@
-import "server-only";
 import type { LessonLite, StudentLite, WorkspaceData } from "@/components/workspace/types";
 import type { Lesson, Parent, Student, Tutor } from "@/lib/db/schema";
 import { dayKey, fmtDayShort, minutesOfDay, timeKey } from "@/lib/time";
