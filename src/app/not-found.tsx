@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/link";
 import { LogoMark } from "@/components/logo";
 import { buttonClass } from "@/components/ui/button";
 
