@@ -95,8 +95,8 @@ export function GroupMenu({
           {upcomingCount > 0
             ? `Its ${upcomingCount} ${upcomingCount === 1 ? "lesson" : "lessons"} still to come ${upcomingCount === 1 ? "is" : "are"} removed from every student's page. `
             : ""}
-          Lessons already given stay on each student's record and bill. The students themselves are not
-          deleted.
+          The group's materials are deleted with it. Lessons already given stay on each student's record
+          and bill. The students themselves are not deleted.
         </p>
       </ConfirmDialog>
     </>

@@ -33,6 +33,7 @@ import {
   setMaterialShared,
   startUpload,
 } from "@/lib/actions/materials";
+import type { MaterialOwner } from "@/lib/storage";
 
 export type MaterialItem = {
   id: string;
@@ -50,6 +51,9 @@ export type MaterialItem = {
 
 type Uploading = { key: string; name: string; progress: number };
 
+/** Who sees the materials: "the student", or every student of a group. */
+const audience = (owner: MaterialOwner) => ("groupId" in owner ? "the group" : "the student");
+
 function KindIcon({ item }: { item: Pick<MaterialItem, "kind" | "mimeType"> }) {
   const Icon =
     item.kind === "link" ? Link2 : item.kind === "note" ? StickyNote : item.mimeType?.startsWith("image/") ? ImageIcon : FileText;
@@ -60,7 +64,8 @@ function KindIcon({ item }: { item: Pick<MaterialItem, "kind" | "mimeType"> }) {
   );
 }
 
-export function MaterialsPanel({ studentId, items }: { studentId: string; items: MaterialItem[] }) {
+/** A student's materials, or a group's, which every student in the group finds on their page. */
+export function MaterialsPanel({ owner, items }: { owner: MaterialOwner; items: MaterialItem[] }) {
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState<Uploading[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -80,7 +85,7 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
       setUploading((list) => [...list, { key, name: file.name, progress: 0 }]);
       try {
         const started = await startUpload({
-          studentId,
+          ...owner,
           fileName: file.name,
           size: file.size,
           contentType: file.type,
@@ -90,7 +95,7 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
           setUploading((list) => list.map((u) => (u.key === key ? { ...u, progress } : u))),
         );
         const finished = await finishUpload({
-          studentId,
+          ...owner,
           key: started.data.key,
           fileName: file.name,
           contentType: started.data.contentType,
@@ -184,23 +189,25 @@ export function MaterialsPanel({ studentId, items }: { studentId: string; items:
 
       {items.length === 0 && uploading.length === 0 ? (
         <EmptyState title="Nothing shared yet">
-          Worksheets, past papers, links and notes you add here appear on the student's page. They can
-          send files back, like finished homework.
+          {"groupId" in owner
+            ? "Worksheets, past papers, links and notes you add here appear on the page of every student in the group, under the group."
+            : "Worksheets, past papers, links and notes you add here appear on the student's page. They can send files back, like finished homework."}
         </EmptyState>
       ) : (
         <ul>
           {items.map((item) => (
-            <MaterialRow key={item.id} item={item} />
+            <MaterialRow key={item.id} item={item} owner={owner} />
           ))}
         </ul>
       )}
 
-      <AddDialog kind={adding} studentId={studentId} onClose={() => setAdding(null)} />
+      <AddDialog kind={adding} owner={owner} onClose={() => setAdding(null)} />
     </div>
   );
 }
 
-function MaterialRow({ item }: { item: MaterialItem }) {
+function MaterialRow({ item, owner }: { item: MaterialItem; owner: MaterialOwner }) {
+  const who = audience(owner);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -229,7 +236,7 @@ function MaterialRow({ item }: { item: MaterialItem }) {
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
             <span className="tabular-nums">{meta}</span>
             {item.fromFamily ? <Stamped tone="upcoming">From student</Stamped> : null}
-            {!item.shared ? <Stamped tone="quiet">Hidden from student</Stamped> : null}
+            {!item.shared ? <Stamped tone="quiet">Hidden from {who}</Stamped> : null}
           </p>
         </div>
         <Menu>
@@ -262,12 +269,19 @@ function MaterialRow({ item }: { item: MaterialItem }) {
                 startTransition(async () => {
                   const result = await setMaterialShared(item.id, !item.shared);
                   if (!result.ok) toast.error(result.error);
-                  else toast.success(item.shared ? "Hidden from the student" : "Now on the student's page");
+                  else
+                    toast.success(
+                      item.shared
+                        ? `Hidden from ${who}`
+                        : "groupId" in owner
+                          ? "Now on the group's students' pages"
+                          : "Now on the student's page",
+                    );
                 })
               }
             >
               {item.shared ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-              {item.shared ? "Hide from student" : "Show to student"}
+              {item.shared ? `Hide from ${who}` : `Show to ${who}`}
             </MenuItem>
             <MenuSeparator />
             <MenuItem danger onClick={() => setDeleting(true)}>
@@ -302,7 +316,7 @@ function MaterialRow({ item }: { item: MaterialItem }) {
           })
         }
       >
-        <p>It is removed for you and for the student. This can't be undone.</p>
+        <p>It is removed for you and for {who}. This can't be undone.</p>
       </ConfirmDialog>
     </li>
   );
@@ -343,11 +357,11 @@ function RenameDialog({ open, onClose, item }: { open: boolean; onClose: () => v
 
 function AddDialog({
   kind,
-  studentId,
+  owner,
   onClose,
 }: {
   kind: "link" | "note" | null;
-  studentId: string;
+  owner: MaterialOwner;
   onClose: () => void;
 }) {
   const [last, setLast] = useState<"link" | "note">("link");
@@ -359,7 +373,8 @@ function AddDialog({
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    form.set("studentId", studentId);
+    if ("groupId" in owner) form.set("groupId", owner.groupId);
+    else form.set("studentId", owner.studentId);
     setError(null);
     startTransition(async () => {
       const result = shown === "link" ? await addLink(form) : await addNote(form);
@@ -379,7 +394,11 @@ function AddDialog({
         }
       }}
       title={shown === "link" ? "Add a link" : "Write a note"}
-      description="The student will see it on their page. You can hide it afterwards."
+      description={
+        "groupId" in owner
+          ? "Every student in the group will see it on their page. You can hide it afterwards."
+          : "The student will see it on their page. You can hide it afterwards."
+      }
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FormError message={error} />

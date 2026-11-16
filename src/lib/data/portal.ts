@@ -44,8 +44,23 @@ export type StudentPage = {
     subject: string | null;
     meetingUrl: string | null;
     nextLesson: Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> | null;
+    /** What the tutor shared with the group, newest first. */
+    materials: StudentPage["materials"];
   }[];
 };
+
+const toMaterial = (m: Row): StudentPage["materials"][number] => ({
+  id: String(m.id),
+  kind: m.kind as Material["kind"],
+  title: String(m.title),
+  url: text(m.url),
+  body: text(m.body),
+  fileName: text(m.file_name),
+  mimeType: text(m.mime_type),
+  sizeBytes: typeof m.size_bytes === "number" ? m.size_bytes : null,
+  fromFamily: m.from_family === true,
+  createdAt: new Date(String(m.created_at)),
+});
 
 /** Materials, homework and the next lesson of one student. Money never appears on this page. */
 export async function studentPageByToken(token: string): Promise<StudentPage | null> {
@@ -67,18 +82,7 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
       timezone: String(tutor.timezone),
       meetingUrl: text(tutor.meeting_url),
     },
-    materials: page.materials.map((m) => ({
-      id: String(m.id),
-      kind: m.kind as Material["kind"],
-      title: String(m.title),
-      url: text(m.url),
-      body: text(m.body),
-      fileName: text(m.file_name),
-      mimeType: text(m.mime_type),
-      sizeBytes: typeof m.size_bytes === "number" ? m.size_bytes : null,
-      fromFamily: m.from_family === true,
-      createdAt: new Date(String(m.created_at)),
-    })),
+    materials: page.materials.map(toMaterial),
     nextLesson: next
       ? {
           id: String(next.id),
@@ -111,6 +115,7 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
                 meetingUrl: text(next.meeting_url),
               }
             : null,
+          materials: (page.groupMaterials ?? []).filter((m) => String(m.group_id) === id).map(toMaterial),
         },
       ];
     }),

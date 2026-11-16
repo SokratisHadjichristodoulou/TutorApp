@@ -257,6 +257,7 @@ const STUDENT_TOKEN = "s".repeat(32);
 const PARENT_TOKEN = "p".repeat(32);
 const STUDENT_ID = "11111111-1111-4111-8111-111111111111";
 const TUTOR_ID = "22222222-2222-4222-8222-222222222222";
+const GROUP_ID = "44444444-4444-4444-8444-444444444444";
 
 /** A stand-in for Supabase that answers every read with rows carrying every column. */
 async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; asked: string[] }> {
@@ -266,7 +267,7 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     parents: { id: "33333333-3333-4333-8333-333333333333", tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
     tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
     lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z", group_id: "g1", group_session_id: "gs1", groups: { name: "GCSE Maths", price_cents: 4500, meeting_url: "https://meet.example/PRIVATE" } },
-    group_members: { group_id: "g1", student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: "g1", name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
+    group_members: { group_id: GROUP_ID, student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: GROUP_ID, name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
     materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z" },
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
   };
@@ -307,8 +308,11 @@ test("worker: a student link never reads or returns money, or private notes", as
   assert.match(body, /Ex\. 4/);
   // A group lesson brings the group's name, and nothing else of the group.
   assert.match(body, /"groups":\{"name":"GCSE Maths"\}/);
+  // The group's materials are read only for the groups the student is in.
+  assert.ok(asked.some((q) => q.startsWith(`/rest/v1/materials?group_id=in.(${GROUP_ID})&shared=is.true`)), "group materials not read");
+  assert.match(body, /"groupMaterials":\[\{"id":"m1"/);
   // The groups the student is in: name, course and link; never the price or the colour.
-  assert.match(body, /"groups":\[\{"groups":\{"id":"g1","name":"GCSE Maths","subject":"Maths","meeting_url":"https:\/\/meet\.example\/group"\}\}\]/);
+  assert.match(body, new RegExp(`"groups":\\[\\{"groups":\\{"id":"${GROUP_ID}","name":"GCSE Maths","subject":"Maths","meeting_url":"https://meet\\.example/group"\\}\\}\\]`));
   for (const text of [...asked, body]) {
     assert.doesNotMatch(text, /price_cents|rate_cents|amount_cents|currency|payment_note|transactions|private_notes|PRIVATE|IBAN|4500/);
     assert.doesNotMatch(text, /[(,=]notes\b/);
@@ -388,6 +392,47 @@ test("worker: a storage key only belongs to its own tutor and student", () => {
   assert.equal(keyBelongsTo(key, STUDENT_ID, STUDENT_ID), false);
   assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/${STUDENT_ID}/../../other`, TUTOR_ID, STUDENT_ID), false);
   assert.equal(keyBelongsTo(`t/${TUTOR_ID}/s/x/a","b`, TUTOR_ID), false);
+
+  // A group's files sit under the group, and belong to no student.
+  const groupKey = newStorageKey(TUTOR_ID, { groupId: GROUP_ID }, "Worksheet 1.pdf");
+  assert.match(groupKey, new RegExp(`^t/${TUTOR_ID}/g/${GROUP_ID}/[0-9a-f-]{36}/Worksheet_1.pdf$`));
+  assert.equal(keyBelongsTo(groupKey, TUTOR_ID, { groupId: GROUP_ID }), true);
+  assert.equal(keyBelongsTo(groupKey, TUTOR_ID), true);
+  assert.equal(keyBelongsTo(groupKey, TUTOR_ID, STUDENT_ID), false);
+  assert.equal(keyBelongsTo(key, TUTOR_ID, { groupId: GROUP_ID }), false);
+  assert.equal(keyBelongsTo(groupKey, STUDENT_ID), false);
+});
+
+test("worker: a group's file opens only for a student who is in the group now", async () => {
+  const opens = async (member: boolean) => {
+    const asked: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      asked.push(url.pathname + url.search);
+      const json = (body: unknown) => new Response(JSON.stringify(body));
+      if (url.pathname.endsWith("/students")) return json([{ id: STUDENT_ID, tutor_id: TUTOR_ID, archived_at: null }]);
+      if (url.pathname.endsWith("/materials"))
+        return json([{ storage_key: `t/${TUTOR_ID}/g/${GROUP_ID}/x/w.pdf`, file_name: "w.pdf", title: "W", mime_type: "application/pdf", student_id: null, group_id: GROUP_ID }]);
+      if (url.pathname.endsWith("/group_members")) return json(member ? [{ group_id: GROUP_ID }] : []);
+      if (url.pathname.includes("/storage/v1/object/sign/")) return json({ signedURL: "/object/sign/materials/w.pdf?token=t" });
+      return new Response("[]");
+    }) as typeof fetch;
+    try {
+      const response = await handle(new Request(`https://app.example/s/${STUDENT_TOKEN}/files/${STUDENT_ID}`), env);
+      return { status: response.status, asked };
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const inGroup = await opens(true);
+  assert.equal(inGroup.status, 302);
+  assert.ok(inGroup.asked.some((q) => q.includes(`group_members?group_id=eq.${GROUP_ID}&student_id=eq.${STUDENT_ID}`)));
+  // Scoped to the tutor of the student's link, and only to shared files.
+  assert.ok(inGroup.asked.some((q) => q.includes(`materials?id=eq.${STUDENT_ID}&tutor_id=eq.${TUTOR_ID}&shared=is.true`)));
+  const outside = await opens(false);
+  assert.equal(outside.status, 404);
+  assert.ok(!outside.asked.some((q) => q.includes("/storage/")), "a file was signed for a student outside the group");
 });
 
 /* ------------------------------------------------------------------------------------------ */

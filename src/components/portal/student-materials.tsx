@@ -259,7 +259,8 @@ export function StudentMaterials({
   );
 }
 
-function MaterialRow({ item, token }: { item: StudentMaterial; token: string }) {
+/** One item on the student's page: their own shelf, or a group's list. */
+export function MaterialRow({ item, token }: { item: StudentMaterial; token: string }) {
   const Icon =
     item.kind === "link"
       ? Link2
