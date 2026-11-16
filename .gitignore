@@ -47,3 +47,7 @@ next-env.d.ts
 
 # local screenshots
 /shots-split/
+
+# Build output of the old Next.js-on-Workers adapter. Never commit it: it embeds the values from
+# .env.local, the service-role key included.
+.open-next/
