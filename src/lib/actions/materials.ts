@@ -8,6 +8,7 @@ import {
   finishTutorUpload,
   startLinkUpload,
   startTutorUpload,
+  type MaterialOwner,
   type UploadTicket,
 } from "@/lib/storage";
 import { maybe, must } from "@/lib/supabase/must";
@@ -29,6 +30,28 @@ async function ownStudent(tutorId: string, studentId: string) {
   );
 }
 
+async function ownGroup(tutorId: string, groupId: string) {
+  if (!isUuid(groupId)) return null;
+  const supabase = await createClient();
+  return maybe(
+    await supabase.from("groups").select("id").eq("id", groupId).eq("tutor_id", tutorId).maybeSingle(),
+  );
+}
+
+/**
+ * Whose a new link or note is, from the form: `studentId` for one student, `groupId` for every
+ * student in a group. Checked to be this tutor's own.
+ */
+async function ownerFromForm(
+  tutorId: string,
+  form: FormData,
+): Promise<{ student_id: string } | { group_id: string } | string> {
+  const groupId = String(form.get("groupId") ?? "");
+  if (groupId) return (await ownGroup(tutorId, groupId)) ? { group_id: groupId } : "That group no longer exists.";
+  const studentId = String(form.get("studentId") ?? "");
+  return (await ownStudent(tutorId, studentId)) ? { student_id: studentId } : "That student no longer exists.";
+}
+
 type UploadInput = { fileName: string; size: number; contentType: string };
 
 /**
@@ -37,26 +60,23 @@ type UploadInput = { fileName: string; size: number; contentType: string };
  */
 
 /** Step 1 of an upload: get a short-lived URL the browser can send the file to. */
-export async function startUpload(input: UploadInput & { studentId: string }): Promise<ActionResult<UploadTicket>> {
+export async function startUpload(input: UploadInput & MaterialOwner): Promise<ActionResult<UploadTicket>> {
   if (input.size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
   return startTutorUpload(input);
 }
 
-/** Step 2: the file is in storage, record it against the student. */
-export async function finishUpload(input: {
-  studentId: string;
-  key: string;
-  fileName: string;
-  contentType: string;
-}): Promise<ActionResult> {
-  const result = await finishTutorUpload({ studentId: input.studentId, key: input.key, fileName: input.fileName });
+/** Step 2: the file is in storage, record it against the student or the group. */
+export async function finishUpload(
+  input: MaterialOwner & { key: string; fileName: string; contentType: string },
+): Promise<ActionResult> {
+  const owner = "groupId" in input ? { groupId: input.groupId } : { studentId: input.studentId };
+  const result = await finishTutorUpload({ ...owner, key: input.key, fileName: input.fileName });
   if (!result.ok) return result;
   refresh();
   return done();
 }
 
 const linkInput = z.object({
-  studentId: z.uuid(),
   title: z.string().trim().max(160),
   url: z.string().trim().min(1, "Paste the link.").max(2000),
 });
@@ -64,15 +84,14 @@ const linkInput = z.object({
 export async function addLink(form: FormData): Promise<ActionResult> {
   const tutor = await requireTutor();
   const parsed = linkInput.safeParse({
-    studentId: String(form.get("studentId") ?? ""),
     title: String(form.get("title") ?? ""),
     url: String(form.get("url") ?? ""),
   });
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   const url = safeHttpUrl(parsed.data.url);
   if (!url) return fail("That doesn't look like a web address. It should start with https://");
-  if (!(await ownStudent(tutor.userId, parsed.data.studentId)))
-    return fail("That student no longer exists.");
+  const owner = await ownerFromForm(tutor.userId, form);
+  if (typeof owner === "string") return fail(owner);
 
   const supabase = await createClient();
   must(
@@ -80,7 +99,7 @@ export async function addLink(form: FormData): Promise<ActionResult> {
       .from("materials")
       .insert({
         tutor_id: tutor.userId,
-        student_id: parsed.data.studentId,
+        ...owner,
         kind: "link",
         title: parsed.data.title || new URL(url).hostname.replace(/^www\./, ""),
         url,
@@ -92,7 +111,6 @@ export async function addLink(form: FormData): Promise<ActionResult> {
 }
 
 const noteInput = z.object({
-  studentId: z.uuid(),
   title: z.string().trim().min(1, "Give the note a title.").max(160),
   body: z.string().trim().min(1, "Write the note.").max(8000),
 });
@@ -100,13 +118,12 @@ const noteInput = z.object({
 export async function addNote(form: FormData): Promise<ActionResult> {
   const tutor = await requireTutor();
   const parsed = noteInput.safeParse({
-    studentId: String(form.get("studentId") ?? ""),
     title: String(form.get("title") ?? ""),
     body: String(form.get("body") ?? ""),
   });
   if (!parsed.success) return fail(parsed.error.issues[0].message);
-  if (!(await ownStudent(tutor.userId, parsed.data.studentId)))
-    return fail("That student no longer exists.");
+  const owner = await ownerFromForm(tutor.userId, form);
+  if (typeof owner === "string") return fail(owner);
 
   const supabase = await createClient();
   must(
@@ -114,7 +131,7 @@ export async function addNote(form: FormData): Promise<ActionResult> {
       .from("materials")
       .insert({
         tutor_id: tutor.userId,
-        student_id: parsed.data.studentId,
+        ...owner,
         kind: "note",
         title: parsed.data.title,
         body: parsed.data.body,

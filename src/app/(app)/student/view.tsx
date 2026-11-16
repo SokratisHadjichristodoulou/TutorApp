@@ -287,7 +287,7 @@ async function loadStudent(query: URLSearchParams) {
               ) : null}
             </div>
           ),
-          materials: <MaterialsPanel studentId={student.id} items={materials} />,
+          materials: <MaterialsPanel owner={{ studentId: student.id }} items={materials} />,
           payments: (
             <Panel
               flush

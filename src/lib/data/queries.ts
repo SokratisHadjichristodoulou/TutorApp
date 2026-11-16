@@ -189,6 +189,20 @@ export async function groupLessons(tutorId: string, groupId: string): Promise<Le
   return withStudents(tutorId, rows.map(toLesson));
 }
 
+/** What the tutor shared with a whole group, newest first. */
+export async function groupMaterials(tutorId: string, groupId: string): Promise<Material[]> {
+  const supabase = await db();
+  const rows = must(
+    await supabase
+      .from("materials")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("group_id", groupId)
+      .order("created_at", { ascending: false }),
+  );
+  return rows.map(toMaterial);
+}
+
 export type GroupWithMembers = Group & { memberIds: string[] };
 
 /** This tutor's groups, by name, each with the ids of its students. */

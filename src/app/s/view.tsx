@@ -4,7 +4,7 @@ import { CalendarPlus, Users, Video } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Loaded } from "@/components/shell/loaded";
 import { NotHere } from "@/components/shell/not-here";
-import { StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
+import { MaterialRow, StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
@@ -38,7 +38,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
   const tutorFirst = firstName(tutor.name) || tutor.name;
 
   const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: tz });
-  const items: StudentMaterial[] = page.materials.map((m) => ({
+  const shelf = (m: (typeof page.materials)[number]): StudentMaterial => ({
     id: m.id,
     kind: m.kind,
     title: m.title,
@@ -50,7 +50,8 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
     fromStudent: m.fromFamily,
     dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
     month: month.format(m.createdAt),
-  }));
+  });
+  const items = page.materials.map(shelf);
 
   // A group lesson's link is the group's: never this student's own one-to-one link.
   const nextLink = next ? (next.meetingUrl ?? (next.groupName ? null : student.meetingUrl) ?? tutor.meetingUrl) : null;
@@ -145,43 +146,50 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
                 const link = lesson ? (lesson.meetingUrl ?? group.meetingUrl ?? tutor.meetingUrl) : null;
                 const soon = Boolean(lesson && link && lesson.startsAt.getTime() - now.getTime() <= 15 * 60_000);
                 return (
-                  <li
-                    key={group.id}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line px-4 py-3.5 last:border-b-0 sm:px-5"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2"
-                    >
-                      <Users className="size-5" />
-                    </span>
-                    <div className="min-w-0 flex-1 basis-48">
-                      <p dir="auto" className="text-left font-bold">
-                        {group.name}
-                      </p>
-                      {group.subject ? (
-                        <p dir="auto" className="text-left text-ink-2">
-                          {group.subject}
-                        </p>
-                      ) : null}
-                      <p className="text-ink-2 tabular-nums">
-                        {lesson
-                          ? sameAsNext
-                            ? "Your next lesson, above."
-                            : `Next: ${fmtDayLong(dayKey(lesson.startsAt, tz), today)}, ${fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}`
-                          : `No group lesson scheduled yet. When ${tutorFirst} adds one it appears here.`}
-                      </p>
-                    </div>
-                    {link && !sameAsNext ? (
-                      <a
-                        href={link}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={buttonClass({ variant: soon ? "join" : "secondary", className: "w-full sm:w-auto" })}
+                  <li key={group.id} className="border-b border-line last:border-b-0">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-5">
+                      <span
+                        aria-hidden="true"
+                        className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2"
                       >
-                        <Video className="size-4" aria-hidden="true" />
-                        Join
-                      </a>
+                        <Users className="size-5" />
+                      </span>
+                      <div className="min-w-0 flex-1 basis-48">
+                        <p dir="auto" className="text-left font-bold">
+                          {group.name}
+                        </p>
+                        {group.subject ? (
+                          <p dir="auto" className="text-left text-ink-2">
+                            {group.subject}
+                          </p>
+                        ) : null}
+                        <p className="text-ink-2 tabular-nums">
+                          {lesson
+                            ? sameAsNext
+                              ? "Your next lesson, above."
+                              : `Next: ${fmtDayLong(dayKey(lesson.startsAt, tz), today)}, ${fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}`
+                            : `No group lesson scheduled yet. When ${tutorFirst} adds one it appears here.`}
+                        </p>
+                      </div>
+                      {link && !sameAsNext ? (
+                        <a
+                          href={link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={buttonClass({ variant: soon ? "join" : "secondary", className: "w-full sm:w-auto" })}
+                        >
+                          <Video className="size-4" aria-hidden="true" />
+                          Join
+                        </a>
+                      ) : null}
+                    </div>
+                    {/* What the tutor shared with the whole group, the same for everyone in it. */}
+                    {group.materials.length > 0 ? (
+                      <ul aria-label={`Shared with ${group.name}`} className="border-t border-line">
+                        {group.materials.map((m) => (
+                          <MaterialRow key={m.id} item={shelf(m)} token={token} />
+                        ))}
+                      </ul>
                     ) : null}
                   </li>
                 );

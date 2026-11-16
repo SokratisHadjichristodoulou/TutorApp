@@ -4,6 +4,7 @@ import { STUDENT_HUES } from "@/lib/hues";
 import { redirect, refresh } from "@/lib/live";
 import { parseMoney } from "@/lib/money";
 import { requireTutor } from "@/lib/session";
+import { deleteObjects } from "@/lib/storage";
 import { maybe, must } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/browser";
 import { addDays, isValidDay, zonedToUtc } from "@/lib/time";
@@ -217,6 +218,15 @@ export async function deleteGroup(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
   if (!isUuid(id)) return fail("That group no longer exists.");
   const supabase = await createClient();
+  // The group's materials go with it; their files are removed from storage once the rows are.
+  const files = must(
+    await supabase
+      .from("materials")
+      .select("storage_key")
+      .eq("tutor_id", tutor.userId)
+      .eq("group_id", id)
+      .not("storage_key", "is", null),
+  );
   must(
     await supabase
       .from("lessons")
@@ -229,6 +239,7 @@ export async function deleteGroup(id: string): Promise<ActionResult> {
   );
   const deleted = must(await supabase.from("groups").delete().eq("id", id).eq("tutor_id", tutor.userId).select("id"));
   if (deleted.length === 0) return fail("That group no longer exists.");
+  await deleteObjects(files.map((f) => f.storage_key!)).catch(() => undefined);
   return redirect("/students");
 }
 
