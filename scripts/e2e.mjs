@@ -740,6 +740,35 @@ await step("groups: the tutor's calendar has each group lesson once, on the righ
   if (JSON.stringify(starts) !== JSON.stringify(want)) throw new Error(`group lessons on ${starts.join(", ")}, not ${want.join(", ")}`);
 });
 
+await step("groups: Done, then Add notes, leaves a student on a monthly fee uncharged", async () => {
+  // A one-off group lesson yesterday, so it waits in To log. Noah is billed per month.
+  await page.goto(groupUrl);
+  await page.getByRole("button", { name: "New group lesson" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New lesson" });
+  await dialog.locator("#lesson-day").fill(daysFromNow(-1));
+  await dialog.locator("#lesson-time").fill("09:00");
+  await dialog.locator("#lesson-topic").fill("Simultaneous equations");
+  await dialog.getByRole("button", { name: "Add group lesson" }).click();
+  await toast("Group lesson added");
+  await page.goto(`${base}/today`);
+  const row = page.locator("section", { hasText: "To log" }).locator("li", { hasText: GROUP }).first();
+  await row.waitFor({ timeout: 15000 });
+  await row.getByRole("button", { name: "Done" }).click();
+  await page.locator("[data-sonner-toast]", { hasText: "Marked as done for everyone" }).getByRole("button", { name: "Add notes" }).click();
+  const record = page.getByRole("dialog", { name: "Group lesson record" });
+  if (await record.getByRole("checkbox", { name: "Charge Noah Fischer" }).isChecked()) throw new Error("Noah is ticked to be charged");
+  if (!(await record.getByRole("checkbox", { name: "Charge Mila Costa" }).isChecked())) throw new Error("Mila is not ticked to be charged");
+  await record.locator("#group-log-summary").fill("Simultaneous equations by elimination.");
+  await record.getByRole("button", { name: "Save changes" }).click();
+  await toast("Group lesson logged");
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Noah Fischer/ }).click();
+  await page.getByRole("heading", { name: "Noah Fischer" }).waitFor({ timeout: 15000 });
+  const noah = page.locator("li", { hasText: "Simultaneous equations by elimination." }).first();
+  await noah.waitFor({ timeout: 15000 });
+  if ((await noah.innerText()).includes("€")) throw new Error("Noah was charged for a lesson his monthly fee covers");
+});
+
 await step("groups: deleting the group keeps the lesson already given", async () => {
   await page.goto(groupUrl);
   await page.getByRole("button", { name: `More for ${GROUP}`, exact: true }).click();
