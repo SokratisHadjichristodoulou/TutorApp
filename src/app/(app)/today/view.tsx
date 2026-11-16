@@ -22,7 +22,7 @@ import { studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { owedByParent } from "@/lib/owed";
 import { requireReadyTutor } from "@/lib/session";
-import { firstNames } from "@/lib/share";
+import { firstNames, owedFor } from "@/lib/share";
 import {
   addDays,
   dayBounds,
@@ -285,8 +285,8 @@ async function loadToday() {
                           </Link>
                           <p className="text-ink-2 tabular-nums">
                             {formatMoney(group.balanceCents, tutor.currency)}
-                            {group.unpaidLessons > 0
-                              ? ` · ${group.unpaidLessons} ${group.unpaidLessons === 1 ? "lesson" : "lessons"}`
+                            {owedFor(group.unpaidLessons, group.unpaidMonths)
+                              ? ` · ${owedFor(group.unpaidLessons, group.unpaidMonths)}`
                               : ""}
                           </p>
                         </div>
@@ -294,6 +294,7 @@ async function loadToday() {
                           studentIds={group.rows.map((row) => row.student.id)}
                           balanceCents={group.balanceCents}
                           unpaidLessons={group.unpaidLessons}
+                          unpaidMonths={group.unpaidMonths}
                         />
                       </li>
                     );

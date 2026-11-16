@@ -17,6 +17,7 @@ export function toStudentLite(
     hue: student.hue,
     subject: student.subject,
     rateCents: student.rateCents ?? tutor.rateCents,
+    billing: student.billing,
     lessonMinutes: student.lessonMinutes ?? tutor.lessonMinutes,
     meetingUrl: student.meetingUrl ?? tutor.meetingUrl,
     parentId: parent?.id ?? null,

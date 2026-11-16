@@ -13,7 +13,7 @@ import { parentPageByToken, tokenFromPath } from "@/lib/data/portal";
 import { statementLines } from "@/lib/data/statement";
 import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
-import { firstName, firstNames, mailtoUrl, whatsappUrl } from "@/lib/share";
+import { firstName, firstNames, mailtoUrl, whatsappUrl, owedFor } from "@/lib/share";
 import { dayKey, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts, zoneCity } from "@/lib/time";
 
 const summaryRow =
@@ -56,6 +56,11 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
     (sum, c) => sum + (c.ledger.balanceCents > 0 ? c.ledger.unpaidLessons : 0),
     0,
   );
+  const unpaidMonths = children.reduce(
+    (sum, c) => sum + (c.ledger.balanceCents > 0 ? c.ledger.unpaidMonths : 0),
+    0,
+  );
+  const owedWhat = owedFor(unpaidLessons, unpaidMonths);
   const everCharged = children.some((c) => c.ledger.chargedCents > 0);
 
   // A message to the tutor opens in WhatsApp when they gave a number, and in email otherwise.
@@ -98,9 +103,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                 </p>
                 <p className="text-ink-2">
                   Outstanding
-                  {unpaidLessons > 0
-                    ? ` for ${unpaidLessons} ${unpaidLessons === 1 ? "lesson" : "lessons"}`
-                    : ""}
+                  {owedWhat ? ` for ${owedWhat}` : ""}
                   {several ? ", for all children together" : ""}.
                 </p>
               </>
@@ -196,9 +199,16 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                     <h2 dir="auto" className="truncate text-left text-lead font-bold">
                       {student.name}
                     </h2>
-                    {student.subject ? (
+                    {student.subject || (student.billing === "month" && student.monthlyCents) ? (
                       <p dir="auto" className="truncate text-left text-ink-2">
-                        {student.subject}
+                        {[
+                          student.subject,
+                          student.billing === "month" && student.monthlyCents
+                            ? `${money(student.monthlyCents)} a month`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                     ) : null}
                   </div>
@@ -223,10 +233,10 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                   <summary className={summaryRow}>
                     <span>
                       Payments and charges
-                      {ledger.unpaidLessons > 0 && balance > 0 ? (
+                      {owedFor(ledger.unpaidLessons, ledger.unpaidMonths) && balance > 0 ? (
                         <span className="font-normal">
                           {" "}
-                          · {ledger.unpaidLessons} {ledger.unpaidLessons === 1 ? "lesson" : "lessons"} unpaid
+                          · {owedFor(ledger.unpaidLessons, ledger.unpaidMonths)} unpaid
                         </span>
                       ) : null}
                     </span>

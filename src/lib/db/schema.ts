@@ -4,6 +4,7 @@
  * are converted here, in one place.
  */
 import type {
+  Billing,
   LessonRow,
   LessonStatus,
   MaterialKind,
@@ -15,7 +16,7 @@ import type {
   TutorRow,
 } from "@/lib/supabase/types";
 
-export type { LessonStatus } from "@/lib/supabase/types";
+export type { Billing, LessonStatus } from "@/lib/supabase/types";
 
 export type Tutor = {
   userId: string;
@@ -64,6 +65,11 @@ export type Student = {
   notes: string | null;
   /** Secret for the student page (materials). Replacing it revokes the old link. */
   studentToken: string;
+  billing: Billing;
+  /** The fee per month when billing is "month". */
+  monthlyCents: number | null;
+  /** First day (YYYY-MM-DD) of the last month a monthly fee was added for. */
+  billedThrough: string | null;
   archivedAt: Date | null;
   createdAt: Date;
 };
@@ -121,6 +127,8 @@ export type Transaction = {
   occurredOn: string;
   method: string | null;
   note: string | null;
+  /** YYYY-MM-01 for a monthly fee: the month it covers. Null otherwise. */
+  period: string | null;
   createdAt: Date;
 };
 
@@ -164,6 +172,9 @@ export const toStudent = (r: StudentRow): Student => ({
   meetingUrl: r.meeting_url,
   notes: r.notes,
   studentToken: r.student_token,
+  billing: r.billing,
+  monthlyCents: r.monthly_cents,
+  billedThrough: r.billed_through,
   archivedAt: date(r.archived_at),
   createdAt: new Date(r.created_at),
 });
@@ -214,5 +225,6 @@ export const toTransaction = (r: TransactionRow): Transaction => ({
   occurredOn: r.occurred_on,
   method: r.method,
   note: r.note,
+  period: r.period,
   createdAt: new Date(r.created_at),
 });

@@ -1,0 +1,82 @@
+{
+  "app": {
+    "[project]/src/app/(app)/payments/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/(app)/schedule/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/(app)/settings/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/(app)/students/[id]/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/(app)/students/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/(app)/today/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/_not-found/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/auth/forgot-password/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/auth/new-password/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/auth/sign-in/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/auth/sign-up/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/p/[token]/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/s/[token]/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ],
+    "[project]/src/app/welcome/page": [
+      "static/media/a79089bce1b24273-s.p.44dak0sams9f0.woff2",
+      "static/media/b8dfa3d21eb22018-s.p.3lxpqujs87tck.woff2",
+      "static/media/cdc8716c3a6484b7-s.p.1no17ibf4xzoy.woff2"
+    ]
+  },
+  "appUsingSizeAdjust": true,
+  "pages": {},
+  "pagesUsingSizeAdjust": false
+}

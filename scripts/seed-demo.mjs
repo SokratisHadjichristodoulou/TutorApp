@@ -58,6 +58,7 @@ const soon = (hours) => {
   return d;
 };
 const day = (days) => at(days, 12).toISOString().slice(0, 10);
+const thisMonth = `${new Date().toISOString().slice(0, 7)}-01`;
 
 // One parent can have several children: Sofie Jansen is the parent of both Alex and Emma.
 const parents = must(
@@ -84,10 +85,11 @@ const students = must(
         { name: "Alex Jansen", subject: "Maths, Year 10", hue: 0, parent: "Sofie" },
         { name: "Emma Jansen", subject: "English, Year 7", hue: 5, parent: "Sofie" },
         { name: "Mila Costa", subject: "English, IGCSE", hue: 3, rate_cents: 5000, parent: "Rui", notes: "Exam in May. Struggles with timed essays; strong on reading." },
-        { name: "Noah Fischer", subject: "Physics, A-level", hue: 2, parent: "Anna" },
+        // Billed a fixed fee per month instead of per lesson.
+        { name: "Noah Fischer", subject: "Physics, A-level", hue: 2, parent: "Anna", billing: "month", monthly_cents: 18000, billed_through: thisMonth },
         { name: "Léa Dubois-Martin", subject: "French conversation", hue: 4, lesson_minutes: 45, parent: "Camille" },
         { name: "Tomás Silva", subject: "Maths, Year 8", hue: 1, rate_cents: 4000, parent: "Inês" },
-      ].map(({ parent, ...s }) => ({ ...s, tutor_id: tutorId, parent_id: parentId[parent], student_token: token() })),
+      ].map(({ parent, ...s }) => ({ billing: "lesson", monthly_cents: null, billed_through: null, ...s, tutor_id: tutorId, parent_id: parentId[parent], student_token: token() })),
     )
     .select("id, name"),
 );
@@ -122,7 +124,7 @@ must(
       lesson("Mila", at(-1, 18), 60, "scheduled", 5000, { topic: "Unseen poetry" }),
       lesson("Mila", at(3, 16), 60, "scheduled", 5000, { topic: "Unseen poetry, part 2" }),
       lesson("Noah", at(-10, 19), 60, "completed", 4500, { topic: "Circular motion", summary: "Centripetal force, with three worked exam questions.", homework: "Questions 5 to 9 from the mechanics booklet." }),
-      lesson("Noah", at(-3, 19), 60, "missed", 4500, { topic: "Gravitational fields", summary: "Noah did not join. We will cover gravitational fields next week." }),
+      lesson("Noah", at(-3, 19), 60, "missed", 4500, { charged: false, topic: "Gravitational fields", summary: "Noah did not join. We will cover gravitational fields next week." }),
       lesson("Noah", at(4, 19), 60, "scheduled", 4500, { topic: "Gravitational fields" }),
       lesson("Léa", at(-9, 15), 45, "completed", 3375, { topic: "Passé composé", summary: "Talking about last weekend using the passé composé. Good progress with être verbs.", homework: "Record a one-minute voice note about your week." }),
       lesson("Léa", at(-2, 15), 45, "cancelled", 3375, { summary: "Cancelled: school trip." }),
@@ -145,7 +147,8 @@ must(
         { student_id: id.Mila, kind: "payment", amount_cents: 10000, occurred_on: day(-4), method: "Bank transfer", note: "First two lessons" },
         { student_id: id["Léa"], kind: "payment", amount_cents: 6000, occurred_on: day(-9), method: "Cash" },
         { student_id: id.Noah, kind: "charge", amount_cents: 1850, occurred_on: day(-10), note: "A-level mechanics workbook" },
-      ].map((t) => ({ ...t, tutor_id: tutorId })),
+        { student_id: id.Noah, kind: "charge", amount_cents: 18000, occurred_on: thisMonth, note: "Monthly fee", period: thisMonth },
+      ].map((t) => ({ method: null, note: null, period: null, ...t, tutor_id: tutorId })),
     )
     .select("id"),
 );

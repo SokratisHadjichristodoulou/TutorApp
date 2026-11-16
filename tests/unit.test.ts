@@ -4,7 +4,7 @@ import { buildCalendar } from "@/lib/ics";
 import { buildLedger } from "@/lib/ledger";
 import { safeHttpUrl } from "@/lib/links";
 import { formatMoney, lessonPrice, parseMoney } from "@/lib/money";
-import { firstNames, inviteMessage, reminderMessage, studentInviteMessage, whatsappUrl } from "@/lib/share";
+import { firstNames, inviteMessage, owedFor, reminderMessage, studentInviteMessage, whatsappUrl } from "@/lib/share";
 import {
   addDays,
   dayBounds,
@@ -113,6 +113,42 @@ test("payments settle the oldest lessons first", () => {
   assert.equal(ledger.lessonState.get("b"), "part");
   assert.equal(ledger.lessonState.get("c"), "due");
   assert.equal(ledger.unpaidLessons, 2);
+});
+
+test("a monthly fee is one charge, and an extra lesson can still be charged on top", () => {
+  const ledger = buildLedger(
+    [
+      // Covered by the fee: logged, not charged.
+      lesson("covered", "2026-11-03T17:00:00Z", 4500, { charged: false }),
+      // An extra lesson the tutor chose to charge.
+      lesson("extra", "2026-11-10T17:00:00Z", 4500),
+    ],
+    [
+      { ...tx("oct", "charge", 16000, "2026-10-01"), note: "Monthly fee", period: "2026-10-01" },
+      { ...tx("nov", "charge", 16000, "2026-11-01"), note: "Monthly fee", period: "2026-11-01" },
+      tx("p1", "payment", 16000, "2026-10-05"),
+    ],
+  );
+  assert.equal(ledger.chargedCents, 36500);
+  assert.equal(ledger.balanceCents, 20500);
+  assert.equal(ledger.unpaidMonths, 1);
+  assert.equal(ledger.unpaidLessons, 1);
+  assert.equal(ledger.lessonState.has("covered"), false);
+  assert.equal(owedFor(ledger.unpaidLessons, ledger.unpaidMonths), "1 month and 1 lesson");
+  assert.equal(owedFor(0, 2), "2 months");
+  assert.equal(owedFor(0, 0), "");
+  assert.match(
+    reminderMessage({
+      parentName: "Sofie Jansen",
+      studentNames: ["Alex Jansen"],
+      tutorName: "Maria Rossi",
+      amount: "€205.00",
+      unpaidLessons: 1,
+      unpaidMonths: 1,
+      url: "https://example.test/p/abc",
+    }),
+    /€205\.00 is outstanding for 1 month and 1 lesson with Alex\./,
+  );
 });
 
 test("unbilled lessons never reach the balance, and overpaying leaves credit", () => {

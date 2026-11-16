@@ -49,9 +49,16 @@ export function RemindButton({
   studentIds,
   balanceCents,
   unpaidLessons,
+  unpaidMonths = 0,
   children = "Remind",
   ...look
-}: Look & { studentIds: string[]; balanceCents: number; unpaidLessons: number; children?: ReactNode }) {
+}: Look & {
+  studentIds: string[];
+  balanceCents: number;
+  unpaidLessons: number;
+  unpaidMonths?: number;
+  children?: ReactNode;
+}) {
   const ws = useWorkspace();
   const students = studentIds.map((id) => ws.studentById(id)).filter((s) => s !== undefined);
   const student = students[0];
@@ -74,6 +81,7 @@ export function RemindButton({
             tutorName: ws.tutorName,
             amount: formatMoney(balanceCents, ws.currency),
             unpaidLessons,
+            unpaidMonths,
             paymentNote: ws.paymentNote,
             url: student.parentUrl ?? student.studentUrl,
           }),

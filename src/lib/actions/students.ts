@@ -6,6 +6,7 @@ import { requireTutor } from "@/lib/session";
 import { deleteObjects } from "@/lib/storage";
 import { maybe, must } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/browser";
+import { dayKey } from "@/lib/time";
 import { isUuid, newToken } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
@@ -36,6 +37,10 @@ const studentInput = z.object({
   /** "new" for a parent of their own, or the id of an existing parent (a sibling's). */
   parentChoice: z.string().trim().max(40),
   rate: z.string().trim().max(12),
+  billing: z.enum(["lesson", "month"], "Choose how you charge."),
+  monthly: z.string().trim().max(12),
+  /** Only sent when a student moves to a monthly fee: bill this month now, or start next month. */
+  startMonth: z.string().trim().max(8),
   lessonMinutes: z.string().trim().max(4),
   meetingUrl: z.string().trim().max(500),
   notes: optionalText(4000),
@@ -56,9 +61,16 @@ async function dropParentIfUnused(supabase: SupabaseServer, tutorId: string, par
   }
 }
 
+/** Adds any monthly fee that is due now. The hourly job does the same; this just saves the wait. */
+async function billMonthlyFees(supabase: SupabaseServer) {
+  const { error } = await supabase.rpc("bill_my_monthly_fees");
+  if (error) throw new Error(error.message);
+}
+
 function read(form: FormData) {
   const entries: Record<string, string> = {};
   for (const key of Object.keys(studentInput.shape)) entries[key] = String(form.get(key) ?? "");
+  entries.billing ||= "lesson";
   return entries;
 }
 
@@ -75,6 +87,13 @@ export async function saveStudent(
   if (input.rate) {
     rateCents = parseMoney(input.rate);
     if (rateCents === null) return fail("Enter the hourly rate as a number, like 45 or 45.50.");
+  }
+
+  let monthlyCents: number | null = null;
+  if (input.billing === "month") {
+    monthlyCents = parseMoney(input.monthly);
+    if (monthlyCents === null || monthlyCents <= 0)
+      return fail("Enter the monthly fee as a number above zero, like 160 or 160.50.");
   }
 
   let lessonMinutes: number | null = null;
@@ -97,7 +116,7 @@ export async function saveStudent(
     ? maybe(
         await supabase
           .from("students")
-          .select("id, parent_id")
+          .select("id, parent_id, billing")
           .eq("id", id)
           .eq("tutor_id", tutor.userId)
           .maybeSingle(),
@@ -130,10 +149,17 @@ export async function saveStudent(
     parentId = created.id;
   }
 
+  // Moving onto a monthly fee: "this month" leaves the month unbilled so the fee is added now;
+  // "next month" marks this month as done so the first fee comes on the 1st.
+  const startsMonthly = input.billing === "month" && current?.billing !== "month";
+  const thisMonth = `${dayKey(new Date(), tutor.timezone).slice(0, 7)}-01`;
   const values = {
     name: input.name,
     subject: input.subject,
     parent_id: parentId,
+    billing: input.billing,
+    monthly_cents: monthlyCents,
+    ...(startsMonthly ? { billed_through: input.startMonth === "next" ? thisMonth : null } : {}),
     rate_cents: rateCents,
     lesson_minutes: lessonMinutes,
     meeting_url: meetingUrl,
@@ -150,6 +176,7 @@ export async function saveStudent(
         .select("id"),
     );
     if (current.parent_id !== parentId) await dropParentIfUnused(supabase, tutor.userId, current.parent_id);
+    if (startsMonthly) await billMonthlyFees(supabase);
     refresh();
     return ok({ id: current.id });
   }
@@ -170,6 +197,7 @@ export async function saveStudent(
       .select("id")
       .single(),
   );
+  if (startsMonthly) await billMonthlyFees(supabase);
   refresh();
   return ok({ id: created.id });
 }

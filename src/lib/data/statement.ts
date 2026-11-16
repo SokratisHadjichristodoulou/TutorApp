@@ -3,6 +3,8 @@ import type { Ledger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 
+const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
 const statusWord = { completed: "Lesson", missed: "Missed lesson", cancelled: "Cancelled lesson", scheduled: "Lesson" };
 
 /** Ledger lines as plain text rows, for the tutor's statement and the parent page. */
@@ -23,6 +25,15 @@ export function statementLines(
         ...base,
         title: `${statusWord[line.lesson.status]} · ${fmtMinutes(line.lesson.minutes)}`,
         detail: line.lesson.topic,
+        remaining: formatMoney(line.amountCents - line.paidCents, opts.currency),
+        state: line.state,
+      };
+    }
+    if (line.type === "charge" && line.period) {
+      return {
+        ...base,
+        title: `Monthly fee · ${monthName.format(new Date(`${line.period}T12:00:00Z`))}`,
+        detail: line.note && line.note !== "Monthly fee" ? line.note : null,
         remaining: formatMoney(line.amountCents - line.paidCents, opts.currency),
         state: line.state,
       };

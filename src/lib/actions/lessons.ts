@@ -257,15 +257,35 @@ export async function logLesson(id: string, form: FormData): Promise<ActionResul
   return done();
 }
 
-/** One tap from the "to log" queue: the lesson happened, charge it, notes can follow later. */
+/**
+ * One tap from the "to log" queue: the lesson happened, notes can follow later. It is charged
+ * unless the student is on a monthly fee, which already covers it.
+ */
 export async function markLessonDone(id: string): Promise<ActionResult> {
   const tutor = await requireTutor();
   if (!isUuid(id)) return fail("That lesson no longer exists.");
   const supabase = await createClient();
+  const lesson = maybe(
+    await supabase
+      .from("lessons")
+      .select("student_id")
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
+  if (!lesson) return fail("That lesson no longer exists.");
+  const student = maybe(
+    await supabase
+      .from("students")
+      .select("billing")
+      .eq("id", lesson.student_id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
   const updated = must(
     await supabase
       .from("lessons")
-      .update({ status: "completed", charged: true })
+      .update({ status: "completed", charged: student?.billing !== "month" })
       .eq("id", id)
       .eq("tutor_id", tutor.userId)
       .eq("status", "scheduled")

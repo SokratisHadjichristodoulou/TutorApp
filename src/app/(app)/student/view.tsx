@@ -36,7 +36,7 @@ import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
 import { firstName, whatsappUrl } from "@/lib/share";
-import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
+import { addMonth, dayKey, fmtDate, fmtMinutes } from "@/lib/time";
 import { isUuid } from "@/lib/tokens";
 import { appOrigin } from "@/lib/urls";
 
@@ -103,7 +103,15 @@ async function loadStudent(query: URLSearchParams) {
     lessonMinutes: student.lessonMinutes,
     meetingUrl: student.meetingUrl,
     notes: student.notes,
+    billing: student.billing,
+    monthlyCents: student.monthlyCents,
   };
+  const monthly = student.billing === "month" && student.monthlyCents !== null;
+  const nextFeeMonth = monthly
+    ? new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" }).format(
+        new Date(`${addMonth(student.billedThrough ?? `${today.slice(0, 7)}-01`, student.billedThrough ? 1 : 0)}T12:00:00Z`),
+      )
+    : null;
   const defaults = {
     currency: tutor.currency,
     rateCents: tutor.rateCents,
@@ -281,6 +289,7 @@ async function loadStudent(query: URLSearchParams) {
                       studentIds={[student.id]}
                       balanceCents={balance}
                       unpaidLessons={ledger.unpaidLessons}
+                      unpaidMonths={ledger.unpaidMonths}
                       size="sm"
                     />
                   ) : null}
@@ -292,12 +301,30 @@ async function loadStudent(query: URLSearchParams) {
                 </div>
               }
             >
+              <p className="border-b border-line bg-ground px-4 py-2.5 text-ink-2 sm:px-5">
+                {monthly ? (
+                  <>
+                    <span className="font-semibold text-ink">Monthly fee {formatMoney(student.monthlyCents!, tutor.currency)}</span>
+                    , added at the start of each month. Next: {nextFeeMonth}. Lessons are only
+                    charged when you tick "Charge for this lesson".
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-ink">Charged per lesson</span> at{" "}
+                    {formatMoney(lite.rateCents, tutor.currency)} an hour.
+                  </>
+                )}{" "}
+                <EditStudentButton student={formValues} defaults={defaults} variant="link">
+                  Change
+                </EditStudentButton>
+              </p>
               {ledger.lines.length > 0 ? (
                 <Statement lines={statementLines(ledger, { timezone: tz, currency: tutor.currency, today })} />
               ) : (
                 <EmptyState title="No charges or payments yet">
-                  Once you log a lesson, its price shows up here. Payments clear the oldest lessons
-                  first.
+                  {monthly
+                    ? "The monthly fee shows up here when it is added. Payments clear the oldest charges first."
+                    : "Once you log a lesson, its price shows up here. Payments clear the oldest lessons first."}
                 </EmptyState>
               )}
               <div className="border-t border-line px-4 py-3 sm:px-5">
@@ -352,10 +379,22 @@ async function loadStudent(query: URLSearchParams) {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-meta font-semibold text-ink-2">Rate</dt>
+                  <dt className="text-meta font-semibold text-ink-2">How you charge</dt>
                   <dd className="mt-1 tabular-nums">
-                    {formatMoney(lite.rateCents, tutor.currency)} an hour
-                    {student.rateCents === null ? <span className="text-ink-3"> (your usual)</span> : null}
+                    {monthly ? (
+                      <>
+                        {formatMoney(student.monthlyCents!, tutor.currency)} a month
+                        <span className="block text-ink-2">
+                          Extra lessons {formatMoney(lite.rateCents, tutor.currency)} an hour
+                          {student.rateCents === null ? " (your usual)" : ""}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        Per lesson, {formatMoney(lite.rateCents, tutor.currency)} an hour
+                        {student.rateCents === null ? <span className="text-ink-3"> (your usual)</span> : null}
+                      </>
+                    )}
                   </dd>
                 </div>
                 <div>

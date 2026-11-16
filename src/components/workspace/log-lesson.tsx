@@ -52,8 +52,10 @@ function LogForm({
     initial ?? (lesson.status === "scheduled" ? "completed" : lesson.status),
   );
   // A lesson that happened is charged; a missed one usually is; a cancelled one usually is not.
+  // A student on a monthly fee is covered by it, so their lessons start unticked.
+  const monthly = ws.studentById(lesson.studentId)?.billing === "month";
   const [charged, setCharged] = useState(
-    lesson.status === "scheduled" ? initial !== "cancelled" : lesson.charged,
+    lesson.status === "scheduled" ? !monthly && initial !== "cancelled" : lesson.charged,
   );
   const [chargeTouched, setChargeTouched] = useState(lesson.status !== "scheduled");
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +63,7 @@ function LogForm({
 
   function chooseOutcome(next: Outcome) {
     setOutcome(next);
-    if (!chargeTouched) setCharged(next !== "cancelled");
+    if (!chargeTouched) setCharged(!monthly && next !== "cancelled");
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -191,8 +193,12 @@ function LogForm({
             <span className="font-semibold">Charge for this lesson</span>
             <span className="block text-meta text-ink-2">
               {charged
-                ? "It is added to what the parent owes."
-                : "Nothing is added to the balance."}
+                ? monthly
+                  ? "Charged on top of the monthly fee, for an extra lesson."
+                  : "It is added to what the parent owes."
+                : monthly
+                  ? "Covered by the monthly fee."
+                  : "Nothing is added to the balance."}
             </span>
           </span>
         </label>

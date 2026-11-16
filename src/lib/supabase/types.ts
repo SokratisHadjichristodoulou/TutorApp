@@ -50,9 +50,16 @@ export type StudentRow = {
   meeting_url: string | null;
   notes: string | null;
   student_token: string;
+  /** "lesson": each logged lesson is charged. "month": a fixed fee per month. */
+  billing: Billing;
+  monthly_cents: number | null;
+  /** First day of the last month a monthly fee was added for. */
+  billed_through: string | null;
   archived_at: string | null;
   created_at: string;
 };
+
+export type Billing = "lesson" | "month";
 
 export type LessonRow = {
   id: string;
@@ -101,6 +108,8 @@ export type TransactionRow = {
   occurred_on: string; // YYYY-MM-DD
   method: string | null;
   note: string | null;
+  /** First day of the month a monthly fee covers; null for anything else. */
+  period: string | null;
   created_at: string;
 };
 
@@ -119,7 +128,9 @@ export type Database = {
       >;
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: {
+      bill_my_monthly_fees: { Args: Record<string, never>; Returns: number };
+    };
     Enums: {
       lesson_status: LessonStatus;
       material_kind: MaterialKind;
