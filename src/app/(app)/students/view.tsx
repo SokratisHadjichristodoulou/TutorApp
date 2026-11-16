@@ -3,17 +3,26 @@
 import { ChevronRight } from "lucide-react";
 import Link from "@/components/link";
 import { Loaded } from "@/components/shell/loaded";
+import { NewGroupButton, type GroupDefaults } from "@/components/groups/group-form";
 import { AddStudentButton } from "@/components/students/student-form";
 import { EmptyState, PageHeader, PageSkeleton } from "@/components/ui/layout";
 import { Stamped } from "@/components/ui/stamps";
-import { StudentAvatar } from "@/components/ui/student";
-import { ledgersByStudent, lessonsBetween, listParents, listStudents } from "@/lib/data/queries";
+import { GroupAvatar, StudentAvatar } from "@/components/ui/student";
+import {
+  ledgersByStudent,
+  lessonsBetween,
+  listGroups,
+  listParents,
+  listStudents,
+  type GroupWithMembers,
+} from "@/lib/data/queries";
 import { parentOptions } from "@/lib/data/workspace";
 import type { Student } from "@/lib/db/schema";
 import type { Ledger } from "@/lib/ledger";
-import { studentHref } from "@/lib/links";
+import { groupHref, studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
+import { firstNames } from "@/lib/share";
 import { dayKey, fmtDayRelative, fmtTime } from "@/lib/time";
 
 function Balance({ ledger, currency }: { ledger?: Ledger; currency: string }) {
@@ -61,26 +70,52 @@ function StudentRow({
   );
 }
 
+function GroupRow({ group, names, next }: { group: GroupWithMembers; names: string[]; next?: string }) {
+  return (
+    <li className="border-b border-line last:border-b-0">
+      <Link
+        href={groupHref(group.id)}
+        className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:gap-4 sm:px-5"
+      >
+        <GroupAvatar hue={group.hue} />
+        <span className="min-w-0 flex-1">
+          <span dir="auto" className="line-clamp-2 text-left font-semibold">
+            {group.name}
+          </span>
+          <span dir="auto" className="block truncate text-left text-ink-2">
+            {[
+              names.length === 0 ? "No students yet" : `${names.length} · ${firstNames(names)}`,
+              next ?? "Nothing scheduled",
+            ].join(" · ")}
+          </span>
+        </span>
+        <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden="true" />
+      </Link>
+    </li>
+  );
+}
+
 async function loadStudents(query: URLSearchParams) {
   const tutor = await requireReadyTutor();
   const now = new Date();
   const today = dayKey(now, tutor.timezone);
   const horizon = new Date(now.getTime() + 60 * 86_400_000);
 
-  const [all, parents, ledgers, coming] = await Promise.all([
+  const [all, parents, ledgers, coming, groups] = await Promise.all([
     listStudents(tutor.userId, true),
     listParents(tutor.userId),
     ledgersByStudent(tutor.userId),
     lessonsBetween(tutor.userId, now, horizon),
+    listGroups(tutor.userId),
   ]);
 
   const nextByStudent = new Map<string, string>();
+  const nextByGroup = new Map<string, string>();
   for (const lesson of coming) {
-    if (lesson.status !== "scheduled" || nextByStudent.has(lesson.studentId)) continue;
-    nextByStudent.set(
-      lesson.studentId,
-      `Next: ${fmtDayRelative(dayKey(lesson.startsAt, tutor.timezone), today)}, ${fmtTime(lesson.startsAt, tutor.timezone)}`,
-    );
+    if (lesson.status !== "scheduled") continue;
+    const label = `Next: ${fmtDayRelative(dayKey(lesson.startsAt, tutor.timezone), today)}, ${fmtTime(lesson.startsAt, tutor.timezone)}`;
+    if (!nextByStudent.has(lesson.studentId)) nextByStudent.set(lesson.studentId, label);
+    if (lesson.groupId && !nextByGroup.has(lesson.groupId)) nextByGroup.set(lesson.groupId, label);
   }
 
   const active = all.filter((s) => !s.archivedAt);
@@ -91,6 +126,12 @@ async function loadStudents(query: URLSearchParams) {
     lessonMinutes: tutor.lessonMinutes,
     parents: parentOptions(parents, all),
   };
+  const groupDefaults: GroupDefaults = {
+    currency: tutor.currency,
+    lessonMinutes: tutor.lessonMinutes,
+    students: active.map((s) => ({ id: s.id, name: s.name, hue: s.hue, subject: s.subject })),
+  };
+  const activeName = new Map(active.map((s) => [s.id, s.name]));
 
   return (
     <>
@@ -124,6 +165,37 @@ async function loadStudents(query: URLSearchParams) {
           ))}
         </ul>
       )}
+
+      {active.length > 0 ? (
+        <section aria-labelledby="groups-heading" className="mt-8">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <h2 id="groups-heading" className="text-title font-bold">
+              Groups
+            </h2>
+            {groups.length > 0 ? <NewGroupButton defaults={groupDefaults} size="sm" /> : null}
+          </div>
+          {groups.length > 0 ? (
+            <ul className="rounded-panel border border-line bg-surface">
+              {groups.map((group) => (
+                <GroupRow
+                  key={group.id}
+                  group={group}
+                  names={group.memberIds.flatMap((id) => activeName.get(id) ?? [])}
+                  next={nextByGroup.get(group.id)}
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-panel border border-dashed border-line-strong px-4 py-4 sm:px-5">
+              <p className="min-w-0 flex-1 basis-64 text-ink-2">
+                Teach several students the same course? Put them in a group: you schedule each lesson
+                once, the meeting link reaches every student's page, and each one pays the same.
+              </p>
+              <NewGroupButton defaults={groupDefaults} />
+            </div>
+          )}
+        </section>
+      ) : null}
 
       {archived.length > 0 ? (
         <details className="group mt-8">

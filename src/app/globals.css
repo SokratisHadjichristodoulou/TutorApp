@@ -304,6 +304,10 @@
   .hue-dot {
     background: oklch(0.62 0.16 var(--hue, 165));
   }
+  /* A group's mark: the people icon in the group's colour, where a student has a dot. */
+  .hue-ink {
+    color: oklch(0.55 0.14 var(--hue, 165));
+  }
   .hue-soft {
     background: oklch(0.95 0.035 var(--hue, 165));
     color: oklch(0.4 0.11 var(--hue, 165));

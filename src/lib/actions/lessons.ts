@@ -9,7 +9,7 @@ import { isUuid } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
 import { done, fail, ok, type ActionResult } from "./result";
 
-const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const scheduleInput = z.object({
   studentId: z.uuid("Choose a student."),
@@ -32,7 +32,7 @@ function field(form: FormData, key: string): string {
 
 const endOf = (start: Date, minutes: number) => new Date(start.getTime() + minutes * 60_000);
 
-async function overlapCount(tutorId: string, start: Date, minutes: number, ignoreId?: string) {
+export async function overlapCount(tutorId: string, start: Date, minutes: number, ignoreId?: string) {
   const supabase = await createClient();
   let query = supabase
     .from("lessons")
@@ -135,7 +135,7 @@ export async function updateLesson(id: string, form: FormData): Promise<ActionRe
   const lesson = maybe(
     await supabase
       .from("lessons")
-      .select("id, starts_at, price_cents, series_id")
+      .select("id, starts_at, price_cents, series_id, group_session_id")
       .eq("id", id)
       .eq("tutor_id", tutor.userId)
       .maybeSingle(),
@@ -158,38 +158,54 @@ export async function updateLesson(id: string, form: FormData): Promise<ActionRe
     price_cents: priceCents,
   };
   const startsAt = zonedToUtc(input.day, input.time, tutor.timezone);
-  must(
-    await supabase
-      .from("lessons")
-      .update({ ...shared, starts_at: startsAt.toISOString() })
-      .eq("id", lesson.id)
-      .eq("tutor_id", tutor.userId)
-      .select("id"),
-  );
 
-  if (input.scope === "following" && lesson.series_id) {
-    // Move every later lesson in the series by the same number of days, to the same clock time.
+  // The rest of the series is read before anything moves: a lesson moved later than its old
+  // time must not be found again among "the following" and moved a second time.
+  const later =
+    input.scope === "following" && lesson.series_id
+      ? must(
+          await supabase
+            .from("lessons")
+            .select("id, starts_at, group_session_id")
+            .eq("tutor_id", tutor.userId)
+            .eq("series_id", lesson.series_id)
+            .eq("status", "scheduled")
+            .gt("starts_at", lesson.starts_at),
+        )
+      : [];
+
+  // A group lesson happens once for everyone in it: its time, topic, link and price are shared.
+  let thisLesson = supabase
+    .from("lessons")
+    .update({ ...shared, starts_at: startsAt.toISOString() })
+    .eq("tutor_id", tutor.userId);
+  thisLesson = lesson.group_session_id
+    ? thisLesson.eq("group_session_id", lesson.group_session_id)
+    : thisLesson.eq("id", lesson.id);
+  must(await thisLesson.select("id"));
+
+  if (later.length > 0) {
+    // Move every later lesson in the series by the same number of days, to the same clock time:
+    // one change per week, covering every student's row of a group lesson.
     const previousDay = dayKey(new Date(lesson.starts_at), tutor.timezone);
     const dayShift = Math.round(
       (Date.parse(`${input.day}T12:00:00Z`) - Date.parse(`${previousDay}T12:00:00Z`)) / 86_400_000,
     );
-    const later = must(
-      await supabase
-        .from("lessons")
-        .select("id, starts_at")
-        .eq("tutor_id", tutor.userId)
-        .eq("series_id", lesson.series_id)
-        .eq("status", "scheduled")
-        .gt("starts_at", lesson.starts_at),
-    );
+    const weeks = new Map<string, { startsAt: string; ids: string[] }>();
     for (const next of later) {
-      const day = addDays(dayKey(new Date(next.starts_at), tutor.timezone), dayShift);
+      const key = next.group_session_id ?? next.id;
+      const week = weeks.get(key) ?? { startsAt: next.starts_at, ids: [] };
+      week.ids.push(next.id);
+      weeks.set(key, week);
+    }
+    for (const week of weeks.values()) {
+      const day = addDays(dayKey(new Date(week.startsAt), tutor.timezone), dayShift);
       must(
         await supabase
           .from("lessons")
           .update({ ...shared, starts_at: zonedToUtc(day, input.time, tutor.timezone).toISOString() })
-          .eq("id", next.id)
           .eq("tutor_id", tutor.userId)
+          .in("id", week.ids)
           .select("id"),
       );
     }
@@ -303,7 +319,7 @@ export async function deleteLesson(
   const lesson = maybe(
     await supabase
       .from("lessons")
-      .select("id, starts_at, series_id")
+      .select("id, student_id, starts_at, series_id")
       .eq("id", id)
       .eq("tutor_id", tutor.userId)
       .maybeSingle(),
@@ -315,12 +331,14 @@ export async function deleteLesson(
   ).length;
 
   if (scope === "following" && lesson.series_id) {
+    // Only this student's: in a group's series the other students keep their lessons.
     deleted += must(
       await supabase
         .from("lessons")
         .delete()
         .eq("tutor_id", tutor.userId)
         .eq("series_id", lesson.series_id)
+        .eq("student_id", lesson.student_id)
         .eq("status", "scheduled")
         .gte("starts_at", lesson.starts_at)
         .select("id"),

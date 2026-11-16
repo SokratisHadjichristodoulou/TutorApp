@@ -6,6 +6,12 @@ each parent.
 - **Students**: your rate, lesson length and meeting link, and the parent they belong to. Brothers
   and sisters share one parent.
 - **Lessons**: one-off or weekly. After a lesson you log what was covered and the homework.
+- **Groups**: students who take the same course, taught together. You schedule a group lesson
+  once and it is on every student's page, with the group's meeting link as their Join button, so
+  nothing has to be sent to each of them. Each student pays the same price per lesson, on their
+  own parent's bill. One log records the lesson for everyone, with who came and who is charged.
+  Students who join later get the group's lessons still to come; a new link or price reaches them
+  too. A student's page and a parent's page show the group's name, never the other students.
 - **Materials**: files, links and notes per student. Students can send files back.
 - **Payments**: a logged lesson adds its price to the parent's balance; a recorded payment clears
   the oldest lessons first. Reminders are written for you to send by WhatsApp or email, one per
@@ -85,6 +91,9 @@ Or without the CLI: open **SQL Editor** in the dashboard and run each file in or
 
 They create the tables, the row level security rules and the private `materials` storage bucket
 (25 MB per file).
+
+Run a new migration before the app version that needs it goes live. `20261116000100_groups.sql`
+only adds tables and columns, so the version before it keeps working with it.
 
 ### 3. Auth settings
 
@@ -182,6 +191,10 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 - `src/lib/live.ts` has `refresh()`, which re-reads the page on screen after a change, and
   `redirect()`.
 - `src/lib/ledger.ts` turns lessons and payments into a balance and decides which lessons are paid.
+- Groups (`src/lib/actions/groups.ts`, `src/app/(app)/group`): a group lesson is stored as one
+  lesson per student, sharing `group_session_id`, so the student page, the parent page, the
+  balance and the calendar feeds treat it like any other lesson. The tutor's lists show it once
+  (`src/lib/groups.ts`).
 - `src/components/whiteboard` is the whiteboard: `geometry.ts` (the model, hit testing, the
   eraser; unit-tested), `render.ts` (drawing on a canvas, export to PNG), `store.ts` (boards in
   the browser's IndexedDB) and `board.tsx` (tools, gestures, keyboard shortcuts).

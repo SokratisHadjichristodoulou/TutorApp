@@ -1,20 +1,25 @@
 import {
+  toGroup,
   toLesson,
   toMaterial,
   toParent,
   toStudent,
   toTransaction,
+  type Group,
   type Lesson,
   type Material,
   type Parent,
   type Student,
   type Transaction,
 } from "@/lib/db/schema";
+import { combineSessions, type Combined } from "@/lib/groups";
 import { buildLedger, type Ledger } from "@/lib/ledger";
 import { maybe, must, selectAll } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/browser";
 
 export type LessonRow = Lesson & { studentName: string; studentHue: number };
+/** A lesson in the tutor's lists, where a group lesson shows once for the whole group. */
+export type ListedLesson = Combined<LessonRow>;
 
 /**
  * What a signed-in tutor's pages read. Everything here runs in the browser with the tutor's own
@@ -39,6 +44,32 @@ function studentIndex(tutorId: string): Promise<StudentIndex> {
     indexed = null;
   });
   return rows;
+}
+
+type GroupIndex = Map<string, { id: string; name: string; hue: number }>;
+let groupsIndexed: { tutorId: string; at: number; rows: Promise<GroupIndex> } | null = null;
+
+/** Names and colours of this tutor's groups. */
+export function groupIndex(tutorId: string): Promise<GroupIndex> {
+  if (groupsIndexed && groupsIndexed.tutorId === tutorId && Date.now() - groupsIndexed.at < 2000) {
+    return groupsIndexed.rows;
+  }
+  const rows = (async () => {
+    const supabase = await db();
+    const found = must(await supabase.from("groups").select("id, name, hue").eq("tutor_id", tutorId));
+    return new Map(found.map((g) => [g.id, g]));
+  })();
+  groupsIndexed = { tutorId, at: Date.now(), rows };
+  rows.catch(() => {
+    groupsIndexed = null;
+  });
+  return rows;
+}
+
+/** The same lessons, with each group lesson shown once instead of once per student. */
+export async function byGroupLesson(tutorId: string, rows: LessonRow[]): Promise<ListedLesson[]> {
+  if (!rows.some((row) => row.groupSessionId)) return rows.map((row) => ({ ...row, session: null }));
+  return combineSessions(rows, await groupIndex(tutorId));
 }
 
 async function withStudents(tutorId: string, lessons: Lesson[]): Promise<LessonRow[]> {
@@ -105,10 +136,10 @@ export async function lessonsToLog(tutorId: string, now: Date): Promise<LessonRo
   return withStudents(tutorId, rows.map(toLesson));
 }
 
-/** The lesson happening now or the next one to start. */
-export async function nextLesson(tutorId: string, now: Date): Promise<LessonRow | undefined> {
+/** The lesson happening now or the next one to start; a group lesson with every student's row. */
+export async function nextLesson(tutorId: string, now: Date): Promise<ListedLesson | undefined> {
   const supabase = await db();
-  const rows = must(
+  let rows = must(
     await supabase
       .from("lessons")
       .select("*")
@@ -116,9 +147,16 @@ export async function nextLesson(tutorId: string, now: Date): Promise<LessonRow 
       .eq("status", "scheduled")
       .gt("ends_at", now.toISOString())
       .order("starts_at")
+      .order("id")
       .limit(1),
   );
-  return (await withStudents(tutorId, rows.map(toLesson)))[0];
+  const session = rows[0]?.group_session_id;
+  if (session) {
+    rows = must(
+      await supabase.from("lessons").select("*").eq("tutor_id", tutorId).eq("group_session_id", session),
+    );
+  }
+  return (await byGroupLesson(tutorId, await withStudents(tutorId, rows.map(toLesson))))[0];
 }
 
 export async function studentLessons(tutorId: string, studentId: string): Promise<Lesson[]> {
@@ -133,6 +171,36 @@ export async function studentLessons(tutorId: string, studentId: string): Promis
       .range(from, to),
   );
   return rows.map(toLesson);
+}
+
+/** Every lesson ever given to one group, newest first, one row per student. */
+export async function groupLessons(tutorId: string, groupId: string): Promise<LessonRow[]> {
+  const supabase = await db();
+  const rows = await selectAll((from, to) =>
+    supabase
+      .from("lessons")
+      .select("*")
+      .eq("tutor_id", tutorId)
+      .eq("group_id", groupId)
+      .order("starts_at", { ascending: false })
+      .order("id")
+      .range(from, to),
+  );
+  return withStudents(tutorId, rows.map(toLesson));
+}
+
+export type GroupWithMembers = Group & { memberIds: string[] };
+
+/** This tutor's groups, by name, each with the ids of its students. */
+export async function listGroups(tutorId: string): Promise<GroupWithMembers[]> {
+  const supabase = await db();
+  const [groups, members] = await Promise.all([
+    supabase.from("groups").select("*").eq("tutor_id", tutorId).order("name"),
+    supabase.from("group_members").select("group_id, student_id").eq("tutor_id", tutorId).order("created_at"),
+  ]);
+  const byGroup = new Map<string, string[]>();
+  for (const m of must(members)) byGroup.set(m.group_id, [...(byGroup.get(m.group_id) ?? []), m.student_id]);
+  return must(groups).map((row) => ({ ...toGroup(row), memberIds: byGroup.get(row.id) ?? [] }));
 }
 
 export async function studentMaterials(tutorId: string, studentId: string): Promise<Material[]> {

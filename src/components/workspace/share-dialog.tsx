@@ -12,13 +12,15 @@ import { useWorkspace } from "./workspace";
 export type ShareRequest = {
   title: string;
   subject: string;
-  studentId: string;
+  /** Whose parent's phone and email to fill in. None for a message to a whole group. */
+  studentId?: string;
   text: string;
   /**
    * Who it goes to. The parent's saved phone and email are filled in; nothing is saved for a
-   * student, so the tutor picks the contact (often the parent, who passes it on).
+   * student, so the tutor picks the contact (often the parent, who passes it on). A group's
+   * message goes to the group's own chat or mailing list, which the tutor picks.
    */
-  to?: "parent" | "student";
+  to?: "parent" | "student" | "group";
 };
 
 /**
@@ -48,7 +50,7 @@ export function ShareDialog({
 
 function ShareForm({ request, onClose }: { request: ShareRequest; onClose: () => void }) {
   const ws = useWorkspace();
-  const student = ws.studentById(request.studentId);
+  const student = request.studentId ? ws.studentById(request.studentId) : undefined;
   const [text, setText] = useState(request.text);
   const [copied, setCopied] = useState(false);
 
@@ -64,9 +66,12 @@ function ShareForm({ request, onClose }: { request: ShareRequest; onClose: () =>
   }
 
   const toStudent = request.to === "student";
-  const phone = toStudent ? null : student?.parentPhone;
-  const email = toStudent ? null : student?.parentEmail;
-  const hint = toStudent
+  const toGroup = request.to === "group";
+  const phone = toStudent || toGroup ? null : student?.parentPhone;
+  const email = toStudent || toGroup ? null : student?.parentEmail;
+  const hint = toGroup
+    ? "Send it once, to the group's chat in WhatsApp or to everyone by email."
+    : toStudent
     ? "Pick the student in WhatsApp or type their address. For a young student, send it to the parent to pass on."
     : !phone && !email
       ? "No phone or email is saved for this parent yet, so you'll pick the contact yourself."

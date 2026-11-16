@@ -7,18 +7,19 @@ import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageHeader, PageSkeleton, Panel } from "@/components/ui/layout";
 import { DateStamp, Stamped } from "@/components/ui/stamps";
-import { StudentAvatar, StudentDot } from "@/components/ui/student";
+import { GroupMark, StudentAvatar, StudentDot } from "@/components/ui/student";
 import { NewLessonButton, RemindButton } from "@/components/workspace/buttons";
 import { LessonMenu, LessonRow, QuickDoneButton, ToLogStamp } from "@/components/workspace/lesson-row";
 import { Workspace } from "@/components/workspace/workspace";
 import {
+  byGroupLesson,
   ledgersByStudent,
   lessonsBetween,
   lessonsToLog,
   nextLesson,
 } from "@/lib/data/queries";
 import { toLessonLite, workspaceData } from "@/lib/data/workspace";
-import { studentHref } from "@/lib/links";
+import { groupHref, studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { owedByParent } from "@/lib/owed";
 import { requireReadyTutor } from "@/lib/session";
@@ -41,24 +42,37 @@ async function loadToday() {
   const today = dayKey(now, tz);
   const weekEnd = dayBounds(addDays(today, 7), tz)[0];
 
+  // A group lesson is one row per student; here it shows once, for the whole group.
   const [data, next, toLog, coming, ledgers] = await Promise.all([
     workspaceData(tutor, now),
     nextLesson(tutor.userId, now),
-    lessonsToLog(tutor.userId, now),
-    lessonsBetween(tutor.userId, now, weekEnd),
+    lessonsToLog(tutor.userId, now).then((rows) => byGroupLesson(tutor.userId, rows)),
+    lessonsBetween(tutor.userId, now, weekEnd).then((rows) => byGroupLesson(tutor.userId, rows)),
     ledgersByStudent(tutor.userId),
   ]);
 
   const nowMs = now.getTime();
   const studentMeeting = new Map(data.students.map((s) => [s.id, s.meetingUrl]));
+  const groupMeeting = new Map(data.groups.map((g) => [g.id, g.meetingUrl]));
   const lite = (lesson: (typeof coming)[number]) =>
-    toLessonLite(lesson, tutor, now, studentMeeting.get(lesson.studentId));
+    toLessonLite(
+      lesson,
+      tutor,
+      now,
+      lesson.session
+        ? lesson.session.groupId
+          ? groupMeeting.get(lesson.session.groupId)
+          : null
+        : studentMeeting.get(lesson.studentId),
+    );
+  const sameLesson = (a: (typeof coming)[number], b: typeof next) =>
+    Boolean(b) && (a.id === b!.id || (a.session !== null && a.session.sessionId === b!.session?.sessionId));
 
   // One row per parent: brothers and sisters are billed, and reminded, together.
   const owed = owedByParent(data.students, ledgers);
   const owedTotal = owed.reduce((sum, group) => sum + group.balanceCents, 0);
 
-  const upcoming = coming.filter((l) => l.status === "scheduled" && l.id !== next?.id);
+  const upcoming = coming.filter((l) => l.status === "scheduled" && !sameLesson(l, next));
   const nextLite = next ? lite(next) : null;
   const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
   const joinNow = Boolean(
@@ -114,9 +128,15 @@ async function loadToday() {
                     <div className="min-w-0">
                       {/* The one lesson this panel is about: its name gets two lines before it is cut. */}
                       <p className="flex items-baseline gap-2 text-title font-bold">
-                        <StudentDot hue={next.studentHue} />
+                        {next.session ? (
+                          <GroupMark hue={next.studentHue} className="self-center" />
+                        ) : (
+                          <StudentDot hue={next.studentHue} />
+                        )}
                         <Link
-                          href={studentHref(next.studentId)}
+                          href={
+                            next.session?.groupId ? groupHref(next.session.groupId) : studentHref(next.studentId)
+                          }
                           dir="auto"
                           className="line-clamp-2 text-left hover:underline"
                         >
@@ -126,6 +146,7 @@ async function loadToday() {
                       <p className="mt-0.5 text-ink-2 tabular-nums">
                         {fmtDayRelative(dayKey(next.startsAt, tz), today)},{" "}
                         {fmtTimeRange(next.startsAt, next.minutes, tz)}
+                        {next.session ? ` · ${next.session.members.length} students` : null}
                         {countdown ? (
                           <span className="font-semibold text-upcoming"> · {countdown}</span>
                         ) : null}
@@ -211,7 +232,7 @@ async function loadToday() {
                         <ToLogStamp lessonId={lesson.id} parts={stampParts(lesson.startsAt, tz)} />
                         <div className="min-w-0 flex-1">
                           <p className="flex items-center gap-2 font-semibold">
-                            <StudentDot hue={lesson.studentHue} />
+                            {lesson.session ? <GroupMark hue={lesson.studentHue} /> : <StudentDot hue={lesson.studentHue} />}
                             <span dir="auto" className="truncate">
                               {lesson.studentName}
                             </span>
