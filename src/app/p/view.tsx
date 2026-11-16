@@ -260,7 +260,15 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                   <ul className="mt-1.5 flex flex-col gap-1">
                     {upcoming.slice(0, 3).map((lesson) => (
                       <li key={lesson.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                        <span className="font-semibold">{fmtDayLong(dayKey(lesson.startsAt, tz), today)}</span>
+                        <span className="font-semibold">
+                          {fmtDayLong(dayKey(lesson.startsAt, tz), today)}
+                          {lesson.groupName ? (
+                            <span className="font-normal text-ink-2">
+                              {" "}
+                              · Group: <span dir="auto">{lesson.groupName}</span>
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="text-ink-2 tabular-nums">
                           {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
                         </span>
@@ -320,6 +328,11 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                               <span className="font-semibold tabular-nums">
                                 {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
                               </span>
+                              {lesson.groupName ? (
+                                <span className="text-ink-2">
+                                  Group: <span dir="auto">{lesson.groupName}</span>
+                                </span>
+                              ) : null}
                               {tone !== "done" ? <StatusStamp tone={tone} /> : null}
                               {paid ? (
                                 <MoneyStamp

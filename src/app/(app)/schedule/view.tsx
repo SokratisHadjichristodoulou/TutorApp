@@ -9,7 +9,7 @@ import { PageHeader, PageSkeleton } from "@/components/ui/layout";
 import { NewLessonButton } from "@/components/workspace/buttons";
 import { LessonRow } from "@/components/workspace/lesson-row";
 import { Workspace } from "@/components/workspace/workspace";
-import { lessonsBetween } from "@/lib/data/queries";
+import { byGroupLesson, lessonsBetween } from "@/lib/data/queries";
 import { toLessonLite, workspaceData } from "@/lib/data/workspace";
 import { requireReadyTutor } from "@/lib/session";
 import {
@@ -76,12 +76,25 @@ async function loadSchedule(query: URLSearchParams) {
 
   const [data, rows] = await Promise.all([
     workspaceData(tutor, now),
-    lessonsBetween(tutor.userId, dayBounds(start, tz)[0], dayBounds(addDays(start, 7), tz)[0]),
+    // A group lesson is one row per student; the diary shows it once, for the whole group.
+    lessonsBetween(tutor.userId, dayBounds(start, tz)[0], dayBounds(addDays(start, 7), tz)[0]).then((found) =>
+      byGroupLesson(tutor.userId, found),
+    ),
   ]);
 
   const studentMeeting = new Map(data.students.map((s) => [s.id, s.meetingUrl]));
+  const groupMeeting = new Map(data.groups.map((g) => [g.id, g.meetingUrl]));
   const lessons = rows.map((row) => ({
-    ...toLessonLite(row, tutor, now, studentMeeting.get(row.studentId)),
+    ...toLessonLite(
+      row,
+      tutor,
+      now,
+      row.session
+        ? row.session.groupId
+          ? groupMeeting.get(row.session.groupId)
+          : null
+        : studentMeeting.get(row.studentId),
+    ),
     startMin: minutesOfDay(row.startsAt, tz),
   }));
 

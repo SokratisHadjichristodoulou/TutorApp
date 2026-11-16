@@ -38,6 +38,11 @@ const tutorId = tutor.user_id;
 const files = must(await admin.from("materials").select("storage_key").eq("tutor_id", tutorId).not("storage_key", "is", null));
 if (files.length) await admin.storage.from("materials").remove(files.map((f) => f.storage_key));
 must(await admin.from("students").delete().eq("tutor_id", tutorId).select("id"));
+// Groups came later than the rest: a database without them yet has nothing to remove.
+{
+  const { error } = await admin.from("groups").delete().eq("tutor_id", tutorId);
+  if (error && !/groups/.test(error.message)) throw new Error(error.message);
+}
 must(await admin.from("parents").delete().eq("tutor_id", tutorId).select("id"));
 if (command === "remove") {
   console.log("removed the sample data");

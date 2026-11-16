@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
+import { ChevronLeft, ExternalLink, Mail, MessageCircle, Phone, Users } from "lucide-react";
 import Link from "@/components/link";
 import { Loaded } from "@/components/shell/loaded";
 import { MaterialsPanel, type MaterialItem } from "@/components/students/materials";
@@ -24,6 +24,7 @@ import { LessonRow } from "@/components/workspace/lesson-row";
 import { PaidUpStamp, Workspace } from "@/components/workspace/workspace";
 import {
   getStudent,
+  groupIndex,
   listParents,
   listStudents,
   studentLessons,
@@ -33,6 +34,7 @@ import {
 import { statementLines } from "@/lib/data/statement";
 import { parentOptions, toLessonLite, toStudentLites, workspaceData } from "@/lib/data/workspace";
 import { buildLedger } from "@/lib/ledger";
+import { groupHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
 import { firstName, whatsappUrl } from "@/lib/share";
@@ -52,7 +54,7 @@ async function loadStudent(query: URLSearchParams) {
   const now = new Date();
   const tz = tutor.timezone;
   const today = dayKey(now, tz);
-  const [data, lessonRows, materialRows, txRows, everyone, parents, origin] = await Promise.all([
+  const [data, lessonRows, materialRows, txRows, everyone, parents, origin, groupNames] = await Promise.all([
     workspaceData(tutor, now),
     studentLessons(tutor.userId, student.id),
     studentMaterials(tutor.userId, student.id),
@@ -60,7 +62,10 @@ async function loadStudent(query: URLSearchParams) {
     listStudents(tutor.userId, true),
     listParents(tutor.userId),
     appOrigin(),
+    groupIndex(tutor.userId),
   ]);
+  const groups = data.groups.filter((g) => g.memberIds.includes(student.id));
+  const groupMeeting = new Map(data.groups.map((g) => [g.id, g.meetingUrl]));
 
   // An archived student is not in the active list, but their page must still work.
   const active = everyone.filter((s) => !s.archivedAt || s.id === student.id);
@@ -70,8 +75,15 @@ async function loadStudent(query: URLSearchParams) {
     : { ...data, students: [...data.students, lite] };
 
   const ledger = buildLedger(lessonRows, txRows);
+  // A group lesson shows here as this student's own row, labelled with the group.
   const lessons = lessonRows.map((row) =>
-    toLessonLite({ ...row, studentName: student.name, studentHue: student.hue }, tutor, now, lite.meetingUrl),
+    toLessonLite(
+      { ...row, studentName: student.name, studentHue: student.hue },
+      tutor,
+      now,
+      row.groupSessionId ? (row.groupId ? groupMeeting.get(row.groupId) : null) : lite.meetingUrl,
+      groupNames,
+    ),
   );
   const upcoming = lessons.filter((l) => l.status === "scheduled" && !l.ended).reverse();
   const past = lessons.filter((l) => !(l.status === "scheduled" && !l.ended));
@@ -145,6 +157,16 @@ async function loadStudent(query: URLSearchParams) {
             </h1>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
               {student.subject ? <span dir="auto">{student.subject}</span> : null}
+              {groups.map((g) => (
+                <Link
+                  key={g.id}
+                  href={groupHref(g.id)}
+                  className="inline-flex items-center gap-1 rounded-control hover:text-ink hover:underline"
+                >
+                  <Users className="size-4" aria-hidden="true" />
+                  <span dir="auto">{g.name}</span>
+                </Link>
+              ))}
               {student.archivedAt ? <Stamped tone="quiet">Archived</Stamped> : null}
               {balance > 0 ? (
                 <Stamped tone="due">Due {formatMoney(balance, tutor.currency)}</Stamped>

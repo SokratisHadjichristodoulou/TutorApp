@@ -10,6 +10,11 @@ import { isToken } from "@/lib/tokens";
 
 type Row = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === "string" ? value : null);
+/** The name of the group a lesson was given to, from the lesson's `groups(name)`. */
+const groupName = (row: Row) => {
+  const group = row.groups;
+  return group && typeof group === "object" ? text((group as Row).name) : null;
+};
 
 async function read(path: string): Promise<Record<string, Row[]> & { student?: Row } | null> {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
@@ -30,7 +35,7 @@ export type StudentPage = {
     Material,
     "id" | "kind" | "title" | "url" | "body" | "fileName" | "mimeType" | "sizeBytes" | "fromFamily" | "createdAt"
   >[];
-  nextLesson: Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> | null;
+  nextLesson: (Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> & { groupName: string | null }) | null;
   homeworkLesson: Pick<Lesson, "id" | "startsAt" | "homework"> | null;
 };
 
@@ -72,6 +77,7 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
           startsAt: new Date(String(next.starts_at)),
           minutes: Number(next.minutes),
           meetingUrl: text(next.meeting_url),
+          groupName: groupName(next),
         }
       : null,
     homeworkLesson: homework
@@ -83,7 +89,10 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
 export type ParentLesson = Pick<
   Lesson,
   "id" | "studentId" | "startsAt" | "minutes" | "status" | "topic" | "summary" | "homework" | "priceCents" | "charged"
->;
+> & {
+  /** Set for a lesson given to a group: its name. */
+  groupName: string | null;
+};
 
 export type ParentPage = {
   tutor: Pick<Tutor, "name" | "email" | "phone" | "timezone" | "currency" | "paymentNote">;
@@ -112,6 +121,7 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
     homework: text(l.homework),
     priceCents: Number(l.price_cents),
     charged: l.charged === true,
+    groupName: groupName(l),
   }));
   const transactions: Transaction[] = page.transactions.map((t) => ({
     id: String(t.id),

@@ -12,12 +12,13 @@ import {
 } from "react";
 import { Stamped, type StampLanding } from "@/components/ui/stamps";
 import { LessonFormDialog } from "./lesson-form";
+import { LogGroupLessonDialog } from "./log-group-lesson";
 import { LogLessonDialog } from "./log-lesson";
 import { PaymentDialog } from "./payment-form";
 import { ShareDialog, type ShareRequest } from "./share-dialog";
-import type { LessonLite, StudentLite, WorkspaceData } from "./types";
+import type { GroupLite, LessonLite, StudentLite, WorkspaceData } from "./types";
 
-export type NewLessonPrefill = { studentId?: string; day?: string; time?: string };
+export type NewLessonPrefill = { studentId?: string; groupId?: string; day?: string; time?: string };
 export type PaymentPrefill = {
   studentId?: string;
   kind?: "payment" | "charge";
@@ -26,6 +27,7 @@ export type PaymentPrefill = {
 
 type WorkspaceContext = WorkspaceData & {
   studentById: (id: string) => StudentLite | undefined;
+  groupById: (id: string) => GroupLite | undefined;
   newLesson: (prefill?: NewLessonPrefill) => void;
   editLesson: (lesson: LessonLite) => void;
   logLesson: (lesson: LessonLite, outcome?: "completed" | "missed" | "cancelled") => void;
@@ -93,9 +95,11 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
 
   const value = useMemo<WorkspaceContext>(() => {
     const byId = new Map(data.students.map((s) => [s.id, s]));
+    const groupsById = new Map(data.groups.map((g) => [g.id, g]));
     return {
       ...data,
       studentById: (id) => byId.get(id),
+      groupById: (id) => groupsById.get(id),
       newLesson: (prefill = {}) => show({ type: "new", prefill }),
       editLesson: (lesson) => show({ type: "edit", lesson }),
       logLesson: (lesson, outcome) => show({ type: "log", lesson, outcome }),
@@ -113,6 +117,9 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
   }, [data, show, landed, stamping, markLanded, stampNow]);
 
   const current = open ?? last;
+  // A group lesson shown for the whole group is logged for everyone in one go.
+  const logging = current?.type === "log" ? current : null;
+  const groupLog = Boolean(logging?.lesson.members);
 
   return (
     <Context value={value}>
@@ -124,10 +131,16 @@ export function Workspace({ data, children }: { data: WorkspaceData; children: R
         instance={current?.type === "edit" ? current.lesson.id : current?.type === "new" ? JSON.stringify(current.prefill) : ""}
       />
       <LogLessonDialog
-        open={open?.type === "log"}
+        open={open?.type === "log" && !groupLog}
         onClose={close}
-        lesson={current?.type === "log" ? current.lesson : null}
-        outcome={current?.type === "log" ? current.outcome : undefined}
+        lesson={logging && !groupLog ? logging.lesson : null}
+        outcome={logging && !groupLog ? logging.outcome : undefined}
+      />
+      <LogGroupLessonDialog
+        open={open?.type === "log" && groupLog}
+        onClose={close}
+        lesson={logging && groupLog ? logging.lesson : null}
+        outcome={logging && groupLog && logging.outcome !== "missed" ? logging.outcome : undefined}
       />
       <PaymentDialog
         open={open?.type === "payment"}

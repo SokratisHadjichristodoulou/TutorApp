@@ -24,6 +24,32 @@ export type StudentLite = {
   siblingNames: string[];
 };
 
+/** A group as the browser needs it to schedule its lessons. */
+export type GroupLite = {
+  id: string;
+  name: string;
+  hue: number;
+  subject: string | null;
+  /** What each student pays for one lesson. */
+  priceCents: number;
+  /** The group's own length, or the tutor's default. */
+  lessonMinutes: number;
+  /** The group's own link, or the tutor's default. */
+  meetingUrl: string | null;
+  /** Active students only, by name. */
+  memberIds: string[];
+};
+
+/** One student's part in a group lesson. */
+export type GroupMemberLite = {
+  lessonId: string;
+  studentId: string;
+  name: string;
+  hue: number;
+  status: LessonStatus;
+  charged: boolean;
+};
+
 export type LessonLite = {
   id: string;
   studentId: string;
@@ -45,6 +71,13 @@ export type LessonLite = {
   charged: boolean;
   meetingUrl: string | null;
   inSeries: boolean;
+  /** Part of a group lesson. Its time, topic and link are the whole group's. */
+  group: { id: string | null; name: string; sessionId: string } | null;
+  /**
+   * Set when this row stands for the whole group lesson (Today, Schedule, the group's page): each
+   * student's own row. Null on a student's page, where a group lesson is that student's row.
+   */
+  members: GroupMemberLite[] | null;
   /** The lesson's end time has passed. */
   ended: boolean;
   /** "Thu 12 Nov", for messages. */
@@ -61,4 +94,5 @@ export type WorkspaceData = {
   nextSlot: string;
   paymentNote: string | null;
   students: StudentLite[];
+  groups: GroupLite[];
 };

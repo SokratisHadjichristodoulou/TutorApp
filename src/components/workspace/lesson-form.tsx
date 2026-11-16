@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Dialog, DialogActions, FormError } from "@/components/ui/dialog";
 import { Field, Input, Segmented, Select } from "@/components/ui/field";
+import { createGroupLessons } from "@/lib/actions/groups";
 import { createLessons, updateLesson } from "@/lib/actions/lessons";
 import { lessonPrice, moneyInput } from "@/lib/money";
 import { fmtMinutes } from "@/lib/time";
@@ -39,8 +40,14 @@ export function LessonFormDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => !next && onClose()}
-      title={editing ? "Change lesson" : "New lesson"}
-      description={editing ? `With ${editing.studentName}` : undefined}
+      title={editing ? (editing.group ? "Change group lesson" : "Change lesson") : "New lesson"}
+      description={
+        editing
+          ? editing.group
+            ? `${editing.group.name}. Changes apply to every student in it.`
+            : `With ${editing.studentName}`
+          : undefined
+      }
     >
       {/* Re-mount per lesson so the form always starts from the right values. */}
       <LessonForm key={instance} mode={mode} onClose={onClose} />
@@ -56,13 +63,28 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const firstStudent = prefill.studentId ?? ws.students[0]?.id ?? "";
   const [studentId, setStudentId] = useState(editing?.studentId ?? firstStudent);
   const student = ws.studentById(studentId);
+  // A new lesson is for one student or for a whole group.
+  const [forWhom, setForWhom] = useState<"student" | "group">(
+    prefill.groupId && ws.groupById(prefill.groupId) ? "group" : "student",
+  );
+  const [groupId, setGroupId] = useState(prefill.groupId ?? ws.groups[0]?.id ?? "");
+  const group = ws.groupById(groupId);
+  const asGroup = editing ? Boolean(editing.group) : forWhom === "group";
 
-  const [minutes, setMinutes] = useState(editing?.minutes ?? student?.lessonMinutes ?? 60);
+  const [minutes, setMinutes] = useState(
+    editing?.minutes ?? (forWhom === "group" ? group?.lessonMinutes : student?.lessonMinutes) ?? 60,
+  );
   const [price, setPrice] = useState(
-    editing ? moneyInput(editing.priceCents) : moneyInput(lessonPrice(student?.rateCents ?? 0, minutes)),
+    editing
+      ? moneyInput(editing.priceCents)
+      : forWhom === "group"
+        ? moneyInput(group?.priceCents ?? 0)
+        : moneyInput(lessonPrice(student?.rateCents ?? 0, minutes)),
   );
   const [priceTouched, setPriceTouched] = useState(Boolean(editing));
-  const [meetingUrl, setMeetingUrl] = useState(editing?.meetingUrl ?? student?.meetingUrl ?? "");
+  const [meetingUrl, setMeetingUrl] = useState(
+    editing?.meetingUrl ?? (forWhom === "group" ? group?.meetingUrl : student?.meetingUrl) ?? "",
+  );
   const [linkTouched, setLinkTouched] = useState(Boolean(editing));
   const [scope, setScope] = useState<"one" | "following">("one");
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +96,25 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
     if (!next || editing) return;
     if (!priceTouched) setPrice(moneyInput(lessonPrice(next.rateCents, nextMinutes)));
     if (!linkTouched) setMeetingUrl(next.meetingUrl ?? "");
+  }
+
+  // A group has one price per lesson, whatever its length: each student pays it.
+  function applyGroupDefaults(nextGroupId: string) {
+    const next = ws.groupById(nextGroupId);
+    if (!next || editing) return;
+    setMinutes(next.lessonMinutes);
+    if (!priceTouched) setPrice(moneyInput(next.priceCents));
+    if (!linkTouched) setMeetingUrl(next.meetingUrl ?? "");
+  }
+
+  function choose(next: "student" | "group") {
+    setForWhom(next);
+    if (next === "group") applyGroupDefaults(groupId);
+    else {
+      const nextMinutes = student?.lessonMinutes ?? minutes;
+      setMinutes(nextMinutes);
+      applyDefaults(studentId, nextMinutes);
+    }
   }
 
   if (!editing && ws.students.length === 0) {
@@ -97,6 +138,13 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         const result = await updateLesson(editing.id, form);
         if (!result.ok) return setError(result.error);
         toast.success(scope === "following" ? "This and the following lessons changed" : "Lesson changed");
+      } else if (forWhom === "group") {
+        const result = await createGroupLessons(form);
+        if (!result.ok) return setError(result.error);
+        const { created, students, overlaps } = result.data;
+        const message = `${created === 1 ? "Group lesson added" : `${created} group lessons added`} for ${students} ${students === 1 ? "student" : "students"}`;
+        if (overlaps > 0) toast.warning(`${message}. It overlaps another lesson.`);
+        else toast.success(message);
       } else {
         const result = await createLessons(form);
         if (!result.ok) return setError(result.error);
@@ -115,7 +163,55 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <FormError message={error} />
 
-      {editing ? null : (
+      {editing || ws.groups.length === 0 ? null : (
+        <Segmented
+          name="forWhom"
+          label="Who the lesson is for"
+          value={forWhom}
+          onChange={choose}
+          options={[
+            { value: "student", label: "One student" },
+            { value: "group", label: "A group" },
+          ]}
+        />
+      )}
+
+      {!editing && forWhom === "group" ? (
+        <Field
+          label="Group"
+          htmlFor="lesson-group"
+          hint={
+            group
+              ? group.memberIds.length === 0
+                ? "This group has no students yet."
+                : `Adds the lesson for ${group.memberIds.length} ${group.memberIds.length === 1 ? "student" : "students"}: ${group.memberIds
+                    .map((id) => ws.studentById(id)?.name)
+                    .filter(Boolean)
+                    .join(", ")}.`
+              : undefined
+          }
+        >
+          <Select
+            id="lesson-group"
+            name="groupId"
+            value={groupId}
+            onChange={(event) => {
+              setGroupId(event.target.value);
+              applyGroupDefaults(event.target.value);
+            }}
+            required
+          >
+            {ws.groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+                {g.subject ? ` · ${g.subject}` : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
+
+      {editing || forWhom === "group" ? null : (
         <Field label="Student" htmlFor="lesson-student">
           <Select
             id="lesson-student"
@@ -171,7 +267,7 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
             onChange={(event) => {
               const nextMinutes = Number(event.target.value);
               setMinutes(nextMinutes);
-              applyDefaults(studentId, nextMinutes);
+              if (!asGroup) applyDefaults(studentId, nextMinutes);
             }}
           >
             {lengthOptions.map((value) => (
@@ -181,7 +277,7 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
             ))}
           </Select>
         </Field>
-        <Field label={`Price (${ws.currency})`} htmlFor="lesson-price">
+        <Field label={asGroup ? `Price per student (${ws.currency})` : `Price (${ws.currency})`} htmlFor="lesson-price">
           <Input
             id="lesson-price"
             name="price"
@@ -223,7 +319,11 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         label="Meeting link"
         htmlFor="lesson-link"
         optional
-        hint="Your Zoom, Meet or Teams link. It becomes the Join button for you and the student."
+        hint={
+          asGroup
+            ? "Your Zoom, Meet or Teams link. It becomes the Join button on every student's page in the group."
+            : "Your Zoom, Meet or Teams link. It becomes the Join button for you and the student."
+        }
       >
         <Input
           id="lesson-link"
@@ -260,7 +360,7 @@ function LessonForm({ mode, onClose }: { mode: Mode; onClose: () => void }) {
           Cancel
         </Button>
         <Button type="submit" loading={pending}>
-          {editing ? "Save changes" : "Add lesson"}
+          {editing ? "Save changes" : forWhom === "group" ? "Add group lesson" : "Add lesson"}
         </Button>
       </DialogActions>
     </form>
