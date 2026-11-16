@@ -656,6 +656,9 @@ await step("groups: materials shared with the group reach every student in it", 
   const tomasPage = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(0).getAttribute("href");
   await spage.goto(tomasPage);
   await spage.getByRole("region", { name: "Your group" }).getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
+  // The next steps start on the group's page.
+  await page.goto(groupUrl);
+  await page.getByRole("heading", { name: GROUP }).waitFor({ timeout: 15000 });
   return "on Mila's and Tomás's pages";
 });
 
