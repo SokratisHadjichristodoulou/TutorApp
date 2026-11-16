@@ -10,6 +10,7 @@ import {
   Send,
   Trash2,
   User,
+  Users,
   Video,
 } from "lucide-react";
 import Link from "@/components/link";
@@ -19,12 +20,13 @@ import { Button, IconButton, buttonClass } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuLink, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { DateStamp, MoneyStamp, StatusStamp, lessonTone } from "@/components/ui/stamps";
-import { StudentDot } from "@/components/ui/student";
+import { GroupMark, StudentDot } from "@/components/ui/student";
+import { deleteGroupLesson, markGroupLessonDone, reopenGroupLesson } from "@/lib/actions/groups";
 import { deleteLesson, markLessonDone, reopenLesson } from "@/lib/actions/lessons";
 import type { ChargeState } from "@/lib/ledger";
-import { studentHref } from "@/lib/links";
+import { groupHref, studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
-import { firstName, lessonMessage } from "@/lib/share";
+import { firstName, groupLessonMessage, groupSummaryMessage, lessonMessage } from "@/lib/share";
 import type { Stamp } from "@/lib/time";
 import type { LessonLite } from "./types";
 import { useWorkspace } from "./workspace";
@@ -52,11 +54,14 @@ function isJoinable(lesson: LessonLite, nowMs: number) {
 export function LessonRow({
   lesson,
   showStudent = true,
+  onGroupPage = false,
   money,
   nowMs,
 }: {
   lesson: LessonLite;
   showStudent?: boolean;
+  /** Shown on the group's own page, so the menu does not offer to open it. */
+  onGroupPage?: boolean;
   /** Paid, part paid or due, when this lesson counts towards the balance. */
   money?: ChargeState | null;
   /** Server time when the page rendered, so the first paint matches. */
@@ -70,6 +75,9 @@ export function LessonRow({
     lesson.status === "scheduled"
       ? lesson.topic
       : (lesson.summary ?? lesson.topic);
+  const wholeGroup = lesson.members !== null;
+  // On a student's page a group lesson is their own row: say which group it belongs to.
+  const groupNote = lesson.group && !wholeGroup ? lesson.group.name : null;
 
   return (
     <li
@@ -93,7 +101,7 @@ export function LessonRow({
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           {showStudent ? (
             <span className="flex min-w-0 items-center gap-2">
-              <StudentDot hue={lesson.studentHue} />
+              {wholeGroup ? <GroupMark hue={lesson.studentHue} /> : <StudentDot hue={lesson.studentHue} />}
               <span dir="auto" className={clsx("truncate font-semibold", tone === "void" && "line-through")}>
                 {lesson.studentName}
               </span>
@@ -108,6 +116,19 @@ export function LessonRow({
           >
             {lesson.time} – {lesson.endTime}
           </span>
+          {wholeGroup ? (
+            <span className="whitespace-nowrap text-ink-2 tabular-nums">
+              · {lesson.members!.length} {lesson.members!.length === 1 ? "student" : "students"}
+            </span>
+          ) : groupNote ? (
+            <span className="flex min-w-0 items-center gap-1 text-ink-2">
+              <Users className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="sr-only">Group: </span>
+              <span dir="auto" className="truncate">
+                {groupNote}
+              </span>
+            </span>
+          ) : null}
         </span>
         {/* Two lines at most: a 4,000-character summary must not turn one row into a page.
             No `block` here: it would undo the clamp's own display value, and nothing would clamp. */}
@@ -153,22 +174,35 @@ export function LessonRow({
             Log
           </Button>
         ) : null}
-        <LessonMenu lesson={lesson} showStudent={showStudent} />
+        <LessonMenu lesson={lesson} showStudent={showStudent} onGroupPage={onGroupPage} />
       </div>
     </li>
   );
 }
 
-export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showStudent?: boolean }) {
+export function LessonMenu({
+  lesson,
+  showStudent,
+  onGroupPage = false,
+}: {
+  lesson: LessonLite;
+  showStudent?: boolean;
+  onGroupPage?: boolean;
+}) {
   const ws = useWorkspace();
   const [confirming, setConfirming] = useState(false);
   const [pending, startTransition] = useTransition();
   const student = ws.studentById(lesson.studentId);
   const logged = lesson.status !== "scheduled";
+  // Shown for the whole group (Today, Schedule, the group's page): every action is for everyone.
+  const wholeGroup = lesson.members !== null && lesson.group !== null;
+  const groupId = lesson.group?.id ?? null;
 
   function remove(scope: "one" | "following") {
     startTransition(async () => {
-      const result = await deleteLesson(lesson.id, scope);
+      const result = wholeGroup
+        ? await deleteGroupLesson(lesson.group!.sessionId, scope)
+        : await deleteLesson(lesson.id, scope);
       if (!result.ok) {
         toast.error(result.error);
         return;
@@ -176,6 +210,38 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
       setConfirming(false);
       toast.success(result.data.deleted === 1 ? "Lesson deleted" : `${result.data.deleted} lessons deleted`);
     });
+  }
+
+  function messageGroup() {
+    if (!lesson.group) return;
+    ws.share(
+      logged
+        ? {
+            title: "Send the lesson summary",
+            subject: `${lesson.group.name} on ${lesson.dateLabel}`,
+            to: "group",
+            text: groupSummaryMessage({
+              groupName: lesson.group.name,
+              tutorName: ws.tutorName,
+              dateLabel: lesson.dateLabel,
+              summary: lesson.summary,
+              homework: lesson.homework,
+            }),
+          }
+        : {
+            title: "Send the lesson link",
+            subject: `${lesson.group.name} on ${lesson.dateLabel}`,
+            to: "group",
+            text: groupLessonMessage({
+              groupName: lesson.group.name,
+              tutorName: ws.tutorName,
+              dateLabel: lesson.dateLabel,
+              time: lesson.time,
+              topic: lesson.topic,
+              meetingUrl: lesson.meetingUrl,
+            }),
+          },
+    );
   }
 
   return (
@@ -195,7 +261,12 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
                 <ClipboardCheck aria-hidden="true" />
                 Edit the record
               </MenuItem>
-              {student && lesson.status === "completed" ? (
+              {wholeGroup && lesson.status === "completed" ? (
+                <MenuItem onClick={messageGroup}>
+                  <Send aria-hidden="true" />
+                  Message the group
+                </MenuItem>
+              ) : !wholeGroup && student && lesson.status === "completed" ? (
                 <MenuItem
                   onClick={() =>
                     ws.share({
@@ -221,7 +292,9 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
               <MenuItem
                 onClick={() =>
                   startTransition(async () => {
-                    const result = await reopenLesson(lesson.id);
+                    const result = wholeGroup
+                      ? await reopenGroupLesson(lesson.group!.sessionId)
+                      : await reopenLesson(lesson.id);
                     if (result.ok) toast.success("Lesson put back to scheduled");
                     else toast.error(result.error);
                   })
@@ -247,13 +320,27 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
                   Open meeting link
                 </MenuLink>
               ) : null}
+              {wholeGroup ? (
+                <MenuItem onClick={messageGroup}>
+                  <Send aria-hidden="true" />
+                  Send the link to the group
+                </MenuItem>
+              ) : null}
               <MenuItem onClick={() => ws.logLesson(lesson, "cancelled")}>
                 <CircleSlash aria-hidden="true" />
-                Cancel lesson
+                {wholeGroup ? "Cancel for everyone" : "Cancel lesson"}
               </MenuItem>
             </>
           )}
-          {showStudent ? (
+          {groupId && !onGroupPage ? (
+            <MenuLink render={<Link href={groupHref(groupId)} />}>
+              <Users aria-hidden="true" />
+              <span>
+                Open the <bdi>{lesson.group!.name}</bdi> group
+              </span>
+            </MenuLink>
+          ) : null}
+          {showStudent && !wholeGroup ? (
             <MenuLink render={<Link href={studentHref(lesson.studentId)} />}>
               <User aria-hidden="true" />
               <span>
@@ -264,7 +351,7 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
           <MenuSeparator />
           <MenuItem danger onClick={() => setConfirming(true)}>
             <Trash2 aria-hidden="true" />
-            Delete
+            {lesson.group && !wholeGroup ? `Take ${firstName(lesson.studentName)} out of it` : "Delete"}
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -272,8 +359,18 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title="Delete this lesson?"
-        confirmLabel={lesson.inSeries ? "Delete only this one" : "Delete lesson"}
+        title={
+          lesson.group && !wholeGroup
+            ? `Take ${firstName(lesson.studentName)} out of this group lesson?`
+            : wholeGroup
+              ? "Delete this group lesson?"
+              : "Delete this lesson?"
+        }
+        confirmLabel={
+          lesson.group && !wholeGroup
+            ? lesson.inSeries ? "Only this one" : "Take out"
+            : lesson.inSeries ? "Delete only this one" : "Delete lesson"
+        }
         onConfirm={() => remove("one")}
         pending={pending}
         secondary={
@@ -284,9 +381,15 @@ export function LessonMenu({ lesson, showStudent }: { lesson: LessonLite; showSt
       >
         <p>
           {lesson.studentName}, {lesson.dateLabel} at {lesson.time}.{" "}
-          {logged
-            ? "Its notes and any charge are removed with it, and the parent will no longer see it."
-            : "To keep it on the record as cancelled, use Cancel lesson instead."}
+          {lesson.group && !wholeGroup
+            ? "The rest of the group keep it. Its notes and any charge for this student are removed."
+            : wholeGroup
+              ? logged
+                ? "It is removed for every student in it, with its notes and charges, and the parents will no longer see it."
+                : "It is removed for every student in it. To keep it on the record as cancelled, use Cancel for everyone instead."
+              : logged
+                ? "Its notes and any charge are removed with it, and the parent will no longer see it."
+                : "To keep it on the record as cancelled, use Cancel lesson instead."}
         </p>
       </ConfirmDialog>
     </>
@@ -312,13 +415,25 @@ export function QuickDoneButton({ lesson }: { lesson: LessonLite }) {
         startTransition(async () => {
           // The press is answered by the stamp itself. If saving fails it goes back to "to log".
           ws.stampNow(lesson.id);
-          const result = await markLessonDone(lesson.id);
+          const result =
+            lesson.members && lesson.group
+              ? await markGroupLessonDone(lesson.group.sessionId)
+              : await markLessonDone(lesson.id);
           if (!result.ok) {
             toast.error(result.error);
             return;
           }
-          toast.success("Marked as done", {
-            action: { label: "Add notes", onClick: () => ws.logLesson({ ...lesson, status: "completed", charged: true }) },
+          toast.success(lesson.members ? "Marked as done for everyone" : "Marked as done", {
+            action: {
+              label: "Add notes",
+              onClick: () =>
+                ws.logLesson({
+                  ...lesson,
+                  status: "completed",
+                  charged: true,
+                  members: lesson.members?.map((m) => ({ ...m, status: "completed", charged: true })) ?? null,
+                }),
+            },
           });
         })
       }

@@ -4,6 +4,7 @@
  * are converted here, in one place.
  */
 import type {
+  GroupRow,
   LessonRow,
   LessonStatus,
   MaterialKind,
@@ -87,8 +88,25 @@ export type Lesson = {
   meetingUrl: string | null;
   /** Lessons created together as a weekly series share this id. */
   seriesId: string | null;
+  /** The group this lesson was taught to. Null for a one-to-one lesson, or once the group is deleted. */
+  groupId: string | null;
+  /** Shared by the rows of one group lesson, one row per student. */
+  groupSessionId: string | null;
   createdAt: Date;
   updatedAt: Date;
+};
+
+/** Several students taught together. Each student pays `priceCents` for each lesson. */
+export type Group = {
+  id: string;
+  tutorId: string;
+  name: string;
+  subject: string | null;
+  hue: number;
+  priceCents: number;
+  lessonMinutes: number | null;
+  meetingUrl: string | null;
+  createdAt: Date;
 };
 
 export type Material = {
@@ -183,8 +201,22 @@ export const toLesson = (r: LessonRow): Lesson => ({
   charged: r.charged,
   meetingUrl: r.meeting_url,
   seriesId: r.series_id,
+  groupId: r.group_id ?? null,
+  groupSessionId: r.group_session_id ?? null,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
+});
+
+export const toGroup = (r: GroupRow): Group => ({
+  id: r.id,
+  tutorId: r.tutor_id,
+  name: r.name,
+  subject: r.subject,
+  hue: r.hue,
+  priceCents: r.price_cents,
+  lessonMinutes: r.lesson_minutes,
+  meetingUrl: r.meeting_url,
+  createdAt: new Date(r.created_at),
 });
 
 export const toMaterial = (r: MaterialRow): Material => ({
