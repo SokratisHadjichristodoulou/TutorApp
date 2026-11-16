@@ -1,8 +1,9 @@
-import type { LessonLite, StudentLite, WorkspaceData } from "@/components/workspace/types";
+import type { GroupLite, LessonLite, StudentLite, WorkspaceData } from "@/components/workspace/types";
 import type { Lesson, Parent, Student, Tutor } from "@/lib/db/schema";
+import type { Session } from "@/lib/groups";
 import { dayKey, fmtDayShort, minutesOfDay, timeKey } from "@/lib/time";
 import { appOrigin } from "@/lib/urls";
-import { listParents, listStudents } from "./queries";
+import { listGroups, listParents, listStudents, type GroupWithMembers } from "./queries";
 
 export function toStudentLite(
   student: Student,
@@ -64,14 +65,31 @@ export function parentOptions(parents: Parent[], students: Student[]) {
     .sort((a, b) => (a.name ?? a.studentNames[0] ?? "").localeCompare(b.name ?? b.studentNames[0] ?? ""));
 }
 
+export function toGroupLite(group: GroupWithMembers, tutor: Tutor, active: Student[]): GroupLite {
+  const members = active.filter((s) => group.memberIds.includes(s.id));
+  return {
+    id: group.id,
+    name: group.name,
+    hue: group.hue,
+    subject: group.subject,
+    priceCents: group.priceCents,
+    lessonMinutes: group.lessonMinutes ?? tutor.lessonMinutes,
+    meetingUrl: group.meetingUrl ?? tutor.meetingUrl,
+    memberIds: members.map((s) => s.id),
+  };
+}
+
 export function toLessonLite(
-  lesson: Lesson & { studentName: string; studentHue: number },
+  lesson: Lesson & { studentName: string; studentHue: number; session?: Session | null },
   tutor: Tutor,
   now: Date,
   fallbackMeetingUrl?: string | null,
+  /** Group names by id, to label a group lesson shown as one student's row. */
+  groupNames?: Map<string, { name: string }>,
 ): LessonLite {
   const end = new Date(lesson.startsAt.getTime() + lesson.minutes * 60_000);
   const day = dayKey(lesson.startsAt, tutor.timezone);
+  const session = lesson.session ?? null;
   return {
     id: lesson.id,
     studentId: lesson.studentId,
@@ -91,6 +109,16 @@ export function toLessonLite(
     charged: lesson.charged,
     meetingUrl: lesson.meetingUrl ?? fallbackMeetingUrl ?? null,
     inSeries: lesson.seriesId !== null,
+    group: session
+      ? { id: session.groupId, name: session.name, sessionId: session.sessionId }
+      : lesson.groupSessionId
+        ? {
+            id: lesson.groupId,
+            name: (lesson.groupId && groupNames?.get(lesson.groupId)?.name) || "Group lesson",
+            sessionId: lesson.groupSessionId,
+          }
+        : null,
+    members: session ? session.members : null,
     ended: end.getTime() <= now.getTime(),
     dateLabel: fmtDayShort(day, dayKey(now, tutor.timezone)),
   };
@@ -98,9 +126,10 @@ export function toLessonLite(
 
 /** Everything the dialogs (new lesson, log, payment, share) need on any tutor page. */
 export async function workspaceData(tutor: Tutor, now: Date): Promise<WorkspaceData> {
-  const [students, parents, origin] = await Promise.all([
+  const [students, parents, groups, origin] = await Promise.all([
     listStudents(tutor.userId),
     listParents(tutor.userId),
+    listGroups(tutor.userId),
     appOrigin(),
   ]);
   const minutes = minutesOfDay(now, tutor.timezone);
@@ -113,5 +142,6 @@ export async function workspaceData(tutor: Tutor, now: Date): Promise<WorkspaceD
     nextSlot: `${String(Math.floor(slot / 60)).padStart(2, "0")}:${String(slot % 60).padStart(2, "0")}`,
     paymentNote: tutor.paymentNote,
     students: toStudentLites(students, parents, tutor, origin),
+    groups: groups.map((g) => toGroupLite(g, tutor, students)),
   };
 }

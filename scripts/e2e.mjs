@@ -568,7 +568,7 @@ await step("neither can reach tutor pages, tutor data or tutor files", async () 
   const shell = await (await studentSide.request.get(`${base}/students`)).text();
   if (shell.includes("Alex Jansen")) throw new Error("a student's name is in the static page");
   // The database refuses a browser without a session, whatever it asks for.
-  for (const table of ["students", "lessons", "transactions", "materials", "parents", "tutors"]) {
+  for (const table of ["students", "lessons", "transactions", "materials", "parents", "tutors", "groups", "group_members"]) {
     const rows = await parentSide.request.get(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${table}?select=*&limit=1`, {
       headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
     });
@@ -582,6 +582,177 @@ await step("neither can reach tutor pages, tutor data or tutor files", async () 
   const upload = await parentSide.request.post(`${base}/api/uploads`, { data: { studentId: studentUrl.split("id=")[1], fileName: "x.pdf", size: 10, contentType: "application/pdf" } });
   if (upload.status() !== 401) throw new Error(`upload without a session answered ${upload.status()}`);
   return `file ${file.status()}, upload ${upload.status()}`;
+});
+
+// ---- Groups: several students taught together. ----
+const GROUP = "Year 10 Maths";
+const daysFromNow = (n) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const tomorrow = daysFromNow(1);
+let groupUrl = "";
+let milaPage = "";
+let milaParentPage = "";
+const groupSection = (title) => page.locator("section", { has: page.getByRole("heading", { name: title, exact: true }) });
+
+await step("groups: make a group of three students", async () => {
+  await page.goto(`${base}/students`);
+  await page.getByRole("button", { name: "New group" }).click();
+  const dialog = page.getByRole("dialog", { name: "New group" });
+  await dialog.locator("#gr-name").fill(GROUP);
+  await dialog.locator("#gr-subject").fill("Maths");
+  for (const name of ["Mila Costa", "Noah Fischer", "Tomás Silva"]) await dialog.getByRole("checkbox", { name }).check();
+  await dialog.locator("#gr-price").fill("20");
+  await dialog.locator("#gr-link").fill("meet.google.com/grp-abcd-efg");
+  await dialog.getByRole("button", { name: "Make group" }).click();
+  await page.waitForURL("**/group?id=*", { timeout: 15000 });
+  await page.getByRole("heading", { name: GROUP }).waitFor({ timeout: 15000 });
+  groupUrl = page.url();
+  await page.getByText("3 students · €20.00 each per lesson").waitFor();
+});
+
+await step("groups: schedule a weekly lesson once for the whole group", async () => {
+  await page.getByRole("button", { name: "New group lesson" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New lesson" });
+  if ((await dialog.locator("#lesson-group").inputValue()) !== groupUrl.split("id=")[1]) throw new Error("the group is not chosen");
+  if ((await dialog.locator("#lesson-price").inputValue()) !== "20") throw new Error("the price per student is not the group's");
+  await dialog.locator("#lesson-day").fill(tomorrow);
+  await dialog.locator("#lesson-time").fill("18:30");
+  await dialog.locator("#lesson-repeat").selectOption("4");
+  await dialog.locator("#lesson-topic").fill("Linear equations");
+  await dialog.getByRole("button", { name: "Add group lesson" }).click();
+  await toast("4 group lessons added for 3 students");
+  await groupSection("Coming up").getByText("· 3 students").first().waitFor({ timeout: 15000 });
+  const rows = await groupSection("Coming up").getByText("· 3 students").count();
+  if (rows !== 4) throw new Error(`${rows} rows, not 4`);
+});
+
+await step("groups: the schedule shows a group lesson once, not once per student", async () => {
+  await page.goto(`${base}/schedule?week=${tomorrow}`);
+  await page.getByRole("heading", { name: "Schedule" }).waitFor({ timeout: 15000 });
+  // The week grid; the list for phones is on the page too, hidden.
+  const blocks = page.locator("button:visible", { hasText: GROUP });
+  await blocks.first().waitFor({ timeout: 15000 });
+  const count = await blocks.count();
+  if (count !== 1) throw new Error(`${count} blocks for one group lesson`);
+});
+
+await step("groups: each student's page has the group lesson and the group's link", async () => {
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Mila Costa/ }).click();
+  await page.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
+  const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
+  milaPage = await links.nth(0).getAttribute("href");
+  milaParentPage = await links.nth(1).getAttribute("href");
+  await page.getByText(GROUP, { exact: true }).first().waitFor();
+  await spage.goto(milaPage);
+  await spage.getByText(`Next group lesson · ${GROUP}`).waitFor({ timeout: 15000 });
+  const join = await spage.getByRole("link", { name: "Join" }).getAttribute("href");
+  if (!join.includes("meet.google.com/grp-abcd-efg")) throw new Error(`Join goes to ${join}`);
+  const text = await spage.locator("body").innerText();
+  if (/Noah|Tomás/.test(text)) throw new Error("another student in the group is named on the page");
+  if (/€/.test(text)) throw new Error("money is visible on the student page");
+});
+
+await step("groups: the parent's page lists it under the group's name", async () => {
+  await ppage.goto(milaParentPage);
+  await ppage.getByRole("heading", { name: "Mila Costa" }).first().waitFor({ timeout: 15000 });
+  await ppage.getByText(`Group: ${GROUP}`).first().waitFor();
+  if (/Noah|Tomás/.test(await ppage.locator("body").innerText())) throw new Error("another student in the group is named on the page");
+});
+
+await step("groups: one log records everyone, with a student who missed it and is not charged", async () => {
+  await page.goto(groupUrl);
+  await groupSection("Coming up").getByRole("button", { name: /^More for/ }).first().click();
+  await page.getByRole("menuitem", { name: "Log this lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Log group lesson" });
+  await dialog.getByRole("radiogroup", { name: "Did Tomás Silva come?" }).getByText("Missed").click();
+  await dialog.getByRole("checkbox", { name: "Charge Tomás Silva" }).uncheck();
+  await dialog.locator("#group-log-summary").fill("Linear equations: balancing both sides.");
+  await dialog.locator("#group-log-homework").fill("Exercise 5, questions 1 to 10.");
+  await dialog.getByRole("button", { name: "Save to record" }).click();
+  await toast("Group lesson logged");
+  await groupSection("Record").getByText("Linear equations: balancing both sides.").waitFor({ timeout: 15000 });
+
+  await ppage.goto(milaParentPage);
+  const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
+  await mila.getByText("All lessons so far").click();
+  const lessonRow = mila.locator("li", { hasText: "Linear equations: balancing both sides." }).first();
+  await lessonRow.waitFor({ timeout: 15000 });
+  const lessonText = await lessonRow.innerText();
+  if (!lessonText.includes("€20.00")) throw new Error("Mila's group lesson is not charged at the price per student");
+  if (!lessonText.includes(`Group: ${GROUP}`)) throw new Error("the lesson does not say it was the group's");
+
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Tomás Silva/ }).click();
+  await page.getByRole("heading", { name: "Tomás Silva" }).waitFor({ timeout: 15000 });
+  const record = page.locator("section", { has: page.getByRole("heading", { name: "Record", exact: true }) });
+  const row = record.locator("li", { hasText: GROUP }).first();
+  await row.waitFor({ timeout: 15000 });
+  if (!(await row.innerText()).includes("Linear equations: balancing both sides.")) throw new Error("the shared notes are not on Tomás's row");
+  if (/€20\.00/.test(await row.innerText())) throw new Error("Tomás is charged for a lesson he missed");
+});
+
+await step("groups: a student who joins gets the lessons still to come", async () => {
+  await page.goto(groupUrl);
+  await page.getByRole("button", { name: "Edit group" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit group" });
+  await dialog.getByRole("checkbox", { name: "Léa Dubois-Martin" }).check();
+  await dialog.locator("#gr-link").fill("meet.google.com/new-link-xyz");
+  await dialog.getByRole("button", { name: "Save group" }).click();
+  await toast("Group saved");
+  await page.getByText("4 students · €20.00 each per lesson").waitFor({ timeout: 15000 });
+  const rows = await groupSection("Coming up").getByText("· 4 students").count();
+  if (rows !== 3) throw new Error(`${rows} lessons for four students, not 3`);
+});
+
+await step("groups: a new link reaches every student's lessons still to come", async () => {
+  // Mila's own lesson comes first now, so her feed shows the group's lessons and their links.
+  const token = milaPage.split("/s/")[1];
+  const text = await (await studentSide.request.get(`${base}/cal/${token}.ics`)).text();
+  const group = text.split("BEGIN:VEVENT").filter((event) => event.includes("group lesson with"));
+  if (group.length !== 4) throw new Error(`${group.length} group lessons in Mila's feed`);
+  const linked = group.filter((event) => event.includes("meet.google.com/new-link-xyz")).length;
+  if (linked !== 3) throw new Error(`${linked} of the 3 lessons still to come have the new link`);
+});
+
+await step("groups: moving a lesson and the following ones moves each of them once", async () => {
+  await page.goto(groupUrl);
+  await groupSection("Coming up").getByRole("button", { name: /^More for/ }).first().click();
+  await page.getByRole("menuitem", { name: "Change time or details" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change group lesson" });
+  if ((await dialog.locator("#lesson-day").inputValue()) !== daysFromNow(8)) throw new Error("not the first lesson still to come");
+  await dialog.locator("#lesson-day").fill(daysFromNow(9));
+  await dialog.getByText("This and following").click();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await toast("This and the following lessons changed");
+});
+
+await step("groups: the tutor's calendar has each group lesson once, on the right days", async () => {
+  await page.goto(`${base}/settings`);
+  const url = await page.getByLabel("Calendar address").inputValue();
+  const text = await (await context.request.get(url)).text();
+  const starts = text
+    .split("BEGIN:VEVENT")
+    .filter((event) => event.includes(`SUMMARY:${GROUP} (group)`))
+    .map((event) => /DTSTART:(\d{8})/.exec(event)?.[1])
+    .sort();
+  // The first was given; the other three each moved one day later, once.
+  const want = [1, 9, 16, 23].map((n) => daysFromNow(n).replaceAll("-", ""));
+  if (JSON.stringify(starts) !== JSON.stringify(want)) throw new Error(`group lessons on ${starts.join(", ")}, not ${want.join(", ")}`);
+});
+
+await step("groups: deleting the group keeps the lesson already given", async () => {
+  await page.goto(groupUrl);
+  await page.getByRole("button", { name: `More for ${GROUP}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete group" }).click();
+  await page.getByRole("button", { name: "Delete group" }).click();
+  await page.waitForURL("**/students", { timeout: 15000 });
+  await spage.goto(milaPage);
+  await spage.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
+  if (await spage.getByText(`Next group lesson · ${GROUP}`).count()) throw new Error("a deleted group's lesson is still coming up");
+  await ppage.goto(milaParentPage);
+  const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
+  await mila.getByText("All lessons so far").click();
+  await mila.getByText("Linear equations: balancing both sides.").first().waitFor({ timeout: 15000 });
 });
 
 await step("sign out", async () => {

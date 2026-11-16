@@ -52,7 +52,8 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
     month: month.format(m.createdAt),
   }));
 
-  const nextLink = next ? (next.meetingUrl ?? student.meetingUrl ?? tutor.meetingUrl) : null;
+  // A group lesson's link is the group's: never this student's own one-to-one link.
+  const nextLink = next ? (next.meetingUrl ?? (next.groupName ? null : student.meetingUrl) ?? tutor.meetingUrl) : null;
   const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
   const joinNow = Boolean(next && nextLink && next.startsAt.getTime() - now.getTime() <= 15 * 60_000);
   // Only keep the page ticking when a lesson is close; otherwise it is read once and left alone.
@@ -86,7 +87,15 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
           >
             <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
             <div className="min-w-0 flex-1 basis-40">
-              <p className="text-meta font-semibold text-ink-2">Next lesson</p>
+              <p className="text-meta font-semibold text-ink-2">
+                {next.groupName ? (
+                  <>
+                    Next group lesson · <span dir="auto">{next.groupName}</span>
+                  </>
+                ) : (
+                  "Next lesson"
+                )}
+              </p>
               <p className="font-bold">{fmtDayLong(dayKey(next.startsAt, tz), today)}</p>
               <p className="text-ink-2 tabular-nums">
                 {fmtTimeRange(next.startsAt, next.minutes, tz)}
