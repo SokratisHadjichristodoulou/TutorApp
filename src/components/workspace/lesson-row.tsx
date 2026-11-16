@@ -423,6 +423,10 @@ export function QuickDoneButton({ lesson }: { lesson: LessonLite }) {
             toast.error(result.error);
             return;
           }
+          // "Add notes" opens the record as Done saved it: a student on a monthly fee was not
+          // charged, so their box starts unticked and saving the notes does not charge them.
+          const pays = (studentId: string) => ws.studentById(studentId)?.billing !== "month";
+          const members = lesson.members?.map((m) => ({ ...m, status: "completed" as const, charged: pays(m.studentId) }));
           toast.success(lesson.members ? "Marked as done for everyone" : "Marked as done", {
             action: {
               label: "Add notes",
@@ -430,8 +434,8 @@ export function QuickDoneButton({ lesson }: { lesson: LessonLite }) {
                 ws.logLesson({
                   ...lesson,
                   status: "completed",
-                  charged: true,
-                  members: lesson.members?.map((m) => ({ ...m, status: "completed", charged: true })) ?? null,
+                  charged: members ? members.some((m) => m.charged) : pays(lesson.studentId),
+                  members: members ?? null,
                 }),
             },
           });
