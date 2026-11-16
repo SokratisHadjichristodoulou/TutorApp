@@ -90,18 +90,24 @@ export function drawScene(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  // A light dot grid that thins out when zoomed out, so it never turns into a grey wash.
+  // A dot grid that is easy to write along, and thins out when zoomed out so it never turns into
+  // a grey wash. Round dots, 2px across at normal zoom, in one path so drawing them stays cheap.
   let gap = 24;
   while (gap * c.z < 14) gap *= 2;
-  ctx.fillStyle = "oklch(0.86 0.015 165)";
-  const dot = Math.max(1, 1.25 * Math.min(1, c.z));
+  ctx.fillStyle = "oklch(0.72 0.02 165)";
+  const radius = Math.max(0.75, Math.min(1.25, c.z));
   const startX = Math.floor(c.x / gap) * gap;
   const startY = Math.floor(c.y / gap) * gap;
+  ctx.beginPath();
   for (let x = startX; (x - c.x) * c.z < width; x += gap) {
     for (let y = startY; (y - c.y) * c.z < height; y += gap) {
-      ctx.fillRect((x - c.x) * c.z - dot / 2, (y - c.y) * c.z - dot / 2, dot, dot);
+      const px = (x - c.x) * c.z;
+      const py = (y - c.y) * c.z;
+      ctx.moveTo(px + radius, py);
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
     }
   }
+  ctx.fill();
 
   ctx.setTransform(dpr * c.z, 0, 0, dpr * c.z, -c.x * c.z * dpr, -c.y * c.z * dpr);
   const view = { minX: c.x, minY: c.y, maxX: c.x + width / c.z, maxY: c.y + height / c.z };
