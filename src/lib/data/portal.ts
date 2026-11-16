@@ -37,6 +37,14 @@ export type StudentPage = {
   >[];
   nextLesson: (Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> & { groupName: string | null }) | null;
   homeworkLesson: Pick<Lesson, "id" | "startsAt" | "homework"> | null;
+  /** The groups the student is in, each with its next lesson. Never the other students. */
+  groups: {
+    id: string;
+    name: string;
+    subject: string | null;
+    meetingUrl: string | null;
+    nextLesson: Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> | null;
+  }[];
 };
 
 /** Materials, homework and the next lesson of one student. Money never appears on this page. */
@@ -83,6 +91,29 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
     homeworkLesson: homework
       ? { id: String(homework.id), startsAt: new Date(String(homework.starts_at)), homework: text(homework.homework) }
       : null,
+    groups: (page.groups ?? []).flatMap((row) => {
+      const group = row.groups as Row | null;
+      if (!group || typeof group !== "object") return [];
+      const id = String(group.id);
+      // Upcoming group lessons come oldest first, so the first of a group's is its next one.
+      const next = (page.groupLessons ?? []).find((l) => String(l.group_id) === id);
+      return [
+        {
+          id,
+          name: String(group.name),
+          subject: text(group.subject),
+          meetingUrl: text(group.meeting_url),
+          nextLesson: next
+            ? {
+                id: String(next.id),
+                startsAt: new Date(String(next.starts_at)),
+                minutes: Number(next.minutes),
+                meetingUrl: text(next.meeting_url),
+              }
+            : null,
+        },
+      ];
+    }),
   };
 }
 

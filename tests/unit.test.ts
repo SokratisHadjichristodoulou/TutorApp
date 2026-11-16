@@ -266,6 +266,7 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     parents: { id: "33333333-3333-4333-8333-333333333333", tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
     tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
     lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z", group_id: "g1", group_session_id: "gs1", groups: { name: "GCSE Maths", price_cents: 4500, meeting_url: "https://meet.example/PRIVATE" } },
+    group_members: { group_id: "g1", student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: "g1", name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
     materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z" },
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
   };
@@ -276,13 +277,14 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     const table = url.pathname.split("/").pop() as keyof typeof everything;
     // Like the real API: only the columns that were asked for come back, and of an embedded
     // table like groups(name) only its columns that were asked for.
-    const columns = (url.searchParams.get("select") ?? "").split(",");
+    // Split on the commas between columns, not those inside an embedded table's brackets.
+    const columns: string[] = (url.searchParams.get("select") ?? "").match(/[^,(]+(\([^)]*\))?/g) ?? [];
     const row = Object.fromEntries(
       Object.entries((everything[table] ?? {}) as Record<string, unknown>).flatMap(([k, v]): [string, unknown][] => {
         if (columns.includes(k)) return [[k, v]];
         const embed = columns.find((c) => c.startsWith(`${k}(`));
         if (!embed || !v || typeof v !== "object") return [];
-        const inner = embed.slice(k.length + 1, -1).split(";");
+        const inner = embed.slice(k.length + 1, -1).split(",");
         return [[k, Object.fromEntries(Object.entries(v).filter(([sk]) => inner.includes(sk)))]];
       }),
     );
@@ -305,6 +307,8 @@ test("worker: a student link never reads or returns money, or private notes", as
   assert.match(body, /Ex\. 4/);
   // A group lesson brings the group's name, and nothing else of the group.
   assert.match(body, /"groups":\{"name":"GCSE Maths"\}/);
+  // The groups the student is in: name, course and link; never the price or the colour.
+  assert.match(body, /"groups":\[\{"groups":\{"id":"g1","name":"GCSE Maths","subject":"Maths","meeting_url":"https:\/\/meet\.example\/group"\}\}\]/);
   for (const text of [...asked, body]) {
     assert.doesNotMatch(text, /price_cents|rate_cents|amount_cents|currency|payment_note|transactions|private_notes|PRIVATE|IBAN|4500/);
     assert.doesNotMatch(text, /[(,=]notes\b/);
