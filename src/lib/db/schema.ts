@@ -118,7 +118,10 @@ export type Group = {
 export type Material = {
   id: string;
   tutorId: string;
-  studentId: string;
+  /** Null for a group's material. */
+  studentId: string | null;
+  /** Set for a material shared with every student in a group. */
+  groupId: string | null;
   lessonId: string | null;
   kind: MaterialKind;
   title: string;
@@ -234,6 +237,7 @@ export const toMaterial = (r: MaterialRow): Material => ({
   id: r.id,
   tutorId: r.tutor_id,
   studentId: r.student_id,
+  groupId: r.group_id ?? null,
   lessonId: r.lesson_id,
   kind: r.kind,
   title: r.title,

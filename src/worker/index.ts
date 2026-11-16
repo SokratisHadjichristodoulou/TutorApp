@@ -7,10 +7,10 @@
  *
  *   GET  /api/s/<token>                  what the student page shows, with their groups (never money)
  *   GET  /api/p/<token>                  what the parent page shows (never files)
- *   GET  /s/<token>/files/<id>           a student opens a shared file
+ *   GET  /s/<token>/files/<id>           a student opens a shared file, theirs or their group's
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
  *   GET  /files/<id>                     a tutor opens one of their files
- *   POST /api/uploads[/finish]           a tutor sends a file
+ *   POST /api/uploads[/finish]           a tutor sends a file to a student or a group
  *   POST /api/files/delete               a tutor's deleted files leave storage
  *   GET  /cal/<token>.ics                calendar feeds
  *
@@ -51,6 +51,8 @@ export const STUDENT_PAGE = {
   // The groups the student is in: name, course and link. Never the price or the other students.
   groups: "groups(id,name,subject,meeting_url)",
   groupLessons: "id,group_id,starts_at,minutes,meeting_url",
+  // What the tutor shared with those groups. Read only for groups the student is in.
+  groupMaterials: "id,group_id,kind,title,url,body,file_name,mime_type,size_bytes,created_at",
 };
 
 export const PARENT_PAGE = {
@@ -171,19 +173,28 @@ export function cleanFileName(name: string): string {
   return (trimmed || "file").slice(-180);
 }
 
-export function newStorageKey(tutorId: string, studentId: string, fileName: string): string {
+/** Whose a file is: a student's (their id), or a whole group's. */
+export type FileOwner = string | { groupId: string };
+
+const ownerPath = (tutorId: string, owner: FileOwner) =>
+  typeof owner === "string" ? `t/${tutorId}/s/${owner}/` : `t/${tutorId}/g/${owner.groupId}/`;
+
+export function newStorageKey(tutorId: string, owner: FileOwner, fileName: string): string {
   // Storage keys must be plain ASCII; the real name is kept in the database.
   const safe = cleanFileName(fileName)
     .normalize("NFKD")
     .replace(/[^\w.\-]+/g, "_")
     .replace(/_+/g, "_")
     .slice(-80);
-  return `t/${tutorId}/s/${studentId}/${crypto.randomUUID()}/${safe || "file"}`;
+  return `${ownerPath(tutorId, owner)}${crypto.randomUUID()}/${safe || "file"}`;
 }
 
-export function keyBelongsTo(key: string, tutorId: string, studentId?: string): boolean {
-  const prefix = studentId ? `t/${tutorId}/s/${studentId}/` : `t/${tutorId}/s/`;
-  return key.startsWith(prefix) && !key.includes("..") && /^[\w.\-/]+$/.test(key);
+/** Whether a storage key is this tutor's: one student's or group's, or with no owner given, any. */
+export function keyBelongsTo(key: string, tutorId: string, owner?: FileOwner): boolean {
+  const fits = owner
+    ? key.startsWith(ownerPath(tutorId, owner))
+    : key.startsWith(`t/${tutorId}/s/`) || key.startsWith(`t/${tutorId}/g/`);
+  return fits && !key.includes("..") && /^[\w.\-/]+$/.test(key);
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -301,8 +312,19 @@ async function studentPage(env: Env, token: string): Promise<Response> {
     restText(env, `lessons?${mine}&group_id=not.is.null&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.groupLessons}&order=starts_at&limit=50`),
   ]);
   if (tutors.trim() === "[]") return notFound();
+  // Only now are the student's groups known; their materials are read for those groups alone.
+  const groupIds = (JSON.parse(groups) as { groups: { id?: unknown } | null }[])
+    .map((row) => row.groups?.id)
+    .filter((id): id is string => typeof id === "string" && isUuid(id));
+  const groupMaterials =
+    groupIds.length === 0
+      ? "[]"
+      : await restText(
+          env,
+          `materials?group_id=in.(${groupIds.join(",")})&shared=is.true&select=${STUDENT_PAGE.groupMaterials}&order=created_at.desc&limit=200`,
+        );
   return jsonText(
-    `{"student":${JSON.stringify(shown)},"tutors":${tutors},"materials":${materials},"nextLessons":${next},"homeworkLessons":${homework},"groups":${groups},"groupLessons":${groupLessons}}`,
+    `{"student":${JSON.stringify(shown)},"tutors":${tutors},"materials":${materials},"nextLessons":${next},"homeworkLessons":${homework},"groups":${groups},"groupLessons":${groupLessons},"groupMaterials":${groupMaterials}}`,
   );
 }
 
@@ -338,24 +360,50 @@ async function parentPage(env: Env, token: string): Promise<Response> {
 /* Files                                                                                          */
 /* ---------------------------------------------------------------------------------------------- */
 
-type FileRow = { storage_key: string | null; file_name: string | null; title: string; mime_type: string | null };
+type FileRow = {
+  storage_key: string | null;
+  file_name: string | null;
+  title: string;
+  mime_type: string | null;
+  student_id: string | null;
+  group_id: string | null;
+};
 
-async function openFile(env: Env, request: Request, filter: string): Promise<Response> {
-  const rows = await rest<FileRow>(env, `materials?${filter}&select=storage_key,file_name,title,mime_type&limit=1`);
-  const file = rows[0];
+async function findFile(env: Env, filter: string): Promise<FileRow | undefined> {
+  const rows = await rest<FileRow>(
+    env,
+    `materials?${filter}&select=storage_key,file_name,title,mime_type,student_id,group_id&limit=1`,
+  );
+  return rows[0];
+}
+
+async function sendToFile(request: Request, env: Env, file: FileRow | undefined): Promise<Response> {
   if (!file?.storage_key) return notFound();
   const download = new URL(request.url).searchParams.has("download");
   const inline = !download && INLINE.test(file.mime_type ?? "");
   return redirect(await signDownload(env, file.storage_key, file.file_name ?? file.title, inline));
 }
 
-/** A student opens a shared file. The secret in the link is the permission. */
+/**
+ * A student opens a shared file: one of their own, or one of a group they are in now. The secret
+ * in the link is the permission.
+ */
 async function studentFile(env: Env, request: Request, token: string, id: string): Promise<Response> {
   if (!isUuid(id)) return notFound();
   const student = await studentByToken(env, token);
   if (!student) return notFound();
-  // Only this student's files, and only the ones the tutor shares.
-  return openFile(env, request, `id=eq.${id}&student_id=eq.${student.id}&shared=is.true`);
+  // Only the files the tutor shares, and only this tutor's.
+  const file = await findFile(env, `id=eq.${id}&tutor_id=eq.${student.tutor_id}&shared=is.true`);
+  if (!file) return notFound();
+  if (file.student_id !== student.id) {
+    if (!file.group_id || !isUuid(file.group_id)) return notFound();
+    const member = await rest<{ group_id: string }>(
+      env,
+      `group_members?group_id=eq.${file.group_id}&student_id=eq.${student.id}&select=group_id&limit=1`,
+    );
+    if (member.length === 0) return notFound();
+  }
+  return sendToFile(request, env, file);
 }
 
 /** Sends the signed-in tutor to a short-lived download link for one of their files. */
@@ -363,10 +411,11 @@ async function tutorFile(env: Env, request: Request, id: string): Promise<Respon
   const tutor = await tutorId(request, env);
   if (!tutor) return redirect("/auth/sign-in");
   if (!isUuid(id)) return notFound();
-  return openFile(env, request, `id=eq.${id}&tutor_id=eq.${tutor}`);
+  return sendToFile(request, env, await findFile(env, `id=eq.${id}&tutor_id=eq.${tutor}`));
 }
 
-type UploadOwner = { tutorId: string; studentId: string; fromFamily: boolean };
+/** Who an upload is for: a student (from the tutor, or from the student's own page), or a group. */
+type UploadOwner = { tutorId: string; owner: FileOwner; fromFamily: boolean };
 
 /** Step 1 of an upload: a short-lived URL the browser can send the file to. */
 async function startUpload(env: Env, owner: UploadOwner, input: Record<string, unknown>): Promise<Response> {
@@ -375,9 +424,9 @@ async function startUpload(env: Env, owner: UploadOwner, input: Record<string, u
   if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) return fail("That file is empty.");
   if (size > MAX_FILE_BYTES) return fail("Files can be up to 25 MB.");
 
-  if (owner.fromFamily) {
+  if (owner.fromFamily && typeof owner.owner === "string") {
     const response = await fetch(
-      `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/materials?student_id=eq.${owner.studentId}&from_family=is.true&select=id`,
+      `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/materials?student_id=eq.${owner.owner}&from_family=is.true&select=id`,
       { method: "HEAD", headers: { ...keyHeaders(env), Prefer: "count=exact" } },
     );
     const count = Number(response.headers.get("content-range")?.split("/")[1]);
@@ -386,15 +435,21 @@ async function startUpload(env: Env, owner: UploadOwner, input: Record<string, u
   }
 
   const contentType = (typeof input.contentType === "string" && input.contentType) || "application/octet-stream";
-  const key = newStorageKey(owner.tutorId, owner.studentId, fileName);
+  const key = newStorageKey(owner.tutorId, owner.owner, fileName);
   return ok({ url: await signUpload(env, key), key, contentType: contentType.slice(0, 200) });
 }
 
 /** Step 2: the file is in storage, record it against the student. */
 async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, unknown>): Promise<Response> {
   const { key } = input;
-  if (typeof key !== "string" || !keyBelongsTo(key, owner.tutorId, owner.studentId))
-    return fail(owner.fromFamily ? "That upload doesn't belong to this page." : "That upload doesn't belong to this student.");
+  if (typeof key !== "string" || !keyBelongsTo(key, owner.tutorId, owner.owner))
+    return fail(
+      owner.fromFamily
+        ? "That upload doesn't belong to this page."
+        : typeof owner.owner === "string"
+          ? "That upload doesn't belong to this student."
+          : "That upload doesn't belong to this group.",
+    );
 
   // Trust what storage says about the object, not what the browser claims.
   const stored = await objectInfo(env, key);
@@ -407,7 +462,7 @@ async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, 
   const fileName = cleanFileName(typeof input.fileName === "string" ? input.fileName : "");
   await insertMaterial(env, {
     tutor_id: owner.tutorId,
-    student_id: owner.studentId,
+    ...(typeof owner.owner === "string" ? { student_id: owner.owner } : { group_id: owner.owner.groupId }),
     kind: "file",
     title: fileName,
     storage_key: key,
@@ -423,7 +478,7 @@ async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, 
 async function studentUpload(env: Env, request: Request, token: string, finish: boolean): Promise<Response> {
   const student = await studentByToken(env, token);
   if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
-  const owner = { tutorId: student.tutor_id, studentId: student.id, fromFamily: true };
+  const owner = { tutorId: student.tutor_id, owner: student.id, fromFamily: true };
   const input = await readJson(request);
   return finish ? finishUpload(env, owner, input) : startUpload(env, owner, input);
 }
@@ -432,11 +487,20 @@ async function tutorUpload(env: Env, request: Request, finish: boolean): Promise
   const tutor = await tutorId(request, env);
   if (!tutor) return fail("You are signed out. Sign in and try again.", 401);
   const input = await readJson(request);
-  const studentId = input.studentId;
-  if (typeof studentId !== "string" || !isUuid(studentId)) return fail("That student no longer exists.");
-  const own = await rest<{ id: string }>(env, `students?id=eq.${studentId}&tutor_id=eq.${tutor}&select=id&limit=1`);
-  if (own.length === 0) return fail("That student no longer exists.");
-  const owner = { tutorId: tutor, studentId, fromFamily: false };
+  // A file for one student, or for a whole group: either way, one of this tutor's own.
+  const { studentId, groupId } = input;
+  let owner: UploadOwner;
+  if (typeof groupId === "string") {
+    if (!isUuid(groupId)) return fail("That group no longer exists.");
+    const own = await rest<{ id: string }>(env, `groups?id=eq.${groupId}&tutor_id=eq.${tutor}&select=id&limit=1`);
+    if (own.length === 0) return fail("That group no longer exists.");
+    owner = { tutorId: tutor, owner: { groupId }, fromFamily: false };
+  } else {
+    if (typeof studentId !== "string" || !isUuid(studentId)) return fail("That student no longer exists.");
+    const own = await rest<{ id: string }>(env, `students?id=eq.${studentId}&tutor_id=eq.${tutor}&select=id&limit=1`);
+    if (own.length === 0) return fail("That student no longer exists.");
+    owner = { tutorId: tutor, owner: studentId, fromFamily: false };
+  }
   return finish ? finishUpload(env, owner, input) : startUpload(env, owner, input);
 }
 

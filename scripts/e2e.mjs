@@ -627,6 +627,53 @@ await step("groups: a student sees their group before any lesson is scheduled", 
   await page.getByRole("heading", { name: GROUP }).waitFor({ timeout: 15000 });
 });
 
+let groupFileHref = "";
+await step("groups: materials shared with the group reach every student in it", async () => {
+  await page.goto(groupUrl);
+  const shelf = page.getByRole("region", { name: "Materials" });
+  await shelf.getByRole("button", { name: "Add a link" }).click();
+  const add = page.getByRole("dialog", { name: "Add a link" });
+  await add.locator("#mat-url").fill("example.com/algebra-practice");
+  await add.locator("#mat-title").fill("Algebra practice");
+  await add.getByRole("button", { name: "Add link" }).click();
+  await toast("Link added");
+  await shelf.locator('input[type="file"]').setInputFiles({ name: "Group worksheet 1.pdf", mimeType: "application/pdf", buffer: pdf });
+  await toast("Group worksheet 1.pdf added");
+  await shelf.getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
+
+  // Mila finds both under her group, and opens the file by clicking it.
+  await spage.goto(milaPage);
+  const card = spage.getByRole("region", { name: "Your group" });
+  await card.getByRole("link", { name: "Algebra practice", exact: true }).waitFor({ timeout: 15000 });
+  const file = card.getByRole("link", { name: "Group worksheet 1.pdf", exact: true });
+  groupFileHref = await file.getAttribute("href");
+  await opensFile(spage, file);
+
+  // Tomás, also in the group, finds the same file.
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Tomás Silva/ }).click();
+  await page.getByRole("heading", { name: "Tomás Silva" }).waitFor({ timeout: 15000 });
+  const tomasPage = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(0).getAttribute("href");
+  await spage.goto(tomasPage);
+  await spage.getByRole("region", { name: "Your group" }).getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
+  return "on Mila's and Tomás's pages";
+});
+
+await step("groups: a group's file stays shut to students outside it, and off the parent's page", async () => {
+  // Alex is not in the group: his link cannot open the group's file, even with its id.
+  const fileId = groupFileHref.split("/").pop();
+  const alexToken = studentPageUrl.split("/s/")[1];
+  const viaAlex = await studentSide.request.get(`${base}/s/${alexToken}/files/${fileId}`, { maxRedirects: 0 });
+  if (viaAlex.status() !== 404) throw new Error(`a student outside the group opened its file: ${viaAlex.status()}`);
+  await spage.goto(studentPageUrl);
+  await spage.getByRole("heading", { name: "Alex Jansen" }).waitFor({ timeout: 15000 });
+  if (/Group worksheet 1\.pdf|Algebra practice/.test(await spage.locator("body").innerText())) throw new Error("the group's materials are on another student's page");
+  await ppage.goto(milaParentPage);
+  await ppage.getByRole("heading", { name: "Mila Costa" }).first().waitFor({ timeout: 15000 });
+  if (/Group worksheet 1\.pdf|Algebra practice/.test(await ppage.locator("body").innerText())) throw new Error("the group's materials are on the parent's page");
+  return `Alex's link answered ${viaAlex.status()}`;
+});
+
 await step("groups: schedule a weekly lesson once for the whole group", async () => {
   await page.getByRole("button", { name: "New group lesson" }).first().click();
   const dialog = page.getByRole("dialog", { name: "New lesson" });
@@ -805,6 +852,8 @@ await step("groups: deleting the group keeps the lesson already given", async ()
   await spage.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
   if (await spage.getByText(`Next group lesson · ${GROUP}`).count()) throw new Error("a deleted group's lesson is still coming up");
   if (await spage.getByRole("region", { name: "Your group" }).count()) throw new Error("a deleted group is still on the student's page");
+  const file = await studentSide.request.get(`${base}${groupFileHref}`, { maxRedirects: 0 });
+  if (file.status() !== 404) throw new Error(`a deleted group's file still opens: ${file.status()}`);
   await ppage.goto(milaParentPage);
   const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
   await mila.getByText("All lessons so far").click();

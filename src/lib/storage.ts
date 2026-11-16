@@ -22,13 +22,15 @@ async function post<T>(path: string, body: unknown, signedIn: boolean): Promise<
 
 export type UploadTicket = { url: string; key: string; contentType: string };
 type UploadFile = { fileName: string; size: number; contentType: string };
+/** Who a tutor's file is for: one student, or every student in a group. */
+export type MaterialOwner = { studentId: string } | { groupId: string };
 
 /** A tutor's upload, step 1: a short-lived URL the browser can send the file to. */
-export const startTutorUpload = (input: UploadFile & { studentId: string }) =>
+export const startTutorUpload = (input: UploadFile & MaterialOwner) =>
   post<UploadTicket>("/api/uploads", input, true);
 
-/** Step 2: the file is in storage, record it against the student. */
-export const finishTutorUpload = (input: { studentId: string; key: string; fileName: string }) =>
+/** Step 2: the file is in storage, record it against the student or the group. */
+export const finishTutorUpload = (input: MaterialOwner & { key: string; fileName: string }) =>
   post<null>("/api/uploads/finish", input, true);
 
 /** A student's upload. No account: the secret in their link is the permission. */

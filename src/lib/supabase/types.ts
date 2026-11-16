@@ -107,7 +107,10 @@ export type GroupMemberRow = {
 export type MaterialRow = {
   id: string;
   tutor_id: string;
-  student_id: string;
+  /** Null for a group's material. */
+  student_id: string | null;
+  /** Set for a material shared with a whole group. */
+  group_id: string | null;
   lesson_id: string | null;
   kind: MaterialKind;
   title: string;
@@ -146,7 +149,7 @@ export type Database = {
       group_members: Table<GroupMemberRow, "group_id" | "student_id" | "tutor_id">;
       // ends_at is written by a trigger; the value sent is ignored.
       lessons: Table<LessonRow, "tutor_id" | "student_id" | "starts_at" | "minutes" | "ends_at">;
-      materials: Table<MaterialRow, "tutor_id" | "student_id" | "kind" | "title">;
+      materials: Table<MaterialRow, "tutor_id" | "kind" | "title">;
       transactions: Table<
         TransactionRow,
         "tutor_id" | "student_id" | "kind" | "amount_cents" | "occurred_on"
