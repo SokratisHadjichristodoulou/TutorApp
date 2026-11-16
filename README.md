@@ -92,7 +92,7 @@ Or without the CLI: open **SQL Editor** in the dashboard and run each file in or
 They create the tables, the row level security rules and the private `materials` storage bucket
 (25 MB per file).
 
-Run a new migration before the app version that needs it goes live. `20261116000100_groups.sql`
+Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`
 only adds tables and columns, so the version before it keeps working with it.
 
 ### 3. Auth settings
