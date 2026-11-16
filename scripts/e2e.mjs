@@ -609,6 +609,24 @@ await step("groups: make a group of three students", async () => {
   await page.getByText("3 students · €20.00 each per lesson").waitFor();
 });
 
+await step("groups: a student sees their group before any lesson is scheduled", async () => {
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Mila Costa/ }).click();
+  await page.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
+  const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
+  milaPage = await links.nth(0).getAttribute("href");
+  milaParentPage = await links.nth(1).getAttribute("href");
+  await spage.goto(milaPage);
+  const groups = spage.getByRole("region", { name: "Your group" });
+  await groups.waitFor({ timeout: 15000 });
+  await groups.getByText(GROUP, { exact: true }).waitFor();
+  await groups.getByText("No group lesson scheduled yet", { exact: false }).waitFor();
+  const text = await groups.innerText();
+  if (/Noah|Tomás|€/.test(text)) throw new Error("the group card names another student or shows money");
+  await page.goto(groupUrl);
+  await page.getByRole("heading", { name: GROUP }).waitFor({ timeout: 15000 });
+});
+
 await step("groups: schedule a weekly lesson once for the whole group", async () => {
   await page.getByRole("button", { name: "New group lesson" }).first().click();
   const dialog = page.getByRole("dialog", { name: "New lesson" });
@@ -647,6 +665,8 @@ await step("groups: each student's page has the group lesson and the group's lin
   await spage.getByText(`Next group lesson · ${GROUP}`).waitFor({ timeout: 15000 });
   const join = await spage.getByRole("link", { name: "Join" }).getAttribute("href");
   if (!join.includes("meet.google.com/grp-abcd-efg")) throw new Error(`Join goes to ${join}`);
+  // The group card points at the same lesson rather than offering a second Join button.
+  await spage.getByRole("region", { name: "Your group" }).getByText("Your next lesson, above.").waitFor();
   const text = await spage.locator("body").innerText();
   if (/Noah|Tomás/.test(text)) throw new Error("another student in the group is named on the page");
   if (/€/.test(text)) throw new Error("money is visible on the student page");
@@ -712,6 +732,12 @@ await step("groups: a new link reaches every student's lessons still to come", a
   if (group.length !== 4) throw new Error(`${group.length} group lessons in Mila's feed`);
   const linked = group.filter((event) => event.includes("meet.google.com/new-link-xyz")).length;
   if (linked !== 3) throw new Error(`${linked} of the 3 lessons still to come have the new link`);
+  // Her page's group card still shows the group's next lesson, with the new link.
+  await spage.goto(milaPage);
+  const card = spage.getByRole("region", { name: "Your group" });
+  await card.getByText("Next:", { exact: false }).waitFor({ timeout: 15000 });
+  const join = await card.getByRole("link", { name: "Join" }).getAttribute("href");
+  if (!join.includes("meet.google.com/new-link-xyz")) throw new Error(`the group's Join goes to ${join}`);
 });
 
 await step("groups: moving a lesson and the following ones moves each of them once", async () => {
@@ -778,6 +804,7 @@ await step("groups: deleting the group keeps the lesson already given", async ()
   await spage.goto(milaPage);
   await spage.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
   if (await spage.getByText(`Next group lesson · ${GROUP}`).count()) throw new Error("a deleted group's lesson is still coming up");
+  if (await spage.getByRole("region", { name: "Your group" }).count()) throw new Error("a deleted group is still on the student's page");
   await ppage.goto(milaParentPage);
   const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
   await mila.getByText("All lessons so far").click();

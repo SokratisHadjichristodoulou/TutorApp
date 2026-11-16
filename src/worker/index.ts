@@ -5,7 +5,7 @@
  * Worker. Signed-in tutors read and write Supabase straight from the browser, under row level
  * security. This Worker only answers what needs the service-role key:
  *
- *   GET  /api/s/<token>                  what the student page shows (never money)
+ *   GET  /api/s/<token>                  what the student page shows, with their groups (never money)
  *   GET  /api/p/<token>                  what the parent page shows (never files)
  *   GET  /s/<token>/files/<id>           a student opens a shared file
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
@@ -48,6 +48,9 @@ export const STUDENT_PAGE = {
   // groups(name): a group lesson shows the group's name. Never the other students in it.
   nextLesson: "id,starts_at,minutes,meeting_url,groups(name)",
   homework: "id,starts_at,homework",
+  // The groups the student is in: name, course and link. Never the price or the other students.
+  groups: "groups(id,name,subject,meeting_url)",
+  groupLessons: "id,group_id,starts_at,minutes,meeting_url",
 };
 
 export const PARENT_PAGE = {
@@ -289,15 +292,17 @@ async function studentPage(env: Env, token: string): Promise<Response> {
 
   const now = encodeURIComponent(new Date().toISOString());
   const mine = `student_id=eq.${student.id}`;
-  const [tutors, materials, next, homework] = await Promise.all([
+  const [tutors, materials, next, homework, groups, groupLessons] = await Promise.all([
     restText(env, `tutors?user_id=eq.${student.tutor_id}&select=${STUDENT_PAGE.tutor}&limit=1`),
     restText(env, `materials?${mine}&shared=is.true&select=${STUDENT_PAGE.materials}&order=created_at.desc&limit=500`),
     restText(env, `lessons?${mine}&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.nextLesson}&order=starts_at&limit=1`),
     restText(env, `lessons?${mine}&status=eq.completed&homework=not.is.null&select=${STUDENT_PAGE.homework}&order=starts_at.desc&limit=1`),
+    restText(env, `group_members?${mine}&select=${STUDENT_PAGE.groups}&order=created_at`),
+    restText(env, `lessons?${mine}&group_id=not.is.null&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.groupLessons}&order=starts_at&limit=50`),
   ]);
   if (tutors.trim() === "[]") return notFound();
   return jsonText(
-    `{"student":${JSON.stringify(shown)},"tutors":${tutors},"materials":${materials},"nextLessons":${next},"homeworkLessons":${homework}}`,
+    `{"student":${JSON.stringify(shown)},"tutors":${tutors},"materials":${materials},"nextLessons":${next},"homeworkLessons":${homework},"groups":${groups},"groupLessons":${groupLessons}}`,
   );
 }
 
