@@ -76,8 +76,13 @@ Do this once per Supabase project.
 In the Supabase dashboard, **Project Settings → API**, copy into `.env.local`:
 
 - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
-- `anon` / publishable key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `service_role` / secret key → `SUPABASE_SERVICE_ROLE_KEY` (server only, never commit it)
+- publishable key (`sb_publishable_...`) → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- a secret key (`sb_secret_...`) → `SUPABASE_SERVICE_ROLE_KEY` (server only, never commit it)
+
+The legacy `anon` and `service_role` keys are switched off in this project. To replace a secret
+key that leaked: `node scripts/supabase-admin.mjs keys <new-name>` creates a new one and writes it
+to `.env.local` and `.dev.vars`; then update the Worker secret (below) and delete the old key under
+**Settings → API Keys**.
 
 ### 2. Run the migrations
 
@@ -129,7 +134,7 @@ In GitHub, **Settings → Secrets and variables → Actions**:
 | --- | --- | --- |
 | Variable | `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account ID. The deploy job is skipped until this exists |
 | Variable | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL. Built into the pages, and given to the Worker by the deploy |
-| Secret | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The Supabase `anon` key |
+| Secret | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The Supabase publishable key |
 | Secret | `CLOUDFLARE_API_TOKEN` | A Cloudflare API token from the "Edit Cloudflare Workers" template |
 
 On the Worker in Cloudflare (set once, kept by every deploy), **Settings → Variables and

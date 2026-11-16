@@ -62,9 +62,9 @@ export const PARENT_PAGE = {
 /* Supabase over plain fetch                                                                      */
 /* ---------------------------------------------------------------------------------------------- */
 
+// A Supabase secret key (sb_secret_...) is not a JWT, so it goes on the apikey header only.
 const keyHeaders = (env: Env) => ({
   apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-  Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
 });
 
 /** One PostgREST read, returned as the JSON text it came as. `query` is already URL-encoded. */

@@ -34,22 +34,31 @@ if (command === "migrate") {
     console.log(`applied ${file}`);
   }
 } else if (command === "keys") {
-  const keys = await api("/api-keys?reveal=true");
-  const find = (name) => keys.find((k) => k.name === name)?.api_key;
-  const anon = find("anon");
-  const service = find("service_role");
-  if (!anon || !service) throw new Error(`Keys not found. Names available: ${keys.map((k) => k.name).join(", ")}`);
+  // Writes the publishable key (browser) and a secret key (the Worker and these scripts) into
+  // .env.local and .dev.vars. The secret key is named by the argument (default "worker") and is
+  // created if it doesn't exist yet, so `keys <new-name>` rotates it. Values are never printed.
+  const name = arg ?? "worker";
+  let keys = await api("/api-keys?reveal=true");
+  if (!keys.some((k) => k.type === "secret" && k.name === name)) {
+    await api("/api-keys", { method: "POST", body: JSON.stringify({ type: "secret", name }) });
+    keys = await api("/api-keys?reveal=true");
+  }
+  const publishable = keys.find((k) => k.type === "publishable")?.api_key;
+  const secret = keys.find((k) => k.type === "secret" && k.name === name)?.api_key;
+  if (!publishable || !secret) throw new Error(`Keys not found. Available: ${keys.map((k) => `${k.type}:${k.name}`).join(", ")}`);
   const wanted = {
     NEXT_PUBLIC_SUPABASE_URL: `https://${ref}.supabase.co`,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: anon,
-    SUPABASE_SERVICE_ROLE_KEY: service,
+    // The variable names predate Supabase's new keys: these hold the publishable and secret keys.
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: publishable,
+    SUPABASE_SERVICE_ROLE_KEY: secret,
   };
-  const path = ".env.local";
-  let lines = existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
-  lines = lines.filter((line) => !Object.keys(wanted).some((key) => line.startsWith(`${key}=`)));
-  for (const [key, value] of Object.entries(wanted)) lines.push(`${key}=${value}`);
-  writeFileSync(path, lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n", { mode: 0o600 });
-  console.log(`wrote ${Object.keys(wanted).join(", ")} to ${path} (values not shown)`);
+  for (const path of [".env.local", ".dev.vars"]) {
+    let lines = existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
+    lines = lines.filter((line) => !Object.keys(wanted).some((key) => line.startsWith(`${key}=`)));
+    for (const [key, value] of Object.entries(wanted)) lines.push(`${key}=${value}`);
+    writeFileSync(path, lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n", { mode: 0o600 });
+  }
+  console.log(`wrote the publishable key and secret key "${name}" to .env.local and .dev.vars (values not shown)`);
 } else if (command === "auth") {
   const site = (arg ?? "http://localhost:3000").replace(/\/+$/, "");
   const allow = ["http://localhost:3000/**", "http://localhost:8787/**", `${site}/**`];
