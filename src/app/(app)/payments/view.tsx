@@ -13,7 +13,7 @@ import { studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { owedByParent } from "@/lib/owed";
 import { requireReadyTutor } from "@/lib/session";
-import { firstNames } from "@/lib/share";
+import { firstNames, owedFor } from "@/lib/share";
 import { dayKey, fmtDate } from "@/lib/time";
 
 async function loadPayments() {
@@ -113,6 +113,7 @@ async function loadPayments() {
                               studentIds={remindable.map((row) => row.student.id)}
                               balanceCents={remindable.reduce((sum, row) => sum + row.ledger.balanceCents, 0)}
                               unpaidLessons={remindable.reduce((sum, row) => sum + row.ledger.unpaidLessons, 0)}
+                              unpaidMonths={remindable.reduce((sum, row) => sum + row.ledger.unpaidMonths, 0)}
                             >
                               Remind for all
                             </RemindButton>
@@ -136,8 +137,8 @@ async function loadPayments() {
                                 {student.name}
                               </Link>
                               <p className="text-ink-2">
-                                {ledger.unpaidLessons > 0
-                                  ? `${ledger.unpaidLessons} ${ledger.unpaidLessons === 1 ? "lesson" : "lessons"}`
+                                {owedFor(ledger.unpaidLessons, ledger.unpaidMonths)
+                                  ? owedFor(ledger.unpaidLessons, ledger.unpaidMonths).replace(/^./, (c) => c.toUpperCase())
                                   : "Extra charges"}
                                 {since ? `, oldest from ${since}` : ""}
                               </p>
@@ -152,6 +153,7 @@ async function loadPayments() {
                                     studentIds={[student.id]}
                                     balanceCents={ledger.balanceCents}
                                     unpaidLessons={ledger.unpaidLessons}
+                                    unpaidMonths={ledger.unpaidMonths}
                                   />
                                 ) : null}
                                 <RecordPaymentButton

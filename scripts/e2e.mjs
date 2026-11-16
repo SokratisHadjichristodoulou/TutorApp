@@ -226,6 +226,52 @@ await step("record a payment and see the balance drop", async () => {
   await page.getByText("€45.00 due", { exact: false }).first().waitFor({ timeout: 15000 });
 });
 
+await step("move a student onto a monthly fee: this month's fee is added at once", async () => {
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Tomás Silva/ }).click();
+  await page.getByRole("heading", { name: "Tomás Silva" }).waitFor({ timeout: 15000 });
+  await page.getByRole("tab", { name: "Payments" }).click();
+  await page.getByText("Charged per lesson").waitFor();
+  await page.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit details" });
+  await dialog.waitFor();
+  await dialog.getByRole("radiogroup", { name: "How you charge" }).getByText("Monthly fee").click();
+  await page.fill("#st-monthly", "160");
+  await page.selectOption("#st-start", "this");
+  await dialog.getByRole("button", { name: "Save details" }).click();
+  await toast("Details saved");
+  await page.getByText("Monthly fee €160.00").waitFor({ timeout: 15000 });
+  const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" }).format(new Date());
+  // A lesson logged earlier in this run stays charged: the fee only covers what comes after.
+  await page.getByText(`Monthly fee · ${month}`).first().waitFor({ timeout: 15000 });
+});
+
+await step("saving again does not add the fee twice", async () => {
+  await page.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit details" });
+  await dialog.waitFor();
+  if (await page.locator("#st-start").count()) throw new Error("asked for a first fee again");
+  await dialog.getByRole("button", { name: "Save details" }).click();
+  await toast("Details saved");
+  await page.waitForTimeout(1500);
+  const fees = await page.getByText(/^Monthly fee · /).count();
+  if (fees !== 1) throw new Error(`${fees} monthly fees`);
+});
+
+await step("a monthly student's lesson starts unticked, and can still be charged", async () => {
+  await page.getByRole("tab", { name: "Lessons" }).click();
+  const row = page.locator("li", { hasText: "Ratios in recipes" }).first();
+  await row.getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: "Log this lesson" }).click();
+  const dialog = page.getByRole("dialog").last();
+  await dialog.getByText("Covered by the monthly fee.").waitFor();
+  const box = dialog.getByRole("checkbox", { name: /Charge for this lesson/ });
+  if (await box.isChecked()) throw new Error("charged by default");
+  await box.check();
+  await dialog.getByText("Charged on top of the monthly fee, for an extra lesson.").waitFor();
+  await page.keyboard.press("Escape");
+});
+
 await step("schedule: clicking an empty slot opens a prefilled lesson", async () => {
   await page.goto(`${base}/schedule`);
   await page.getByRole("button", { name: /^Add a lesson on Sunday/ }).click();

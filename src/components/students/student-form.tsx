@@ -6,9 +6,10 @@ import { useState, useTransition, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogActions, FormError } from "@/components/ui/dialog";
-import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { Field, Input, Segmented, Select, Textarea } from "@/components/ui/field";
 import { saveStudent } from "@/lib/actions/students";
 import { studentHref } from "@/lib/links";
+import type { Billing } from "@/lib/db/schema";
 import { formatMoney, moneyInput } from "@/lib/money";
 
 export type StudentFormValues = {
@@ -23,6 +24,8 @@ export type StudentFormValues = {
   lessonMinutes: number | null;
   meetingUrl: string | null;
   notes: string | null;
+  billing: Billing;
+  monthlyCents: number | null;
 };
 
 /** A parent the tutor already has, offered when adding a brother or sister. */
@@ -86,6 +89,11 @@ function StudentForm({
   const [parentName, setParentName] = useState(student?.parentName ?? "");
   const [parentPhone, setParentPhone] = useState(student?.parentPhone ?? "");
   const [parentEmail, setParentEmail] = useState(student?.parentEmail ?? "");
+
+  // Per lesson charges each logged lesson. Monthly adds one fixed fee a month; single lessons
+  // can still be charged on top when the tutor ticks the box while logging them.
+  const [billing, setBilling] = useState<Billing>(student?.billing ?? "lesson");
+  const startsMonthly = billing === "month" && student?.billing !== "month";
 
   function chooseParent(choice: string) {
     setParentChoice(choice);
@@ -181,26 +189,69 @@ function StudentForm({
         </div>
       </fieldset>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field
-          label={`Hourly rate (${defaults.currency})`}
-          htmlFor="st-rate"
-          optional
-          hint={`Leave empty to use your usual ${formatMoney(defaults.rateCents, defaults.currency)}.`}
-        >
-          <Input id="st-rate" name="rate" inputMode="decimal" autoComplete="off" defaultValue={moneyInput(student?.rateCents)} placeholder={moneyInput(defaults.rateCents)} />
-        </Field>
-        <Field label="Lesson length" htmlFor="st-minutes">
-          <Select id="st-minutes" name="lessonMinutes" defaultValue={student?.lessonMinutes ?? ""}>
-            <option value="">My usual ({defaults.lessonMinutes} minutes)</option>
-            {lengths.map((value) => (
-              <option key={value} value={value}>
-                {value} minutes
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
+      <fieldset className="flex flex-col gap-4 rounded-control border border-line p-3 sm:p-4">
+        <legend className="px-1 text-meta font-semibold text-ink-2">How you charge</legend>
+        <Segmented
+          name="billing"
+          label="How you charge"
+          value={billing}
+          onChange={setBilling}
+          options={[
+            { value: "lesson", label: "Per lesson" },
+            { value: "month", label: "Monthly fee" },
+          ]}
+        />
+        <p className="-mt-2 text-meta text-ink-2">
+          {billing === "lesson"
+            ? "Each lesson you log is added to the bill at the hourly rate."
+            : "One fixed amount is added at the start of each month. Lessons are not charged one by one, but you can still charge a single lesson when you log it."}
+        </p>
+
+        {billing === "month" ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={`Monthly fee (${defaults.currency})`} htmlFor="st-monthly">
+              <Input
+                id="st-monthly"
+                name="monthly"
+                inputMode="decimal"
+                autoComplete="off"
+                required
+                defaultValue={moneyInput(student?.monthlyCents)}
+                placeholder="160"
+              />
+            </Field>
+            {startsMonthly ? (
+              <Field label="First fee" htmlFor="st-start" hint="You can delete or change a fee later on the Payments tab.">
+                <Select id="st-start" name="startMonth" defaultValue="this">
+                  <option value="this">This month, straight away</option>
+                  <option value="next">From next month</option>
+                </Select>
+              </Field>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label={billing === "month" ? `Rate for extra lessons (${defaults.currency} an hour)` : `Hourly rate (${defaults.currency})`}
+            htmlFor="st-rate"
+            optional
+            hint={`Leave empty to use your usual ${formatMoney(defaults.rateCents, defaults.currency)}.`}
+          >
+            <Input id="st-rate" name="rate" inputMode="decimal" autoComplete="off" defaultValue={moneyInput(student?.rateCents)} placeholder={moneyInput(defaults.rateCents)} />
+          </Field>
+          <Field label="Lesson length" htmlFor="st-minutes">
+            <Select id="st-minutes" name="lessonMinutes" defaultValue={student?.lessonMinutes ?? ""}>
+              <option value="">My usual ({defaults.lessonMinutes} minutes)</option>
+              {lengths.map((value) => (
+                <option key={value} value={value}>
+                  {value} minutes
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      </fieldset>
 
       <Field label="Meeting link for this student" htmlFor="st-link" optional hint="Leave empty to use your own meeting link.">
         <Input id="st-link" name="meetingUrl" type="text" autoCapitalize="none" spellCheck={false} inputMode="url" autoComplete="off" placeholder="https://" defaultValue={student?.meetingUrl ?? ""} />

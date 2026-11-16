@@ -7,8 +7,11 @@ each parent.
   and sisters share one parent.
 - **Lessons**: one-off or weekly. After a lesson you log what was covered and the homework.
 - **Materials**: files, links and notes per student. Students can send files back.
-- **Payments**: a logged lesson adds its price to the parent's balance; a recorded payment clears
-  the oldest lessons first. Reminders are written for you to send by WhatsApp or email, one per
+- **Payments**: each student is billed per lesson or a fixed fee per month. Per lesson, a logged
+  lesson adds its price to the parent's balance. Monthly, the fee is added at the start of each
+  month in the tutor's time zone (an hourly database job, `bill-monthly-fees`), lessons are not
+  charged one by one, and a single extra lesson can still be charged when it is logged. A recorded
+  payment clears the oldest charges first. Reminders are written for you to send by WhatsApp or email, one per
   parent however many children they have.
 - **Student page** (`/s/<link>`): materials only. The student reviews everything shared with them,
   filters and searches it, uploads their own work, and sees the homework and the next lesson's

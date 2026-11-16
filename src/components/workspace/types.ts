@@ -8,6 +8,8 @@ export type StudentLite = {
   subject: string | null;
   /** Effective hourly rate: the student's own, or the tutor's default. */
   rateCents: number;
+  /** "month": a fixed fee covers the lessons, so they are not charged one by one by default. */
+  billing: "lesson" | "month";
   lessonMinutes: number;
   meetingUrl: string | null;
   parentId: string | null;

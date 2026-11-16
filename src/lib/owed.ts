@@ -8,6 +8,7 @@ export type OwedGroup<S> = {
   rows: { student: S; ledger: Ledger }[];
   balanceCents: number;
   unpaidLessons: number;
+  unpaidMonths: number;
 };
 
 /** Students who owe, grouped by parent, the largest amount first. */
@@ -26,10 +27,12 @@ export function owedByParent<S extends { id: string; parentId: string | null }>(
       rows: [],
       balanceCents: 0,
       unpaidLessons: 0,
+      unpaidMonths: 0,
     };
     group.rows.push({ student, ledger });
     group.balanceCents += ledger.balanceCents;
     group.unpaidLessons += ledger.unpaidLessons;
+    group.unpaidMonths += ledger.unpaidMonths;
     groups.set(key, group);
   }
   for (const group of groups.values()) {

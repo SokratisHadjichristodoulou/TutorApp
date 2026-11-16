@@ -12,16 +12,31 @@ import { StudentDialog, type StudentFormValues, type TutorDefaults } from "./stu
 export function EditStudentButton({
   student,
   defaults,
+  variant = "button",
+  children = "Edit details",
 }: {
   student: StudentFormValues;
   defaults: TutorDefaults;
+  /** "link" sits inside a sentence, as underlined text. */
+  variant?: "button" | "link";
+  children?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="secondary" icon={<Pencil className="size-4" aria-hidden="true" />} onClick={() => setOpen(true)}>
-        Edit details
-      </Button>
+      {variant === "link" ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="font-semibold text-ink underline pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
+        >
+          {children}
+        </button>
+      ) : (
+        <Button variant="secondary" icon={<Pencil className="size-4" aria-hidden="true" />} onClick={() => setOpen(true)}>
+          {children}
+        </Button>
+      )}
       <StudentDialog open={open} onOpenChange={setOpen} student={student} defaults={defaults} />
     </>
   );

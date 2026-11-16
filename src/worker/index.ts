@@ -52,9 +52,9 @@ export const STUDENT_PAGE = {
 export const PARENT_PAGE = {
   parent: "id,tutor_id",
   tutor: "name,email,phone,timezone,currency,payment_note",
-  students: "id,name,subject,hue,student_token",
+  students: "id,name,subject,hue,student_token,billing,monthly_cents",
   lessons: "id,student_id,starts_at,minutes,status,topic,summary,homework,price_cents,charged",
-  transactions: "id,student_id,kind,amount_cents,occurred_on,method,note,created_at",
+  transactions: "id,student_id,kind,amount_cents,occurred_on,method,note,period,created_at",
 };
 
 /* ---------------------------------------------------------------------------------------------- */

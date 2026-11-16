@@ -20,6 +20,8 @@ export type LedgerLine =
       paidCents: number;
       state: ChargeState;
       note: string | null;
+      /** YYYY-MM-01 when this is a monthly fee. */
+      period: string | null;
     }
   | {
       type: "payment";
@@ -43,6 +45,8 @@ export type Ledger = {
   balanceCents: number;
   /** How many charged lessons are not fully paid. */
   unpaidLessons: number;
+  /** How many monthly fees are not fully paid. */
+  unpaidMonths: number;
   lessonState: Map<string, ChargeState>;
 };
 
@@ -54,7 +58,10 @@ export function isBilled(lesson: Pick<Lesson, "charged" | "status" | "priceCents
  * One running account per student. Lessons that count and extra charges add to it; payments
  * reduce it and settle the oldest charges first, which is what tells us which lessons are paid.
  */
-export function buildLedger(lessons: LedgerLesson[], transactions: Transaction[]): Ledger {
+export function buildLedger(
+  lessons: LedgerLesson[],
+  transactions: (Omit<Transaction, "period"> & { period?: string | null })[],
+): Ledger {
   const charges: Extract<LedgerLine, { type: "lesson" | "charge" }>[] = [];
 
   for (const lesson of lessons) {
@@ -82,6 +89,7 @@ export function buildLedger(lessons: LedgerLesson[], transactions: Transaction[]
         paidCents: 0,
         state: "due",
         note: tx.note,
+        period: tx.period ?? null,
       });
     } else {
       payments.push({
@@ -101,6 +109,7 @@ export function buildLedger(lessons: LedgerLesson[], transactions: Transaction[]
   let pool = paidCents;
   let chargedCents = 0;
   let unpaidLessons = 0;
+  let unpaidMonths = 0;
   const lessonState = new Map<string, ChargeState>();
 
   for (const charge of charges) {
@@ -112,6 +121,8 @@ export function buildLedger(lessons: LedgerLesson[], transactions: Transaction[]
     if (charge.type === "lesson") {
       lessonState.set(charge.id, charge.state);
       if (charge.state !== "paid") unpaidLessons += 1;
+    } else if (charge.period && charge.state !== "paid") {
+      unpaidMonths += 1;
     }
   }
 
@@ -125,6 +136,7 @@ export function buildLedger(lessons: LedgerLesson[], transactions: Transaction[]
     paidCents,
     balanceCents: chargedCents - paidCents,
     unpaidLessons,
+    unpaidMonths,
     lessonState,
   };
 }

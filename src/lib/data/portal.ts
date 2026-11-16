@@ -88,7 +88,7 @@ export type ParentLesson = Pick<
 export type ParentPage = {
   tutor: Pick<Tutor, "name" | "email" | "phone" | "timezone" | "currency" | "paymentNote">;
   children: {
-    student: Pick<Student, "id" | "name" | "subject" | "hue" | "studentToken">;
+    student: Pick<Student, "id" | "name" | "subject" | "hue" | "studentToken" | "billing" | "monthlyCents">;
     lessons: ParentLesson[];
     transactions: Transaction[];
   }[];
@@ -122,6 +122,7 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
     occurredOn: String(t.occurred_on),
     method: text(t.method),
     note: text(t.note),
+    period: text(t.period),
     createdAt: new Date(String(t.created_at)),
   }));
 
@@ -141,6 +142,8 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
         subject: text(s.subject),
         hue: Number(s.hue),
         studentToken: String(s.student_token),
+        billing: s.billing === "month" ? "month" : "lesson",
+        monthlyCents: s.monthly_cents == null ? null : Number(s.monthly_cents),
       },
       lessons: lessons.filter((l) => l.studentId === s.id),
       transactions: transactions.filter((t) => t.studentId === s.id),

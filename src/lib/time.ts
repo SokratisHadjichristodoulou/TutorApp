@@ -56,6 +56,13 @@ export function addDays(day: string, n: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** The first day of the month `n` months after the month of `day`: addMonth("2026-11-16", 1) is "2026-12-01". */
+export function addMonth(day: string, n: number): string {
+  const [y, m] = day.split("-").map(Number);
+  const index = y * 12 + (m - 1) + n;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}-01`;
+}
+
 /** 0 = Monday ... 6 = Sunday. */
 export function weekdayIndex(day: string): number {
   return (dayToUtcNoon(day).getUTCDay() + 6) % 7;

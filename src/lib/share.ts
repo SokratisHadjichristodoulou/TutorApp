@@ -84,19 +84,27 @@ export function lessonMessage(input: {
   return lines.join("\n");
 }
 
+/** "2 lessons", "1 month", "1 month and 2 lessons": what an amount owed is for. Empty for neither. */
+export function owedFor(lessons: number, months = 0): string {
+  const parts = [
+    months > 0 ? `${months} ${months === 1 ? "month" : "months"}` : null,
+    lessons > 0 ? `${lessons} ${lessons === 1 ? "lesson" : "lessons"}` : null,
+  ].filter(Boolean);
+  return parts.join(" and ");
+}
+
 export function reminderMessage(input: {
   parentName?: string | null;
   studentNames: string[];
   tutorName: string;
   amount: string;
   unpaidLessons: number;
+  unpaidMonths?: number;
   paymentNote?: string | null;
   url: string;
 }): string {
-  const forWhat =
-    input.unpaidLessons > 0
-      ? ` for ${input.unpaidLessons} ${input.unpaidLessons === 1 ? "lesson" : "lessons"}`
-      : "";
+  const what = owedFor(input.unpaidLessons, input.unpaidMonths);
+  const forWhat = what ? ` for ${what}` : "";
   const lines = [
     greeting(input.parentName),
     "",

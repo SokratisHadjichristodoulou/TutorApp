@@ -68,7 +68,9 @@ extra effort.
 - Lessons: one-off or weekly repeating; scheduled, completed, cancelled or missed. A completed
   lesson carries a summary the parent sees, homework both see, and private notes only the tutor
   sees.
-- Money: a completed (or charged) lesson adds a charge; a recorded payment reduces the balance.
+- Money: per student, either per lesson (a completed or charged lesson adds a charge) or a fixed
+  monthly fee added at the start of each month, with single lessons still chargeable on top. A
+  recorded payment reduces the balance.
   Payments settle the oldest lessons first. Credit is supported (paying in advance).
 - One currency and one time zone per tutor.
 - Not decided: one payment split across siblings, group lessons, taking card payments,
