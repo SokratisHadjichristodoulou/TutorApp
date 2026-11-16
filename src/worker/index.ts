@@ -45,7 +45,8 @@ export const STUDENT_PAGE = {
   student: "id,tutor_id,name,subject,meeting_url,archived_at",
   tutor: "name,email,timezone,meeting_url",
   materials: "id,kind,title,url,body,file_name,mime_type,size_bytes,from_family,created_at",
-  nextLesson: "id,starts_at,minutes,meeting_url",
+  // groups(name): a group lesson shows the group's name. Never the other students in it.
+  nextLesson: "id,starts_at,minutes,meeting_url,groups(name)",
   homework: "id,starts_at,homework",
 };
 
@@ -53,7 +54,7 @@ export const PARENT_PAGE = {
   parent: "id,tutor_id",
   tutor: "name,email,phone,timezone,currency,payment_note",
   students: "id,name,subject,hue,student_token",
-  lessons: "id,student_id,starts_at,minutes,status,topic,summary,homework,price_cents,charged",
+  lessons: "id,student_id,starts_at,minutes,status,topic,summary,homework,price_cents,charged,groups(name)",
   transactions: "id,student_id,kind,amount_cents,occurred_on,method,note,created_at",
 };
 
@@ -467,9 +468,36 @@ type FeedLesson = {
   topic: string | null;
   meeting_url: string | null;
   updated_at: string;
+  group_id: string | null;
+  group_session_id: string | null;
 };
 type FeedStudent = { id: string; tutor_id: string; name: string; meeting_url: string | null };
-const FEED_LESSON = "id,student_id,starts_at,minutes,status,topic,meeting_url,updated_at";
+const FEED_LESSON = "id,student_id,starts_at,minutes,status,topic,meeting_url,updated_at,group_id,group_session_id";
+
+/**
+ * The tutor's feed shows a group lesson once, not once per student. It is cancelled only when it
+ * is cancelled for everyone.
+ */
+export function oncePerGroupLesson(lessons: FeedLesson[]): FeedLesson[] {
+  const out: FeedLesson[] = [];
+  const bySession = new Map<string, FeedLesson>();
+  for (const lesson of lessons) {
+    if (!lesson.group_session_id) {
+      out.push(lesson);
+      continue;
+    }
+    const first = bySession.get(lesson.group_session_id);
+    if (!first) {
+      const copy = { ...lesson };
+      bySession.set(lesson.group_session_id, copy);
+      out.push(copy);
+      continue;
+    }
+    if (lesson.status !== "cancelled") first.status = first.status === "cancelled" ? lesson.status : first.status;
+    if (lesson.updated_at > first.updated_at) first.updated_at = lesson.updated_at;
+  }
+  return out;
+}
 
 /**
  * A subscribable calendar. The secret is one of three: a tutor's calendar token (all their
@@ -491,20 +519,34 @@ async function calendar(env: Env, rawToken: string): Promise<Response> {
   );
   const tutor = tutors[0];
   if (tutor) {
-    const [lessons, students] = await Promise.all([
+    const [lessons, students, groups] = await Promise.all([
       rest<FeedLesson>(env, `lessons?tutor_id=eq.${tutor.user_id}&starts_at=gte.${since}&select=${FEED_LESSON}&order=starts_at&limit=1000`),
       rest<FeedStudent>(env, `students?tutor_id=eq.${tutor.user_id}&select=id,tutor_id,name,meeting_url`),
+      rest<{ id: string; name: string }>(env, `groups?tutor_id=eq.${tutor.user_id}&select=id,name`),
     ]);
     const byId = new Map(students.map((s) => [s.id, s]));
+    const groupName = new Map(groups.map((g) => [g.id, g.name]));
     return feed(
       "Lessons",
-      lessons.map((lesson) => {
+      oncePerGroupLesson(lessons).map((lesson) => {
+        const topic = lesson.topic ? `: ${lesson.topic}` : "";
+        if (lesson.group_session_id) {
+          return {
+            uid: lesson.group_session_id,
+            start: new Date(lesson.starts_at),
+            minutes: lesson.minutes,
+            title: `${(lesson.group_id && groupName.get(lesson.group_id)) || "Group lesson"} (group)${topic}`,
+            url: lesson.meeting_url ?? tutor.meeting_url,
+            cancelled: lesson.status === "cancelled",
+            updatedAt: new Date(lesson.updated_at),
+          };
+        }
         const student = byId.get(lesson.student_id);
         return {
           uid: lesson.id,
           start: new Date(lesson.starts_at),
           minutes: lesson.minutes,
-          title: `${student?.name ?? "Lesson"}${lesson.topic ? `: ${lesson.topic}` : ""}`,
+          title: `${student?.name ?? "Lesson"}${topic}`,
           url: lesson.meeting_url ?? student?.meeting_url ?? tutor.meeting_url,
           cancelled: lesson.status === "cancelled",
           updatedAt: new Date(lesson.updated_at),
@@ -543,9 +585,10 @@ async function calendar(env: Env, rawToken: string): Promise<Response> {
         uid: lesson.id,
         start: new Date(lesson.starts_at),
         minutes: lesson.minutes,
-        title: `${student.name}'s lesson with ${owner.name}`,
+        title: `${student.name}'s ${lesson.group_session_id ? "group lesson" : "lesson"} with ${owner.name}`,
         description: lesson.topic ?? undefined,
-        url: lesson.meeting_url ?? student.meeting_url ?? owner.meeting_url,
+        // A group lesson's link is the group's, never the student's own one-to-one link.
+        url: lesson.meeting_url ?? (lesson.group_session_id ? null : student.meeting_url) ?? owner.meeting_url,
         cancelled: lesson.status === "cancelled",
         updatedAt: new Date(lesson.updated_at),
       };

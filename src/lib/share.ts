@@ -84,6 +84,44 @@ export function lessonMessage(input: {
   return lines.join("\n");
 }
 
+/**
+ * For the group's own chat: when the next lesson is and the link to join it. One message reaches
+ * every student, instead of one each. Each student's page shows the same Join button.
+ */
+export function groupLessonMessage(input: {
+  groupName: string;
+  tutorName: string;
+  dateLabel: string;
+  time: string;
+  topic?: string | null;
+  meetingUrl?: string | null;
+}): string {
+  const lines = ["Hi everyone,", "", `Our next ${input.groupName} lesson is on ${input.dateLabel} at ${input.time}.`];
+  if (input.topic?.trim()) lines.push(`We'll cover: ${input.topic.trim()}`);
+  if (input.meetingUrl) lines.push("", `Join here: ${input.meetingUrl}`);
+  lines.push("", "The Join button is on your own lesson page too.", "", input.tutorName);
+  return lines.join("\n");
+}
+
+/** For the group's own chat after a lesson: what was covered and the homework. */
+export function groupSummaryMessage(input: {
+  groupName: string;
+  tutorName: string;
+  dateLabel: string;
+  summary?: string | null;
+  homework?: string | null;
+}): string {
+  const lines = ["Hi everyone,", ""];
+  lines.push(
+    input.summary?.trim()
+      ? `In ${input.groupName} on ${input.dateLabel}: ${input.summary.trim()}`
+      : `A note on our ${input.groupName} lesson on ${input.dateLabel}.`,
+  );
+  if (input.homework?.trim()) lines.push("", `Homework: ${input.homework.trim()}`);
+  lines.push("", "It's on your own lesson page too.", "", input.tutorName);
+  return lines.join("\n");
+}
+
 export function reminderMessage(input: {
   parentName?: string | null;
   studentNames: string[];

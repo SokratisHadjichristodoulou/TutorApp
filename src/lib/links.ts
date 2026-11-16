@@ -17,3 +17,8 @@ export function safeHttpUrl(input: string | null | undefined): string | null {
 export function studentHref(id: string, tab?: "lessons" | "materials" | "payments" | "details"): string {
   return `/student?id=${id}${tab ? `&tab=${tab}` : ""}`;
 }
+
+/** A group's page in the tutor's workspace. */
+export function groupHref(id: string): string {
+  return `/group?id=${id}`;
+}

@@ -30,7 +30,17 @@ import {
   touchesBox,
   worldBox,
 } from "@/components/whiteboard/geometry";
-import { PARENT_PAGE, STUDENT_PAGE, accessToken, handle, keyBelongsTo, newStorageKey } from "@/worker/index";
+import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
+import { groupLessonMessage } from "@/lib/share";
+import {
+  PARENT_PAGE,
+  STUDENT_PAGE,
+  accessToken,
+  handle,
+  keyBelongsTo,
+  newStorageKey,
+  oncePerGroupLesson,
+} from "@/worker/index";
 
 const lesson = (id: string, iso: string, priceCents: number, extra = {}) => ({
   id,
@@ -219,7 +229,7 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     students: { id: STUDENT_ID, tutor_id: TUTOR_ID, parent_id: "pp", name: "Alex Jansen", subject: "Maths", hue: 1, rate_cents: 4500, notes: "PRIVATE", meeting_url: null, student_token: STUDENT_TOKEN, archived_at: null },
     parents: { id: "33333333-3333-4333-8333-333333333333", tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
     tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
-    lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z" },
+    lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z", group_id: "g1", group_session_id: "gs1", groups: { name: "GCSE Maths", price_cents: 4500, meeting_url: "https://meet.example/PRIVATE" } },
     materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z" },
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
   };
@@ -228,9 +238,18 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     const url = new URL(String(input));
     asked.push(url.pathname + url.search);
     const table = url.pathname.split("/").pop() as keyof typeof everything;
-    // Like the real API: only the columns that were asked for come back.
+    // Like the real API: only the columns that were asked for come back, and of an embedded
+    // table like groups(name) only its columns that were asked for.
     const columns = (url.searchParams.get("select") ?? "").split(",");
-    const row = Object.fromEntries(Object.entries(everything[table] ?? {}).filter(([k]) => columns.includes(k)));
+    const row = Object.fromEntries(
+      Object.entries((everything[table] ?? {}) as Record<string, unknown>).flatMap(([k, v]): [string, unknown][] => {
+        if (columns.includes(k)) return [[k, v]];
+        const embed = columns.find((c) => c.startsWith(`${k}(`));
+        if (!embed || !v || typeof v !== "object") return [];
+        const inner = embed.slice(k.length + 1, -1).split(";");
+        return [[k, Object.fromEntries(Object.entries(v).filter(([sk]) => inner.includes(sk)))]];
+      }),
+    );
     return new Response(JSON.stringify([row]), { headers: { "content-range": "0-0/1" } });
   }) as typeof fetch;
   try {
@@ -248,6 +267,8 @@ test("worker: a student link never reads or returns money, or private notes", as
   assert.equal(result.status, 200);
   assert.match(body, /Worksheet/);
   assert.match(body, /Ex\. 4/);
+  // A group lesson brings the group's name, and nothing else of the group.
+  assert.match(body, /"groups":\{"name":"GCSE Maths"\}/);
   for (const text of [...asked, body]) {
     assert.doesNotMatch(text, /price_cents|rate_cents|amount_cents|currency|payment_note|transactions|private_notes|PRIVATE|IBAN|4500/);
     assert.doesNotMatch(text, /[(,=]notes\b/);
@@ -263,6 +284,7 @@ test("worker: a parent link never reads or returns files, or private notes", asy
   assert.equal(result.status, 200);
   assert.match(body, /"price_cents":4500/);
   assert.match(body, /"amount_cents":4500/);
+  assert.match(body, /"groups":\{"name":"GCSE Maths"\}/);
   for (const text of [...asked, body]) {
     assert.doesNotMatch(text, /materials|storage|file_name|private_notes|PRIVATE|Worksheet/);
     assert.doesNotMatch(text, /[(,=]notes\b/);
@@ -380,4 +402,114 @@ test("whiteboard: the eraser cuts ink in two and leaves text and pictures", () =
   // Fast movements are swept, not skipped.
   assert.ok(sweep({ x: 0, y: 0 }, { x: 100, y: 0 }, 10).length >= 20);
   assert.equal(densify([0, 0, 10, 0], 2).length, 12);
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* Groups                                                                                       */
+/* ------------------------------------------------------------------------------------------ */
+
+const groupRow = (id: string, studentId: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  tutorId: "t",
+  studentId,
+  startsAt: new Date("2026-11-17T17:00:00Z"),
+  minutes: 60,
+  status: "scheduled" as const,
+  topic: "Algebra",
+  summary: null,
+  homework: null,
+  privateNotes: null,
+  priceCents: 2500,
+  charged: false,
+  meetingUrl: "https://meet.example/group",
+  seriesId: null,
+  groupId: "g1",
+  groupSessionId: "gs1",
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  studentName: name,
+  studentHue: 1,
+  ...extra,
+});
+
+test("groups: a group lesson shows once, where its first row was, with every student", () => {
+  const solo = groupRow("a0", "s9", "Noa", { groupId: null, groupSessionId: null, startsAt: new Date("2026-11-17T15:00:00Z") });
+  const rows = [solo, groupRow("b2", "s2", "Mila"), groupRow("b1", "s1", "Alex"), groupRow("b3", "s3", "Zoe")];
+  const listed = combineSessions(rows, new Map([["g1", { name: "GCSE Maths", hue: 4 }]]));
+  assert.equal(listed.length, 2);
+  assert.equal(listed[0].session, null);
+  assert.equal(listed[0].studentName, "Noa");
+  const group = listed[1];
+  assert.equal(group.studentName, "GCSE Maths");
+  assert.equal(group.studentHue, 4);
+  assert.equal(group.id, "b1", "led by the same row whichever list it came from");
+  assert.deepEqual(group.session?.members.map((m) => m.name), ["Alex", "Mila", "Zoe"]);
+  assert.equal(group.priceCents, 2500, "each student's price, not a total");
+
+  // A deleted group's lessons still show once.
+  const orphan = combineSessions([groupRow("c1", "s1", "Alex", { groupId: null })], new Map());
+  assert.equal(orphan[0].studentName, "Group lesson");
+});
+
+test("groups: a group lesson waits to be logged until every student's row is", () => {
+  assert.equal(sessionStatus(["completed", "scheduled"]), "scheduled");
+  assert.equal(sessionStatus(["completed", "missed"]), "completed");
+  assert.equal(sessionStatus(["missed", "cancelled"]), "missed");
+  assert.equal(sessionStatus(["cancelled", "cancelled"]), "cancelled");
+  const logged = combineSessions(
+    [
+      groupRow("b1", "s1", "Alex", { status: "missed", charged: true, summary: null }),
+      groupRow("b2", "s2", "Mila", { status: "completed", charged: true, summary: "Factorising" }),
+    ],
+    new Map(),
+  );
+  assert.equal(logged[0].status, "completed");
+  assert.equal(logged[0].summary, "Factorising", "the notes come from a row that was taught");
+  assert.equal(logged[0].session?.members.find((m) => m.name === "Alex")?.status, "missed");
+});
+
+test("groups: a new group gets the colour used least", () => {
+  assert.equal(leastUsedHue([], 6), 0);
+  assert.equal(leastUsedHue([0, 1, 2], 6), 3);
+  assert.equal(leastUsedHue([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5], 6), 5);
+});
+
+test("groups: the tutor's calendar has one event per group lesson", () => {
+  const feed = (id: string, session: string | null, status: string, updated: string) => ({
+    id,
+    student_id: id,
+    starts_at: "2026-11-17T17:00:00Z",
+    minutes: 60,
+    status,
+    topic: null,
+    meeting_url: null,
+    updated_at: updated,
+    group_id: session ? "g1" : null,
+    group_session_id: session,
+  });
+  const out = oncePerGroupLesson([
+    feed("a", "gs1", "cancelled", "2026-11-01T00:00:00Z"),
+    feed("b", "gs1", "scheduled", "2026-11-03T00:00:00Z"),
+    feed("c", null, "scheduled", "2026-11-01T00:00:00Z"),
+    feed("d", "gs2", "cancelled", "2026-11-01T00:00:00Z"),
+    feed("e", "gs2", "cancelled", "2026-11-02T00:00:00Z"),
+  ]);
+  assert.deepEqual(out.map((l) => l.id), ["a", "c", "d"]);
+  assert.equal(out[0].status, "scheduled", "cancelled only when cancelled for everyone");
+  assert.equal(out[0].updated_at, "2026-11-03T00:00:00Z");
+  assert.equal(out[2].status, "cancelled");
+});
+
+test("groups: one message to the group carries the lesson and its link", () => {
+  const text = groupLessonMessage({
+    groupName: "GCSE Maths",
+    tutorName: "Maria",
+    dateLabel: "Tue 17 Nov",
+    time: "17:00",
+    topic: "Algebra",
+    meetingUrl: "https://meet.example/group",
+  });
+  assert.match(text, /^Hi everyone,/);
+  assert.match(text, /Our next GCSE Maths lesson is on Tue 17 Nov at 17:00\./);
+  assert.match(text, /Join here: https:\/\/meet\.example\/group/);
 });
