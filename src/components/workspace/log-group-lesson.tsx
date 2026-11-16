@@ -194,7 +194,6 @@ function GroupLogForm({
               rows={3}
               maxLength={4000}
               defaultValue={lesson.summary ?? lesson.topic ?? ""}
-              autoFocus={unlogged}
             />
           </Field>
           <Field label="Homework" htmlFor="group-log-homework" optional hint="Shown to every student in the group.">
