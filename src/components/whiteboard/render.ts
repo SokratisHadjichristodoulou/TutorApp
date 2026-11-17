@@ -1,4 +1,4 @@
-import { LINE_HEIGHT, unionBox, worldBox, type Item } from "./geometry";
+import { LINE_HEIGHT, boxesTouch, pageRects, unionBox, worldBox, type Item } from "./geometry";
 import type { Camera } from "./store";
 
 /** Pictures by their stored id, once the browser has decoded them. */
@@ -138,6 +138,44 @@ export async function exportPng(items: Item[], pictures: Pictures, font: string)
   ctx.setTransform(scale, 0, 0, scale, (pad - box.minX) * scale, (pad - box.minY) * scale);
   for (const item of items) drawItem(ctx, item, pictures, font);
   return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+}
+
+/**
+ * The board as pictures, one per page (see `pageRects`): a small board is one picture cropped to
+ * what is drawn, a big one is cut into page-sized pictures numbered "2 / 3" in the corner, so
+ * every part stays readable. Empty for an empty board.
+ */
+export async function exportPages(items: Item[], pictures: Pictures, font: string): Promise<Blob[]> {
+  const pages = pageRects(items);
+  if (pages.length <= 1) {
+    const one = await exportPng(items, pictures, font);
+    return one ? [one] : [];
+  }
+  const scale = 2;
+  const blobs: Blob[] = [];
+  for (const [index, page] of pages.entries()) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round((page.maxX - page.minX) * scale);
+    canvas.height = Math.round((page.maxY - page.minY) * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) continue;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, -page.minX * scale, -page.minY * scale);
+    for (const item of items) {
+      if (boxesTouch(worldBox(item), page)) drawItem(ctx, item, pictures, font);
+    }
+    // The page number, small and grey, in the bottom corner.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "oklch(0.6 0.02 165)";
+    ctx.font = `${13 * scale}px ${font}`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${index + 1} / ${pages.length}`, canvas.width - 14 * scale, canvas.height - 10 * scale);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (blob) blobs.push(blob);
+  }
+  return blobs;
 }
 
 /**

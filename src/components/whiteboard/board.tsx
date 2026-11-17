@@ -25,7 +25,7 @@ import { Field, Input, Select } from "@/components/ui/field";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { putWithProgress } from "@/components/upload";
 import { finishUpload, startUpload } from "@/lib/actions/materials";
-import { listStudents } from "@/lib/data/queries";
+import { listGroups, listStudents } from "@/lib/data/queries";
 import type { Student } from "@/lib/db/schema";
 import { requireReadyTutor } from "@/lib/session";
 import {
@@ -47,8 +47,9 @@ import {
   type Item,
   type Point,
   type TextItem,
+  isMouseWheel,
 } from "./geometry";
-import { drawScene, exportPng, measureText, preparePicture, type Pictures } from "./render";
+import { drawScene, exportPages, measureText, preparePicture, type Pictures } from "./render";
 import { deleteBoard, listBoards, loadImage, saveBoard, saveImage, type Board as BoardDoc, type Camera } from "./store";
 
 type Tool = "select" | "pen" | "line" | "text" | "eraser";
@@ -155,8 +156,8 @@ function pointInPolygon(p: Point, poly: Point[]): boolean {
 /**
  * The tutor's whiteboard: draw with a pen, rule straight lines, write text, paste or drop in
  * pictures, rub out ink, and select anything to move, resize, turn, recolour, copy or delete it.
- * Boards are saved in this browser as you go; "Send to student" puts a picture of the board into
- * a student's materials.
+ * Boards are saved in this browser as you go. Right-drag moves around, the mouse wheel zooms.
+ * "Send" puts the board into a student's or a group's materials, cut into pages when it is big.
  */
 export function Whiteboard() {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -566,6 +567,9 @@ export function Whiteboard() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // What the last scroll came from, kept for a moment so one scroll is never half zoom and
+    // half move.
+    let device: { mouse: boolean; at: number } | null = null;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
@@ -573,6 +577,14 @@ export function Whiteboard() {
       // A trackpad pinch arrives as a wheel with Ctrl held; so does Ctrl + mouse wheel.
       if (e.ctrlKey || e.metaKey) {
         zoomAt(at, cameraRef.current.z * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.01)));
+        return;
+      }
+      // A mouse wheel zooms about the pointer, a notch at a time. Two fingers on a trackpad
+      // still move the board: zooming there would make a trackpad hard to use.
+      if (!device || e.timeStamp - device.at > 250) device = { mouse: isMouseWheel(e), at: e.timeStamp };
+      device.at = e.timeStamp;
+      if (device.mouse) {
+        if (e.deltaY !== 0) zoomAt(at, cameraRef.current.z * Math.pow(1.15, -Math.sign(e.deltaY)));
         return;
       }
       const c = cameraRef.current;
@@ -902,7 +914,8 @@ export function Whiteboard() {
     const id = e.pointerId;
     // With a stylus in use, a resting palm or finger moves the board instead of drawing.
     const fingerWithPen = e.pointerType === "touch" && penSeenRef.current;
-    if (spaceRef.current || e.button === 1 || fingerWithPen) {
+    // The middle or right mouse button drags the board around, whatever the tool.
+    if (spaceRef.current || e.button === 1 || e.button === 2 || fingerWithPen) {
       gestureRef.current = { type: "pan", id, last: screen };
       canvas.style.cursor = "grabbing";
       return;
@@ -1095,16 +1108,23 @@ export function Whiteboard() {
 
   const { camera, count, selected, inkSelected } = view;
 
+  // One picture for a small board; a big one is cut into pages, one picture each.
   const download = async () => {
     flushSave();
-    const blob = await exportPng(itemsRef.current, picturesRef.current, fontRef.current);
-    if (!blob) return toast("The board is empty.");
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${boardRef.current?.name ?? "Whiteboard"}.png`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const pages = await exportPages(itemsRef.current, picturesRef.current, fontRef.current);
+    if (pages.length === 0) return toast("The board is empty.");
+    const name = boardRef.current?.name ?? "Whiteboard";
+    for (const [index, blob] of pages.entries()) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = pages.length === 1 ? `${name}.png` : `${name} - page ${index + 1} of ${pages.length}.png`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      // Browsers drop downloads that start in the same instant.
+      if (index < pages.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 350));
+    }
+    if (pages.length > 1) toast.success(`Downloaded as ${pages.length} pages`);
   };
 
   const switchTo = (next: BoardDoc) => {
@@ -1308,12 +1328,12 @@ export function Whiteboard() {
           </div>
         </div>
         <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
-          <IconButton label="Download as a picture" disabled={count === 0} onClick={download}>
+          <IconButton label="Download as pictures, one per page" disabled={count === 0} onClick={download}>
             <Download className="size-5" aria-hidden="true" />
           </IconButton>
           <Button size="sm" icon={<Send className="size-4" aria-hidden="true" />} disabled={count === 0} onClick={() => setSending(true)}>
             <span>
-              Send<span className="max-sm:sr-only"> to student</span>
+              Send<span className="max-sm:sr-only"> the board</span>
             </span>
           </Button>
         </div>
@@ -1355,7 +1375,7 @@ export function Whiteboard() {
         <SendDialog
           boardName={view.boardName}
           onClose={() => setSending(false)}
-          picture={() => exportPng(itemsRef.current, picturesRef.current, fontRef.current)}
+          pages={() => exportPages(itemsRef.current, picturesRef.current, fontRef.current)}
         />
       ) : null}
     </div>
@@ -1553,29 +1573,35 @@ function RenameDialog({
   );
 }
 
-/** Puts a picture of the board into one student's materials, where their page shows it. */
+/**
+ * Puts the board into a student's materials, or a group's, where their pages show it: one
+ * picture, or one per page for a big board.
+ */
 function SendDialog({
   boardName,
   onClose,
-  picture,
+  pages,
 }: {
   boardName: string;
   onClose: () => void;
-  picture: () => Promise<Blob | null>;
+  pages: () => Promise<Blob[]>;
 }) {
   const [students, setStudents] = useState<Student[] | null>(null);
-  const [studentId, setStudentId] = useState("");
+  const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
+  // "s:<id>" for a student, "g:<id>" for a group.
+  const [to, setTo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
     requireReadyTutor()
-      .then((tutor) => listStudents(tutor.userId))
-      .then((list) => {
+      .then((tutor) => Promise.all([listStudents(tutor.userId), listGroups(tutor.userId)]))
+      .then(([list, groupList]) => {
         if (!live) return;
         setStudents(list);
-        setStudentId((current) => current || list[0]?.id || "");
+        setGroups(groupList.map((g) => ({ id: g.id, name: g.name })));
+        setTo((current) => current || (list[0] ? `s:${list[0].id}` : groupList[0] ? `g:${groupList[0].id}` : ""));
       })
       .catch(() => live && setError("Your students couldn't be loaded. Try again."));
     return () => {
@@ -1584,21 +1610,29 @@ function SendDialog({
   }, []);
 
   const send = async () => {
-    const student = students?.find((s) => s.id === studentId);
-    if (!student) return;
+    const [kind, id] = to.split(":");
+    const name = kind === "g" ? groups.find((g) => g.id === id)?.name : students?.find((s) => s.id === id)?.name;
+    if (!id || !name) return;
+    const owner = kind === "g" ? { groupId: id } : { studentId: id };
     setError(null);
     setProgress(0);
     try {
-      const blob = await picture();
-      if (!blob) throw new Error("The board is empty.");
+      const blobs = await pages();
+      if (blobs.length === 0) throw new Error("The board is empty.");
       const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date());
-      const fileName = `${boardName} ${day}.png`;
-      const started = await startUpload({ studentId, fileName, size: blob.size, contentType: "image/png" });
-      if (!started.ok) throw new Error(started.error);
-      await putWithProgress(started.data.url, new File([blob], fileName, { type: "image/png" }), started.data.contentType, setProgress);
-      const finished = await finishUpload({ studentId, key: started.data.key, fileName, contentType: started.data.contentType });
-      if (!finished.ok) throw new Error(finished.error);
-      toast.success(`Sent to ${student.name}'s materials`);
+      for (const [index, blob] of blobs.entries()) {
+        const fileName =
+          blobs.length === 1 ? `${boardName} ${day}.png` : `${boardName} ${day} - page ${index + 1} of ${blobs.length}.png`;
+        const started = await startUpload({ ...owner, fileName, size: blob.size, contentType: "image/png" });
+        if (!started.ok) throw new Error(started.error);
+        await putWithProgress(started.data.url, new File([blob], fileName, { type: "image/png" }), started.data.contentType, (p) =>
+          setProgress((index + p) / blobs.length),
+        );
+        const finished = await finishUpload({ ...owner, key: started.data.key, fileName, contentType: started.data.contentType });
+        if (!finished.ok) throw new Error(finished.error);
+      }
+      const what = blobs.length === 1 ? "Sent" : `Sent as ${blobs.length} pages`;
+      toast.success(kind === "g" ? `${what} to the ${name} group's materials` : `${what} to ${name}'s materials`);
       onClose();
     } catch (e) {
       setProgress(null);
@@ -1610,21 +1644,32 @@ function SendDialog({
     <Dialog
       open
       onOpenChange={(open) => !open && progress === null && onClose()}
-      title="Send to a student"
-      description="A picture of the whole board goes into their materials. They see it on their page."
+      title="Send the board"
+      description="It goes into their materials as a picture, or one picture per page for a big board, and shows on their page."
     >
       <div className="flex flex-col gap-4">
         <FormError message={error} />
-        {students && students.length === 0 ? (
+        {students && students.length === 0 && groups.length === 0 ? (
           <p className="text-ink-2">Add a student first, then send them the board.</p>
         ) : (
-          <Field label="Student" htmlFor="send-student">
-            <Select id="send-student" value={studentId} disabled={!students} onChange={(e) => setStudentId(e.target.value)}>
-              {(students ?? []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+          <Field label="Send to" htmlFor="send-to">
+            <Select id="send-to" value={to} disabled={!students} onChange={(e) => setTo(e.target.value)}>
+              <optgroup label="Students">
+                {(students ?? []).map((s) => (
+                  <option key={s.id} value={`s:${s.id}`}>
+                    {s.name}
+                  </option>
+                ))}
+              </optgroup>
+              {groups.length > 0 ? (
+                <optgroup label="Groups: every student in it">
+                  {groups.map((g) => (
+                    <option key={g.id} value={`g:${g.id}`}>
+                      {g.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
             </Select>
           </Field>
         )}
@@ -1633,10 +1678,11 @@ function SendDialog({
         <Button variant="secondary" onClick={onClose} disabled={progress !== null}>
           Cancel
         </Button>
-        <Button onClick={send} loading={progress !== null} disabled={!studentId}>
+        <Button onClick={send} loading={progress !== null} disabled={!to}>
           {progress !== null ? `Sending ${Math.round(progress * 100)}%` : "Send"}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
+

@@ -29,8 +29,10 @@ each parent.
   calendars.
 - **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
   pictures pasted, dropped or chosen from a file. The select tool moves, resizes, turns, recolours,
-  copies and deletes anything; Undo and Redo cover every change. Boards are saved in the tutor's
-  browser as they draw. "Send to student" puts a picture of the board into a student's materials.
+  copies and deletes anything; Undo and Redo cover every change. Right-drag (or Space-drag, or two
+  fingers) moves around; the mouse wheel, a pinch or Ctrl + scroll zooms. Boards are saved in the
+  tutor's browser as they draw. Download and "Send" (to a student or a whole group) give one
+  picture for a small board, and cut a big one into page-sized pictures, numbered in the corner.
 
 ## Stack
 
