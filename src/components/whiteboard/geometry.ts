@@ -285,3 +285,62 @@ export function snapLine(from: Point, to: Point): Point {
 export function duplicate(items: Item[], dx: number, dy: number): Item[] {
   return items.map((item) => ({ ...item, id: newId(), x: item.x + dx, y: item.y + dy }));
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/* Pages                                                                                       */
+/* ------------------------------------------------------------------------------------------ */
+
+/** One exported page, in board units: A4 landscape proportions, about a screen's worth of board. */
+export const PAGE = { w: 1200, h: 848 } as const;
+/** Space left around what is drawn. */
+export const PAGE_PAD = 32;
+
+/**
+ * Where to cut a board into pages. A board that fits on one page is one page, cropped to what is
+ * drawn. A bigger one is a grid of whole pages centred on the drawing, in reading order, leaving
+ * out any page with nothing on it.
+ */
+export function pageRects(items: Item[]): Box[] {
+  const content = unionBox(items.map(worldBox));
+  if (!content) return [];
+  const box = {
+    minX: content.minX - PAGE_PAD,
+    minY: content.minY - PAGE_PAD,
+    maxX: content.maxX + PAGE_PAD,
+    maxY: content.maxY + PAGE_PAD,
+  };
+  const w = box.maxX - box.minX;
+  const h = box.maxY - box.minY;
+  if (w <= PAGE.w && h <= PAGE.h) return [box];
+  const cols = Math.ceil(w / PAGE.w);
+  const rows = Math.ceil(h / PAGE.h);
+  const left = box.minX - (cols * PAGE.w - w) / 2;
+  const top = box.minY - (rows * PAGE.h - h) / 2;
+  const boxes = items.map(worldBox);
+  const pages: Box[] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const page = {
+        minX: left + col * PAGE.w,
+        minY: top + row * PAGE.h,
+        maxX: left + (col + 1) * PAGE.w,
+        maxY: top + (row + 1) * PAGE.h,
+      };
+      if (boxes.some((b) => boxesTouch(b, page))) pages.push(page);
+    }
+  }
+  return pages;
+}
+
+/**
+ * Whether a scroll came from a mouse wheel rather than two fingers on a trackpad. Browsers do not
+ * say, so this goes by how they report each: a trackpad's legacy wheelDeltaY is exactly -3 times
+ * deltaY in Chrome, Edge and Safari, and Firefox reports a mouse wheel in lines.
+ */
+export function isMouseWheel(e: { deltaMode: number; deltaX: number; deltaY: number; wheelDeltaY?: number }): boolean {
+  if (e.deltaMode !== 0) return true;
+  if (e.deltaX !== 0) return false;
+  const legacy = e.wheelDeltaY;
+  if (typeof legacy === "number" && legacy !== 0) return legacy !== -3 * e.deltaY;
+  return false;
+}

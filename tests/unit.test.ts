@@ -20,9 +20,12 @@ import {
   aboutPivot,
   densify,
   erase,
+  PAGE,
   hits,
+  isMouseWheel,
   itemAt,
   makeStroke,
+  pageRects,
   snapAngle,
   sweep,
   toLocal,
@@ -597,4 +600,34 @@ test("groups: one message to the group carries the lesson and its link", () => {
   assert.match(text, /^Hi everyone,/);
   assert.match(text, /Our next GCSE Maths lesson is on Tue 17 Nov at 17:00\./);
   assert.match(text, /Join here: https:\/\/meet\.example\/group/);
+});
+
+test("whiteboard: a small board is one picture, a big one is cut into pages with ink on them", () => {
+  const dot = (x: number, y: number) => makeStroke([x, y, x + 10, y + 10], "#000", 4);
+  assert.deepEqual(pageRects([]), []);
+  const small = pageRects([dot(0, 0), dot(300, 200)]);
+  assert.equal(small.length, 1);
+  assert.ok(small[0].maxX - small[0].minX < PAGE.w, "a small board is cropped to what is drawn");
+  // Ink at both ends of a wide board, nothing in between: the empty middle page is left out.
+  const wide = pageRects([dot(0, 0), dot(3000, 0)]);
+  assert.equal(wide.length, 2);
+  for (const page of wide) {
+    assert.equal(Math.round(page.maxX - page.minX), PAGE.w);
+    assert.equal(Math.round(page.maxY - page.minY), PAGE.h);
+  }
+  assert.ok(wide[0].minX < wide[1].minX, "in reading order");
+  // Two rows and two columns, read across then down.
+  const grid = pageRects([dot(0, 0), dot(2000, 0), dot(0, 1400), dot(2000, 1400)]);
+  assert.equal(grid.length, 4);
+  assert.ok(grid[0].minY === grid[1].minY && grid[1].minX > grid[0].minX && grid[2].minY > grid[0].minY);
+});
+
+test("whiteboard: a mouse wheel zooms, two fingers on a trackpad move", () => {
+  // Chrome and Safari: a wheel notch, and a trackpad, whose legacy delta is exactly -3 times.
+  assert.equal(isMouseWheel({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaY: -120 }), true);
+  assert.equal(isMouseWheel({ deltaMode: 0, deltaX: 0, deltaY: 4, wheelDeltaY: -12 }), false);
+  assert.equal(isMouseWheel({ deltaMode: 0, deltaX: 3, deltaY: 10, wheelDeltaY: -30 }), false);
+  // Firefox: a mouse wheel scrolls in lines, a trackpad in pixels.
+  assert.equal(isMouseWheel({ deltaMode: 1, deltaX: 0, deltaY: 3 }), true);
+  assert.equal(isMouseWheel({ deltaMode: 0, deltaX: 0, deltaY: 12 }), false);
 });
