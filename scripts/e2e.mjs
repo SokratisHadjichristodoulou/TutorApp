@@ -395,6 +395,19 @@ const savedItems = () =>
         };
       }),
   );
+/** The camera of the board on screen, as last saved: where it looks and how far it is zoomed. */
+const savedCamera = () =>
+  page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("tutorapp-whiteboard");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction("boards").objectStore("boards").getAll();
+          all.onsuccess = () => resolve(all.result.sort((a, b) => b.updatedAt - a.updatedAt)[0]?.camera);
+        };
+      }),
+  );
 let canvasBox;
 // Drawing starts right of x = 200: the toolbar and its colour panel float over the left edge.
 const onBoard = (x, y) => [canvasBox.x + x, canvasBox.y + y];
@@ -480,11 +493,66 @@ await step("whiteboard: kept after a reload", async () => {
 
 await step("whiteboard: send to a student's materials", async () => {
   await page.getByRole("button", { name: /^Send/ }).click();
-  await page.getByRole("dialog").getByLabel("Student", { exact: true }).selectOption({ label: "Alex Jansen" });
+  await page.getByRole("dialog").getByLabel("Send to", { exact: true }).selectOption({ label: "Alex Jansen" });
   await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
   await toast("Sent to Alex Jansen's materials");
   await page.goto(`${studentUrl}&tab=materials`);
   await page.getByRole("link", { name: /^Board 1 .*\.png$/ }).first().waitFor({ timeout: 15000 });
+});
+
+await step("whiteboard: right-drag moves the board and the mouse wheel zooms", async () => {
+  await page.goto(`${base}/whiteboard`);
+  await page.locator("[data-whiteboard][data-ready]").waitFor();
+  canvasBox = await page.locator("[data-whiteboard] canvas").boundingBox();
+  const items = await boardCount();
+  const before = await savedCamera();
+  await page.mouse.move(...onBoard(700, 400));
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(...onBoard(500, 300), { steps: 6 });
+  await page.mouse.up({ button: "right" });
+  await page.waitForTimeout(800);
+  const moved = await savedCamera();
+  if (Math.round((moved.x - before.x) * before.z) !== 200 || Math.round((moved.y - before.y) * before.z) !== 100)
+    throw new Error(`right-drag moved the view by ${moved.x - before.x}, ${moved.y - before.y}`);
+  if ((await boardCount()) !== items) throw new Error("right-drag drew or erased something");
+  await page.mouse.move(...onBoard(600, 350));
+  await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(800);
+  const zoomed = await savedCamera();
+  if (!(zoomed.z > moved.z)) throw new Error(`the wheel did not zoom in (${moved.z} to ${zoomed.z})`);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 100);
+  await page.waitForTimeout(800);
+  const out = await savedCamera();
+  if (!(out.z < zoomed.z / 2)) throw new Error(`the wheel did not zoom out (${zoomed.z} to ${out.z})`);
+  return `zoom ${moved.z.toFixed(2)} → ${zoomed.z.toFixed(2)} → ${out.z.toFixed(2)}`;
+});
+
+await step("whiteboard: a big board downloads and sends as page-sized pictures", async () => {
+  // Zoomed far out, a line from one side of the screen to the other spans several pages.
+  await page.keyboard.press("l");
+  await page.mouse.move(...onBoard(240, 650));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(canvasBox.width - 40, 650), { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  const files = [];
+  const collect = (download) => files.push(download.suggestedFilename());
+  page.on("download", collect);
+  await page.getByRole("button", { name: "Download as pictures, one per page" }).click();
+  await toast("Downloaded as");
+  await page.waitForTimeout(1500);
+  page.off("download", collect);
+  const pages = files.length;
+  if (pages < 2 || !files.every((name, i) => name === `Board 1 - page ${i + 1} of ${pages}.png`))
+    throw new Error(`downloaded ${files.join(", ") || "nothing"}`);
+  await page.getByRole("button", { name: /^Send/ }).click();
+  await page.getByRole("dialog").getByLabel("Send to", { exact: true }).selectOption({ label: "Alex Jansen" });
+  await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
+  await toast(`Sent as ${pages} pages to Alex Jansen's materials`);
+  await page.goto(`${studentUrl}&tab=materials`);
+  for (let i = 1; i <= pages; i++)
+    await page.getByRole("link", { name: new RegExp(`^Board 1 .* - page ${i} of ${pages}\\.png$`) }).first().waitFor({ timeout: 15000 });
+  return `${pages} pages`;
 });
 
 await step("student calendar feed", async () => {
