@@ -5,7 +5,7 @@ import Link from "@/components/link";
 import { GroupMenu, MessageGroupButton } from "@/components/groups/group-actions";
 import { EditGroupButton, type GroupDefaults } from "@/components/groups/group-form";
 import { Loaded } from "@/components/shell/loaded";
-import { MaterialsPanel, type MaterialItem } from "@/components/students/materials";
+import { MaterialsPanel, toMaterialItem, toMaterialLesson } from "@/components/students/materials";
 import { NotHere } from "@/components/shell/not-here";
 import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageSkeleton, Panel } from "@/components/ui/layout";
@@ -13,12 +13,12 @@ import { GroupAvatar, StudentAvatar } from "@/components/ui/student";
 import { NewLessonButton } from "@/components/workspace/buttons";
 import { LessonRow } from "@/components/workspace/lesson-row";
 import { Workspace } from "@/components/workspace/workspace";
-import { byGroupLesson, groupLessons, groupMaterials, listGroups } from "@/lib/data/queries";
+import { byGroupLesson, groupLessons, groupMaterials, listGroups, materialSets } from "@/lib/data/queries";
 import { toLessonLite, workspaceData } from "@/lib/data/workspace";
 import { studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
-import { dayKey, fmtDate, fmtMinutes } from "@/lib/time";
+import { dayKey, fmtMinutes } from "@/lib/time";
 import { isUuid } from "@/lib/tokens";
 
 async function loadGroup(query: URLSearchParams) {
@@ -26,11 +26,12 @@ async function loadGroup(query: URLSearchParams) {
   const id = query.get("id") ?? "";
   if (!isUuid(id)) return <NotHere />;
   const now = new Date();
-  const [data, groups, rows, materialRows] = await Promise.all([
+  const [data, groups, rows, materialRows, lessonSets] = await Promise.all([
     workspaceData(tutor, now),
     listGroups(tutor.userId),
     groupLessons(tutor.userId, id).then((found) => byGroupLesson(tutor.userId, found)),
     groupMaterials(tutor.userId, id),
+    materialSets(tutor.userId, { groupId: id }),
   ]);
   const group = groups.find((g) => g.id === id);
   if (!group) return <NotHere />;
@@ -43,19 +44,8 @@ async function loadGroup(query: URLSearchParams) {
   const next = upcoming[0] ?? null;
   const nowMs = now.getTime();
   const today = dayKey(now, tutor.timezone);
-  const materials: MaterialItem[] = materialRows.map((m) => ({
-    id: m.id,
-    kind: m.kind,
-    title: m.title,
-    url: m.url,
-    body: m.body,
-    fileName: m.fileName,
-    mimeType: m.mimeType,
-    sizeBytes: m.sizeBytes,
-    fromFamily: m.fromFamily,
-    shared: m.shared,
-    dateLabel: fmtDate(dayKey(m.createdAt, tutor.timezone), today),
-  }));
+  const materials = materialRows.map((m) => toMaterialItem(m, tutor.timezone, today));
+  const materialLessons = lessonSets.map((l) => toMaterialLesson(l, tutor.timezone, today));
 
   const formValues = {
     id: group.id,
@@ -169,7 +159,7 @@ async function loadGroup(query: URLSearchParams) {
             <h2 id="group-materials-heading" className="text-lead font-bold">
               Materials
             </h2>
-            <MaterialsPanel owner={{ groupId: group.id }} items={materials} />
+            <MaterialsPanel owner={{ groupId: group.id }} items={materials} lessons={materialLessons} />
           </section>
           {past.length > 0 ? (
             <Panel title="Record" flush>

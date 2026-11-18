@@ -31,10 +31,23 @@ export function tokenFromPath(pathname: string): string {
 export type StudentPage = {
   student: Pick<Student, "name" | "subject" | "meetingUrl">;
   tutor: Pick<Tutor, "name" | "email" | "timezone" | "meetingUrl">;
-  materials: Pick<
+  materials: (Pick<
     Material,
-    "id" | "kind" | "title" | "url" | "body" | "fileName" | "mimeType" | "sizeBytes" | "fromFamily" | "createdAt"
-  >[];
+    | "id"
+    | "kind"
+    | "title"
+    | "url"
+    | "body"
+    | "fileName"
+    | "mimeType"
+    | "sizeBytes"
+    | "fromFamily"
+    | "createdAt"
+    | "setId"
+  > & {
+    /** The lesson it is filed under: its title and a few words. */
+    lesson: { id: string; title: string; description: string | null } | null;
+  })[];
   nextLesson: (Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> & { groupName: string | null }) | null;
   homeworkLesson: Pick<Lesson, "id" | "startsAt" | "homework"> | null;
   /** The groups the student is in, each with its next lesson. Never the other students. */
@@ -60,7 +73,17 @@ const toMaterial = (m: Row): StudentPage["materials"][number] => ({
   sizeBytes: typeof m.size_bytes === "number" ? m.size_bytes : null,
   fromFamily: m.from_family === true,
   createdAt: new Date(String(m.created_at)),
+  setId: text(m.set_id),
+  lesson: toLesson(m.material_sets),
 });
+
+/** The lesson a material is filed under, from its `material_sets(id,title,description)`. */
+function toLesson(value: unknown): StudentPage["materials"][number]["lesson"] {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Row;
+  if (typeof row.id !== "string" || typeof row.title !== "string") return null;
+  return { id: row.id, title: row.title, description: text(row.description) };
+}
 
 /** Materials, homework and the next lesson of one student. Money never appears on this page. */
 export async function studentPageByToken(token: string): Promise<StudentPage | null> {

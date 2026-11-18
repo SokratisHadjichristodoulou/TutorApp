@@ -10,7 +10,7 @@
  *   GET  /s/<token>/files/<id>           a student opens a shared file, theirs or their group's
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
  *   GET  /files/<id>                     a tutor opens one of their files
- *   POST /api/uploads[/finish]           a tutor sends a file to a student or a group
+ *   POST /api/uploads[/finish]           a tutor sends a file to a student or a group, or a lesson of theirs
  *   POST /api/files/delete               a tutor's deleted files leave storage
  *   GET  /cal/<token>.ics                calendar feeds
  *
@@ -44,7 +44,10 @@ const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
 export const STUDENT_PAGE = {
   student: "id,tutor_id,name,subject,meeting_url,archived_at",
   tutor: "name,email,timezone,meeting_url",
-  materials: "id,kind,title,url,body,file_name,mime_type,size_bytes,from_family,created_at",
+  // material_sets(...): the lesson a file is filed under, its title and few words. A lesson is
+  // read only through a shared file in it, so one whose files are all hidden stays off the page.
+  materials:
+    "id,kind,title,url,body,file_name,mime_type,size_bytes,from_family,created_at,set_id,material_sets(id,title,description)",
   // groups(name): a group lesson shows the group's name. Never the other students in it.
   nextLesson: "id,starts_at,minutes,meeting_url,groups(name)",
   homework: "id,starts_at,homework",
@@ -52,7 +55,8 @@ export const STUDENT_PAGE = {
   groups: "groups(id,name,subject,meeting_url)",
   groupLessons: "id,group_id,starts_at,minutes,meeting_url",
   // What the tutor shared with those groups. Read only for groups the student is in.
-  groupMaterials: "id,group_id,kind,title,url,body,file_name,mime_type,size_bytes,created_at",
+  groupMaterials:
+    "id,group_id,kind,title,url,body,file_name,mime_type,size_bytes,created_at,set_id,material_sets(id,title,description)",
 };
 
 export const PARENT_PAGE = {
@@ -459,10 +463,24 @@ async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, 
     return fail("Files can be up to 25 MB.");
   }
 
+  // A tutor's file can go into one of the lessons on the same shelf: same tutor, same student or group.
+  let setId: string | null = null;
+  if (!owner.fromFamily && input.setId != null) {
+    if (typeof input.setId !== "string" || !isUuid(input.setId)) return fail("That lesson no longer exists.");
+    const shelf = typeof owner.owner === "string" ? `student_id=eq.${owner.owner}` : `group_id=eq.${owner.owner.groupId}`;
+    const found = await rest<{ id: string }>(
+      env,
+      `material_sets?id=eq.${input.setId}&tutor_id=eq.${owner.tutorId}&${shelf}&select=id&limit=1`,
+    );
+    if (found.length === 0) return fail("That lesson no longer exists.");
+    setId = input.setId;
+  }
+
   const fileName = cleanFileName(typeof input.fileName === "string" ? input.fileName : "");
   await insertMaterial(env, {
     tutor_id: owner.tutorId,
     ...(typeof owner.owner === "string" ? { student_id: owner.owner } : { group_id: owner.owner.groupId }),
+    ...(setId ? { set_id: setId } : {}),
     kind: "file",
     title: fileName,
     storage_key: key,

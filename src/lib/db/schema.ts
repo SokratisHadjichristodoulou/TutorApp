@@ -10,6 +10,7 @@ import type {
   LessonStatus,
   MaterialKind,
   MaterialRow,
+  MaterialSetRow,
   ParentRow,
   StudentRow,
   TransactionKind,
@@ -123,6 +124,8 @@ export type Material = {
   /** Set for a material shared with every student in a group. */
   groupId: string | null;
   lessonId: string | null;
+  /** The lesson on the materials shelf it is filed under, if any. */
+  setId: string | null;
   kind: MaterialKind;
   title: string;
   url: string | null;
@@ -239,6 +242,7 @@ export const toMaterial = (r: MaterialRow): Material => ({
   studentId: r.student_id,
   groupId: r.group_id ?? null,
   lessonId: r.lesson_id,
+  setId: r.set_id ?? null,
   kind: r.kind,
   title: r.title,
   url: r.url,
@@ -249,6 +253,25 @@ export const toMaterial = (r: MaterialRow): Material => ({
   sizeBytes: r.size_bytes,
   fromFamily: r.from_family,
   shared: r.shared,
+  createdAt: new Date(r.created_at),
+});
+
+/** A lesson on the materials shelf: files the tutor uploaded together, with a title and a few words. */
+export type MaterialSet = {
+  id: string;
+  studentId: string | null;
+  groupId: string | null;
+  title: string;
+  description: string | null;
+  createdAt: Date;
+};
+
+export const toMaterialSet = (r: MaterialSetRow): MaterialSet => ({
+  id: r.id,
+  studentId: r.student_id,
+  groupId: r.group_id,
+  title: r.title,
+  description: r.description,
   createdAt: new Date(r.created_at),
 });
 

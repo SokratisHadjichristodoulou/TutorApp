@@ -2,12 +2,14 @@ import {
   toGroup,
   toLesson,
   toMaterial,
+  toMaterialSet,
   toParent,
   toStudent,
   toTransaction,
   type Group,
   type Lesson,
   type Material,
+  type MaterialSet,
   type Parent,
   type Student,
   type Transaction,
@@ -16,6 +18,7 @@ import { combineSessions, type Combined } from "@/lib/groups";
 import { buildLedger, type Ledger } from "@/lib/ledger";
 import { maybe, must, selectAll } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/browser";
+import type { MaterialOwner } from "@/lib/storage";
 
 export type LessonRow = Lesson & { studentName: string; studentHue: number };
 /** A lesson in the tutor's lists, where a group lesson shows once for the whole group. */
@@ -303,4 +306,17 @@ export async function recentPayments(tutorId: string, limit = 30) {
     studentName: index.get(row.student_id)?.name ?? "Student",
     studentHue: index.get(row.student_id)?.hue ?? 0,
   }));
+}
+
+/** The lessons on a student's or a group's materials shelf, newest first. */
+export async function materialSets(tutorId: string, owner: MaterialOwner): Promise<MaterialSet[]> {
+  const supabase = await db();
+  const query = supabase.from("material_sets").select("*").eq("tutor_id", tutorId);
+  const rows = must(
+    await ("groupId" in owner ? query.eq("group_id", owner.groupId) : query.eq("student_id", owner.studentId)).order(
+      "created_at",
+      { ascending: false },
+    ),
+  );
+  return rows.map(toMaterialSet);
 }

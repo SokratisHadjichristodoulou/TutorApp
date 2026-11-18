@@ -24,7 +24,7 @@ import { ConfirmDialog, Dialog, DialogActions, FormError } from "@/components/ui
 import { Field, Input, Select } from "@/components/ui/field";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { putWithProgress } from "@/components/upload";
-import { finishUpload, startUpload } from "@/lib/actions/materials";
+import { createMaterialSet, finishUpload, startUpload } from "@/lib/actions/materials";
 import { listGroups, listStudents } from "@/lib/data/queries";
 import type { Student } from "@/lib/db/schema";
 import { requireReadyTutor } from "@/lib/session";
@@ -1620,6 +1620,16 @@ function SendDialog({
       const blobs = await pages();
       if (blobs.length === 0) throw new Error("The board is empty.");
       const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date());
+      // A board of several pages goes in as one lesson, so its pages stay together, in order.
+      let setId: string | undefined;
+      if (blobs.length > 1) {
+        const lesson = await createMaterialSet(owner, {
+          title: `${boardName} ${day}`,
+          description: `The whiteboard, in ${blobs.length} pages.`,
+        });
+        if (!lesson.ok) throw new Error(lesson.error);
+        setId = lesson.data.id;
+      }
       for (const [index, blob] of blobs.entries()) {
         const fileName =
           blobs.length === 1 ? `${boardName} ${day}.png` : `${boardName} ${day} - page ${index + 1} of ${blobs.length}.png`;
@@ -1628,10 +1638,16 @@ function SendDialog({
         await putWithProgress(started.data.url, new File([blob], fileName, { type: "image/png" }), started.data.contentType, (p) =>
           setProgress((index + p) / blobs.length),
         );
-        const finished = await finishUpload({ ...owner, key: started.data.key, fileName, contentType: started.data.contentType });
+        const finished = await finishUpload({
+          ...owner,
+          key: started.data.key,
+          fileName,
+          contentType: started.data.contentType,
+          ...(setId ? { setId } : {}),
+        });
         if (!finished.ok) throw new Error(finished.error);
       }
-      const what = blobs.length === 1 ? "Sent" : `Sent as ${blobs.length} pages`;
+      const what = blobs.length === 1 ? "Sent" : `Sent as a lesson of ${blobs.length} pages`;
       toast.success(kind === "g" ? `${what} to the ${name} group's materials` : `${what} to ${name}'s materials`);
       onClose();
     } catch (e) {

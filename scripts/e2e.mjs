@@ -31,7 +31,7 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 900 
 const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(String(e).slice(0, 200)));
-page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text().slice(0, 200)));
+page.on("console", (m) => m.type() === "error" && pageErrors.push(`${m.text().slice(0, 200)} ${m.location().url ?? ""}`.trim()));
 /**
  * Clicks a link that opens in a new tab, the way a person does, and checks the tab ends up at
  * the stored file. Fetching the address from code is not enough: Cloudflare treats a page visit
@@ -217,6 +217,38 @@ await step("add a link to materials", async () => {
   if (href !== "https://desmos.com/calculator") throw new Error(`href ${href}`);
 });
 
+const LESSON = "Lesson 5: Quadratic formula";
+const lessonBlock = (on) => on.getByRole("listitem", { name: `Lesson: ${LESSON}` });
+const lessonFiles = ["1 - Slides.pdf", "2 - Worksheet.pdf", "3 - Answers.pdf"];
+await step("materials: upload three files as one lesson, with a few words about it", async () => {
+  await page.getByRole("button", { name: "Upload a lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Upload a lesson" });
+  await dialog.getByLabel("Title").fill(LESSON);
+  await dialog.getByLabel(/^Description/).fill("Where the formula comes from, then practice. Answers are for checking.");
+  // Chosen in another order: a lesson lists its files by name.
+  await dialog.getByLabel("Lesson files").setInputFiles(
+    [2, 0, 1].map((i) => ({ name: lessonFiles[i], mimeType: "application/pdf", buffer: pdf })),
+  );
+  await dialog.getByRole("button", { name: "Upload 3 files" }).click();
+  await toast(`3 files added to ${LESSON}`);
+  const lesson = lessonBlock(page);
+  await lesson.getByText("Where the formula comes from").waitFor({ timeout: 15000 });
+  const files = lesson.getByRole("list", { name: `In ${LESSON}` }).getByRole("link");
+  await files.nth(2).waitFor({ timeout: 15000 });
+  const names = await files.allInnerTexts();
+  if (names.join("|") !== lessonFiles.join("|")) throw new Error(`lesson holds ${names.join(", ")}`);
+});
+
+await step("materials: move a link into the lesson", async () => {
+  await page.getByRole("button", { name: "More for Desmos graphing calculator" }).first().click();
+  await page.getByRole("menuitem", { name: "Move into a lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move Desmos graphing calculator" });
+  await dialog.getByLabel("Lesson").selectOption({ label: LESSON });
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await toast(`Moved into ${LESSON}`);
+  await lessonBlock(page).getByRole("link", { name: "Desmos graphing calculator" }).waitFor({ timeout: 15000 });
+});
+
 await step("record a payment and see the balance drop", async () => {
   await page.getByRole("tab", { name: "Payments" }).click();
   await page.getByRole("button", { name: "Record payment" }).first().click();
@@ -335,6 +367,17 @@ await step("student page opens without an account and shows materials, never mon
   if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the student page");
 });
 
+await step("student page shows the lesson as one, with its description and files", async () => {
+  const lesson = lessonBlock(spage);
+  await lesson.waitFor({ timeout: 15000 });
+  await lesson.getByText("Where the formula comes from").waitFor();
+  // The download buttons are links too, with no text of their own.
+  const names = (await lesson.getByRole("list", { name: `In ${LESSON}` }).getByRole("link").allInnerTexts()).filter(Boolean);
+  const want = [...lessonFiles, "Desmos graphing calculator"].sort();
+  if ([...names].sort().join("|") !== want.join("|")) throw new Error(`lesson holds ${names.join(", ")}`);
+  await opensFile(spage, lesson.getByRole("link", { name: "2 - Worksheet.pdf", exact: true }));
+});
+
 await step("student can download a shared file", async () => {
   const href = await spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().getAttribute("href");
   const response = await studentSide.request.get(`${base}${href}?download=1`);
@@ -371,6 +414,26 @@ await step("tutor sees the student's file marked as theirs", async () => {
 await step("tutor opens the student's file by clicking it", async () =>
   opensFile(page, page.getByRole("link", { name: "homework-photo.png", exact: true }).first()),
 );
+
+await step("materials: hiding a lesson takes it off the student's page, deleting it removes its files", async () => {
+  await page.getByRole("button", { name: `More for ${LESSON}` }).click();
+  await page.getByRole("menuitem", { name: "Hide from the student" }).click();
+  await toast(`${LESSON} is hidden from the student`);
+  await lessonBlock(page).getByText("Hidden from the student").first().waitFor({ timeout: 15000 });
+  await spage.reload();
+  await spage.getByRole("heading", { name: "Materials" }).waitFor({ timeout: 15000 });
+  await spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().waitFor();
+  if ((await lessonBlock(spage).count()) > 0) throw new Error("a hidden lesson is on the student's page");
+  if ((await spage.getByRole("link", { name: "1 - Slides.pdf" }).count()) > 0) throw new Error("a hidden lesson's file is on the student's page");
+
+  await page.getByRole("button", { name: `More for ${LESSON}` }).click();
+  await page.getByRole("menuitem", { name: "Delete lesson" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete lesson and 4 items" }).click();
+  await toast("Lesson deleted");
+  await lessonBlock(page).waitFor({ state: "detached", timeout: 15000 });
+  if ((await page.getByRole("link", { name: "1 - Slides.pdf" }).count()) > 0) throw new Error("the lesson's files are still there");
+  await page.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().waitFor();
+});
 
 await step("an old address of a student's page still opens it", async () => {
   const id = studentUrl.split("id=")[1].split("&")[0];
@@ -548,10 +611,14 @@ await step("whiteboard: a big board downloads and sends as page-sized pictures",
   await page.getByRole("button", { name: /^Send/ }).click();
   await page.getByRole("dialog").getByLabel("Send to", { exact: true }).selectOption({ label: "Alex Jansen" });
   await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
-  await toast(`Sent as ${pages} pages to Alex Jansen's materials`);
+  await toast(`Sent as a lesson of ${pages} pages to Alex Jansen's materials`);
   await page.goto(`${studentUrl}&tab=materials`);
-  for (let i = 1; i <= pages; i++)
-    await page.getByRole("link", { name: new RegExp(`^Board 1 .* - page ${i} of ${pages}\\.png$`) }).first().waitFor({ timeout: 15000 });
+  // The pages are one lesson, in page order.
+  const lesson = page.getByRole("listitem", { name: /^Lesson: Board 1 / }).first();
+  await lesson.waitFor({ timeout: 15000 });
+  const names = await lesson.getByRole("list").getByRole("link").allInnerTexts();
+  if (names.length !== pages || !names.every((name, i) => new RegExp(`^Board 1 .* - page ${i + 1} of ${pages}\\.png$`).test(name)))
+    throw new Error(`the lesson holds ${names.join(", ")}`);
   return `${pages} pages`;
 });
 
@@ -705,7 +772,7 @@ await step("groups: materials shared with the group reach every student in it", 
   await add.locator("#mat-title").fill("Algebra practice");
   await add.getByRole("button", { name: "Add link" }).click();
   await toast("Link added");
-  await shelf.locator('input[type="file"]').setInputFiles({ name: "Group worksheet 1.pdf", mimeType: "application/pdf", buffer: pdf });
+  await shelf.locator('input[type="file"]').first().setInputFiles({ name: "Group worksheet 1.pdf", mimeType: "application/pdf", buffer: pdf });
   await toast("Group worksheet 1.pdf added");
   await shelf.getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
 
@@ -728,6 +795,27 @@ await step("groups: materials shared with the group reach every student in it", 
   await page.goto(groupUrl);
   await page.getByRole("heading", { name: GROUP }).waitFor({ timeout: 15000 });
   return "on Mila's and Tomás's pages";
+});
+
+await step("groups: a lesson shared with the group shows as one on a student's page", async () => {
+  const shelf = page.getByRole("region", { name: "Materials" });
+  await shelf.getByRole("button", { name: "Upload a lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Upload a lesson" });
+  await dialog.getByLabel("Title").fill("Week 2: Simultaneous equations");
+  await dialog.getByLabel(/^Description/).fill("Read the notes before Thursday.");
+  await dialog.getByLabel("Lesson files").setInputFiles([
+    { name: "Notes.pdf", mimeType: "application/pdf", buffer: pdf },
+    { name: "Exercises.pdf", mimeType: "application/pdf", buffer: pdf },
+  ]);
+  await dialog.getByRole("button", { name: "Upload 2 files" }).click();
+  await toast("2 files added to Week 2: Simultaneous equations");
+  await spage.goto(milaPage);
+  const lesson = spage
+    .getByRole("region", { name: "Your group" })
+    .getByRole("listitem", { name: "Lesson: Week 2: Simultaneous equations" });
+  await lesson.getByText("Read the notes before Thursday.").waitFor({ timeout: 15000 });
+  await lesson.getByRole("link", { name: "Exercises.pdf", exact: true }).waitFor();
+  await lesson.getByRole("link", { name: "Notes.pdf", exact: true }).waitFor();
 });
 
 await step("groups: a group's file stays shut to students outside it, and off the parent's page", async () => {
