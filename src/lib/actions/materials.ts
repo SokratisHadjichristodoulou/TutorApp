@@ -297,20 +297,20 @@ export async function deleteMaterialSet(id: string): Promise<ActionResult> {
   return done();
 }
 
-/** Files an item under a lesson on the same shelf, or (`setId` null) takes it out of its lesson. */
-export async function moveMaterial(id: string, setId: string | null): Promise<ActionResult> {
+/**
+ * Files items under a lesson on their own shelf, or (`setId` null) takes them out of their lesson.
+ * Several at once: everything the tutor ticked.
+ */
+export async function moveMaterials(ids: string[], setId: string | null): Promise<ActionResult> {
   const tutor = await requireTutor();
-  if (!isUuid(id) || (setId !== null && !isUuid(setId))) return fail("That item no longer exists.");
+  const unique = [...new Set(ids)];
+  if (unique.length === 0 || unique.length > 500 || !unique.every(isUuid) || (setId !== null && !isUuid(setId)))
+    return fail("Those items no longer exist.");
   const supabase = await createClient();
-  const item = maybe(
-    await supabase
-      .from("materials")
-      .select("student_id, group_id")
-      .eq("id", id)
-      .eq("tutor_id", tutor.userId)
-      .maybeSingle(),
+  const found = must(
+    await supabase.from("materials").select("id, student_id, group_id").eq("tutor_id", tutor.userId).in("id", unique),
   );
-  if (!item) return fail("That item no longer exists.");
+  if (found.length !== unique.length) return fail("Some of those items no longer exist. Try again.");
   if (setId) {
     const set = maybe(
       await supabase
@@ -320,16 +320,17 @@ export async function moveMaterial(id: string, setId: string | null): Promise<Ac
         .eq("tutor_id", tutor.userId)
         .maybeSingle(),
     );
+    if (!set) return fail("That lesson no longer exists.");
     // Only within one shelf: a student's file never ends up in another student's lesson.
-    if (!set || set.student_id !== item.student_id || set.group_id !== item.group_id)
-      return fail("That lesson no longer exists.");
+    if (found.some((item) => item.student_id !== set.student_id || item.group_id !== set.group_id))
+      return fail("That lesson is on another shelf.");
   }
   must(
     await supabase
       .from("materials")
       .update({ set_id: setId })
-      .eq("id", id)
       .eq("tutor_id", tutor.userId)
+      .in("id", unique)
       .select("id"),
   );
   refresh();
