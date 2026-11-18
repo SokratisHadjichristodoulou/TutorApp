@@ -30,7 +30,8 @@ each parent.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
   calendars.
 - **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
-  pictures pasted, dropped or chosen from a file. The select tool moves, resizes, turns, recolours,
+  pictures pasted, dropped or chosen from a file. The tools run along the top; pressing a tool
+  opens its colours and sizes, which close as soon as you write. The select tool moves, resizes, turns, recolours,
   copies and deletes anything; Undo and Redo cover every change. Right-drag (or Space-drag, or two
   fingers) moves around; the mouse wheel, a pinch or Ctrl + scroll zooms. Boards are saved in the
   tutor's browser as they draw. Download and "Send" (to a student or a whole group) give one
