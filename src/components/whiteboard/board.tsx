@@ -84,6 +84,8 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
   { tool: "text", label: "Text", key: "T", icon: <Type className="size-5" aria-hidden="true" /> },
   { tool: "eraser", label: "Eraser", key: "E", icon: <Eraser className="size-5" aria-hidden="true" /> },
 ];
+/** The tools with colours or sizes to choose. */
+const HAS_OPTIONS = new Set<Tool>(["pen", "line", "text", "eraser"]);
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
@@ -185,6 +187,8 @@ export function Whiteboard() {
 
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState(INKS[0].value);
+  // The colours and sizes open when a tool is pressed, and close once its writing starts.
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [penSize, setPenSize] = useState(PEN_SIZES[1].value);
   const [textSize, setTextSize] = useState(TEXT_SIZES[1].value);
   const [eraserSize, setEraserSize] = useState(ERASER_SIZES[1].value);
@@ -814,6 +818,7 @@ export function Whiteboard() {
         deleteSelection();
       } else if (key === "escape") {
         select([]);
+        setOptionsOpen(false);
       } else if (key.startsWith("arrow") && selectedRef.current.length) {
         e.preventDefault();
         const step = (e.shiftKey ? 10 : 1) / cameraRef.current.z;
@@ -857,7 +862,7 @@ export function Whiteboard() {
     (screen: Point): string => {
       const t = toolRef.current;
       if (spaceRef.current) return "grab";
-      if (t === "pen" || t === "line") return "crosshair";
+      if (t === "pen" || t === "line") return penCursor(settingsRef.current.color);
       if (t === "eraser") return "none";
       if (t === "text") return "text";
       const h = handles();
@@ -884,6 +889,8 @@ export function Whiteboard() {
     const screen = local(e);
     pointersRef.current.set(e.pointerId, { ...screen, type: e.pointerType });
     if (e.pointerType === "pen") penSeenRef.current = true;
+    // Writing starts: the colours and sizes get out of the way until the tool is pressed again.
+    setOptionsOpen(false);
 
     // Two fingers: pinch to zoom and drag to move around. Whatever one finger started is dropped.
     const touches = [...pointersRef.current.values()].filter((p) => p.type === "touch");
@@ -1220,122 +1227,138 @@ export function Whiteboard() {
         />
       ) : null}
 
-      {/* Tools: a column on the left, or a row along the bottom on a phone. */}
-      <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2 sm:top-1/2 sm:bottom-auto sm:left-3 sm:-translate-x-0 sm:-translate-y-1/2 sm:flex-row sm:items-center">
-        <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="flex gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop sm:flex-col">
-          {TOOLS.map((t) => (
-            <ToolButton key={t.tool} label={`${t.label} (${t.key})`} active={tool === t.tool} onClick={() => chooseTool(t.tool)}>
-              {t.icon}
-            </ToolButton>
-          ))}
-          <ToolButton label="Add a picture (I), or paste one" active={false} onClick={() => fileRef.current?.click()}>
-            <ImagePlus className="size-5" aria-hidden="true" />
-          </ToolButton>
-        </div>
-
-        <Options>
-          {tool === "pen" || tool === "line" || tool === "text" || inkSelected ? (
-            <Swatches
-              value={color}
-              onChange={(value) => {
-                setColor(value);
-                if (toolRef.current === "select") recolorSelection(value);
-              }}
-            />
-          ) : null}
-          {tool === "pen" || tool === "line" ? (
-            <Sizes label="Thickness" sizes={PEN_SIZES} value={penSize} onChange={setPenSize} dots />
-          ) : tool === "text" ? (
-            <Sizes label="Text size" sizes={TEXT_SIZES} value={textSize} onChange={setTextSize} letters />
-          ) : tool === "eraser" ? (
-            <Sizes label="Eraser size" sizes={ERASER_SIZES} value={eraserSize} onChange={setEraserSize} dots />
-          ) : null}
-          {tool === "select" && selected > 0 ? (
-            <div className="flex gap-1 sm:flex-col">
-              <IconButton
-                label="Duplicate (Ctrl+D)"
+      {/* Along the top: the tools on the left, the board itself on the right. The strip between
+          them lets the pen through to the board. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto relative z-10">
+          <div role="toolbar" aria-label="Tools" aria-orientation="horizontal" className="flex gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+            {TOOLS.map((t) => (
+              <ToolButton
+                key={t.tool}
+                label={`${t.label} (${t.key})`}
+                active={tool === t.tool}
+                expanded={tool === t.tool && optionsOpen && HAS_OPTIONS.has(t.tool) ? true : undefined}
                 onClick={() => {
-                  if (copySelection()) pasteCopied();
+                  // Pressing the tool in use opens or closes its colours and sizes.
+                  if (tool === t.tool) setOptionsOpen((open) => !open);
+                  else {
+                    chooseTool(t.tool);
+                    setOptionsOpen(true);
+                  }
                 }}
               >
-                <Copy className="size-5" aria-hidden="true" />
-              </IconButton>
-              <IconButton label="Delete (Delete)" onClick={deleteSelection}>
-                <Trash className="size-5" aria-hidden="true" />
-              </IconButton>
-            </div>
-          ) : null}
-        </Options>
-      </div>
+                {t.icon}
+              </ToolButton>
+            ))}
+            <ToolButton label="Add a picture (I), or paste one" active={false} onClick={() => fileRef.current?.click()}>
+              <ImagePlus className="size-5" aria-hidden="true" />
+            </ToolButton>
+          </div>
+
+          <Options>
+            {(optionsOpen && (tool === "pen" || tool === "line" || tool === "text")) || inkSelected ? (
+              <Swatches
+                value={color}
+                onChange={(value) => {
+                  setColor(value);
+                  if (toolRef.current === "select") recolorSelection(value);
+                }}
+              />
+            ) : null}
+            {!optionsOpen ? null : tool === "pen" || tool === "line" ? (
+              <Sizes label="Thickness" sizes={PEN_SIZES} value={penSize} onChange={setPenSize} dots />
+            ) : tool === "text" ? (
+              <Sizes label="Text size" sizes={TEXT_SIZES} value={textSize} onChange={setTextSize} letters />
+            ) : tool === "eraser" ? (
+              <Sizes label="Eraser size" sizes={ERASER_SIZES} value={eraserSize} onChange={setEraserSize} dots />
+            ) : null}
+            {tool === "select" && selected > 0 ? (
+              <div className="flex gap-1">
+                <IconButton
+                  label="Duplicate (Ctrl+D)"
+                  onClick={() => {
+                    if (copySelection()) pasteCopied();
+                  }}
+                >
+                  <Copy className="size-5" aria-hidden="true" />
+                </IconButton>
+                <IconButton label="Delete (Delete)" onClick={deleteSelection}>
+                  <Trash className="size-5" aria-hidden="true" />
+                </IconButton>
+              </div>
+            ) : null}
+          </Options>
+        </div>
 
       {/* The board itself: which board, undo, zoom, and getting it out. */}
-      <div className="absolute top-3 right-3 left-3 z-10 flex flex-wrap items-start justify-between gap-2 sm:left-auto sm:justify-end">
-        <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
-          <Menu>
-            <MenuTrigger className="flex h-11 max-w-[40vw] cursor-pointer items-center gap-1.5 rounded-control px-3 font-semibold hover:bg-sunken sm:h-9 sm:max-w-56">
-              <span className="truncate">{view.boardName}</span>
-              <ChevronDown className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
-            </MenuTrigger>
-            <MenuContent align="start">
-              {boards && boards.length > 1 ? (
-                <>
-                  <MenuLabel>Your boards</MenuLabel>
-                  {boards.map((b) => (
-                    <MenuItem key={b.id} onClick={() => switchTo(b)}>
-                      <span className={clsx("truncate", b.id === view.boardId && "font-semibold")}>{b.name}</span>
-                    </MenuItem>
-                  ))}
-                  <MenuSeparator />
-                </>
-              ) : null}
-              <MenuItem onClick={createBoard}>
+        <div className="pointer-events-auto flex flex-wrap items-start justify-end gap-2">
+          <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+            <Menu>
+              <MenuTrigger className="flex h-11 max-w-[40vw] cursor-pointer items-center gap-1.5 rounded-control px-3 font-semibold hover:bg-sunken sm:h-9 sm:max-w-56">
+                <span className="truncate">{view.boardName}</span>
+                <ChevronDown className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent align="start">
+                {boards && boards.length > 1 ? (
+                  <>
+                    <MenuLabel>Your boards</MenuLabel>
+                    {boards.map((b) => (
+                      <MenuItem key={b.id} onClick={() => switchTo(b)}>
+                        <span className={clsx("truncate", b.id === view.boardId && "font-semibold")}>{b.name}</span>
+                      </MenuItem>
+                    ))}
+                    <MenuSeparator />
+                  </>
+                ) : null}
+                <MenuItem onClick={createBoard}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  New board
+                </MenuItem>
+                <MenuItem onClick={() => setRenaming(true)}>Rename board</MenuItem>
+                <MenuItem disabled={count === 0} onClick={() => commit([])}>
+                  Clear board
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem danger onClick={() => setDeleting(true)}>
+                  Delete board
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
+            <IconButton label="Undo (Ctrl+Z)" disabled={!view.canUndo} onClick={undo}>
+              <Undo2 className="size-5" aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!view.canRedo} onClick={redo}>
+              <Redo2 className="size-5" aria-hidden="true" />
+            </IconButton>
+            <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-line sm:block" />
+            <div className="hidden items-center sm:flex">
+              <IconButton label="Zoom out (-)" onClick={() => zoomBy(0.8)}>
+                <Minus className="size-4" aria-hidden="true" />
+              </IconButton>
+              <button
+                type="button"
+                title="Back to 100% (0)"
+                onClick={() => zoomBy(1 / camera.z)}
+                className="h-9 min-w-14 cursor-pointer rounded-control px-1 text-meta font-semibold text-ink-2 tabular-nums hover:bg-sunken hover:text-ink"
+              >
+                {zoomShown}%
+              </button>
+              <IconButton label="Zoom in (+)" onClick={() => zoomBy(1.25)}>
                 <Plus className="size-4" aria-hidden="true" />
-                New board
-              </MenuItem>
-              <MenuItem onClick={() => setRenaming(true)}>Rename board</MenuItem>
-              <MenuItem disabled={count === 0} onClick={() => commit([])}>
-                Clear board
-              </MenuItem>
-              <MenuSeparator />
-              <MenuItem danger onClick={() => setDeleting(true)}>
-                Delete board
-              </MenuItem>
-            </MenuContent>
-          </Menu>
-          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
-          <IconButton label="Undo (Ctrl+Z)" disabled={!view.canUndo} onClick={undo}>
-            <Undo2 className="size-5" aria-hidden="true" />
-          </IconButton>
-          <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!view.canRedo} onClick={redo}>
-            <Redo2 className="size-5" aria-hidden="true" />
-          </IconButton>
-          <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-line sm:block" />
-          <div className="hidden items-center sm:flex">
-            <IconButton label="Zoom out (-)" onClick={() => zoomBy(0.8)}>
-              <Minus className="size-4" aria-hidden="true" />
-            </IconButton>
-            <button
-              type="button"
-              title="Back to 100% (0)"
-              onClick={() => zoomBy(1 / camera.z)}
-              className="h-9 min-w-14 cursor-pointer rounded-control px-1 text-meta font-semibold text-ink-2 tabular-nums hover:bg-sunken hover:text-ink"
-            >
-              {zoomShown}%
-            </button>
-            <IconButton label="Zoom in (+)" onClick={() => zoomBy(1.25)}>
-              <Plus className="size-4" aria-hidden="true" />
-            </IconButton>
+              </IconButton>
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
-          <IconButton label="Download as pictures, one per page" disabled={count === 0} onClick={download}>
-            <Download className="size-5" aria-hidden="true" />
-          </IconButton>
-          <Button size="sm" icon={<Send className="size-4" aria-hidden="true" />} disabled={count === 0} onClick={() => setSending(true)}>
-            <span>
-              Send<span className="max-sm:sr-only"> the board</span>
-            </span>
-          </Button>
+          <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+            <IconButton label="Download as pictures, one per page" disabled={count === 0} onClick={download}>
+              <Download className="size-5" aria-hidden="true" />
+            </IconButton>
+            <Button size="sm" icon={<Send className="size-4" aria-hidden="true" />} disabled={count === 0} onClick={() => setSending(true)}>
+              <span>
+                Send<span className="max-sm:sr-only"> the board</span>
+              </span>
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -1386,13 +1409,27 @@ export function Whiteboard() {
 /* Parts                                                                                       */
 /* ------------------------------------------------------------------------------------------ */
 
-function ToolButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: ReactNode }) {
+function ToolButton({
+  label,
+  active,
+  expanded,
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  /** For a tool with colours or sizes: whether they are showing. */
+  expanded?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       aria-pressed={active}
+      aria-expanded={expanded}
       onClick={onClick}
       className={clsx(
         "inline-flex size-11 cursor-pointer items-center justify-center rounded-control transition-[scale,background-color,color] duration-150 ease-out active:scale-[0.95] sm:size-10",
@@ -1404,17 +1441,35 @@ function ToolButton({ label, active, onClick, children }: { label: string; activ
   );
 }
 
+/** The colours and sizes, dropped down under the tools while the tool is being chosen. */
 function Options({ children }: { children: ReactNode }) {
   const parts = (Array.isArray(children) ? children : [children]).filter(Boolean);
   if (parts.length === 0) return null;
   return (
-    <div className="flex items-center gap-2 rounded-panel border border-line bg-surface p-1.5 shadow-pop sm:flex-col">{children}</div>
+    <div
+      role="group"
+      aria-label="Colour and size"
+      className="absolute top-full left-0 mt-2 flex max-w-[calc(100vw-1.5rem)] origin-top-left flex-wrap items-center gap-x-3 gap-y-1 rounded-panel border border-line bg-surface p-1.5 shadow-pop transition-[opacity,scale] duration-150 ease-out starting:scale-95 starting:opacity-0"
+    >
+      {children}
+    </div>
   );
+}
+
+/** A small pen for the pointer, its tip where the ink goes, drawn in the colour it writes. */
+function penCursor(ink: string): string {
+  const path =
+    "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="${path}" stroke="#fff" stroke-width="4"/>` +
+    `<path d="${path}" stroke="${ink}" stroke-width="2"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 22, crosshair`;
 }
 
 function Swatches({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
-    <div role="radiogroup" aria-label="Colour" className="grid grid-cols-6 gap-1 sm:grid-cols-2">
+    <div role="radiogroup" aria-label="Colour" className="grid grid-cols-6 gap-1">
       {INKS.map((ink) => (
         <button
           key={ink.value}
@@ -1452,7 +1507,7 @@ function Sizes({
   letters?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex gap-1 sm:flex-col">
+    <div role="radiogroup" aria-label={label} className="flex gap-1">
       {sizes.map((size, i) => (
         <button
           key={size.value}
