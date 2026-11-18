@@ -29,8 +29,8 @@ export type MaterialOwner = { studentId: string } | { groupId: string };
 export const startTutorUpload = (input: UploadFile & MaterialOwner) =>
   post<UploadTicket>("/api/uploads", input, true);
 
-/** Step 2: the file is in storage, record it against the student or the group. */
-export const finishTutorUpload = (input: MaterialOwner & { key: string; fileName: string }) =>
+/** Step 2: the file is in storage, record it against the student or the group, in a lesson if `setId`. */
+export const finishTutorUpload = (input: MaterialOwner & { key: string; fileName: string; setId?: string }) =>
   post<null>("/api/uploads/finish", input, true);
 
 /** A student's upload. No account: the secret in their link is the permission. */

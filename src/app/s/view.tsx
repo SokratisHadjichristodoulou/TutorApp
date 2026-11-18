@@ -4,7 +4,7 @@ import { CalendarPlus, Users, Video } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Loaded } from "@/components/shell/loaded";
 import { NotHere } from "@/components/shell/not-here";
-import { MaterialRow, StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
+import { ShelfEntries, StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
@@ -50,6 +50,9 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
     fromStudent: m.fromFamily,
     dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
     month: month.format(m.createdAt),
+    setId: m.lesson ? m.lesson.id : null,
+    lesson: m.lesson,
+    at: m.createdAt.getTime(),
   });
   const items = page.materials.map(shelf);
 
@@ -186,9 +189,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
                     {/* What the tutor shared with the whole group, the same for everyone in it. */}
                     {group.materials.length > 0 ? (
                       <ul aria-label={`Shared with ${group.name}`} className="border-t border-line">
-                        {group.materials.map((m) => (
-                          <MaterialRow key={m.id} item={shelf(m)} token={token} />
-                        ))}
+                        <ShelfEntries items={group.materials.map(shelf)} token={token} />
                       </ul>
                     ) : null}
                   </li>

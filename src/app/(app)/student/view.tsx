@@ -3,7 +3,7 @@
 import { ChevronLeft, ExternalLink, Mail, MessageCircle, Phone, Users } from "lucide-react";
 import Link from "@/components/link";
 import { Loaded } from "@/components/shell/loaded";
-import { MaterialsPanel, type MaterialItem } from "@/components/students/materials";
+import { MaterialsPanel, toMaterialItem, toMaterialLesson } from "@/components/students/materials";
 import { Statement } from "@/components/students/statement";
 import { EditStudentButton, StudentMenu } from "@/components/students/student-actions";
 import { StudentTabs, type StudentTab } from "@/components/students/student-tabs";
@@ -29,6 +29,7 @@ import {
   listStudents,
   studentLessons,
   studentMaterials,
+  materialSets,
   studentTransactions,
 } from "@/lib/data/queries";
 import { statementLines } from "@/lib/data/statement";
@@ -38,7 +39,7 @@ import { groupHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
 import { requireReadyTutor } from "@/lib/session";
 import { firstName, whatsappUrl } from "@/lib/share";
-import { addMonth, dayKey, fmtDate, fmtMinutes } from "@/lib/time";
+import { addMonth, dayKey, fmtMinutes } from "@/lib/time";
 import { isUuid } from "@/lib/tokens";
 import { appOrigin } from "@/lib/urls";
 
@@ -54,10 +55,11 @@ async function loadStudent(query: URLSearchParams) {
   const now = new Date();
   const tz = tutor.timezone;
   const today = dayKey(now, tz);
-  const [data, lessonRows, materialRows, txRows, everyone, parents, origin, groupNames] = await Promise.all([
+  const [data, lessonRows, materialRows, lessonSets, txRows, everyone, parents, origin, groupNames] = await Promise.all([
     workspaceData(tutor, now),
     studentLessons(tutor.userId, student.id),
     studentMaterials(tutor.userId, student.id),
+    materialSets(tutor.userId, { studentId: student.id }),
     studentTransactions(tutor.userId, student.id),
     listStudents(tutor.userId, true),
     listParents(tutor.userId),
@@ -89,19 +91,8 @@ async function loadStudent(query: URLSearchParams) {
   const past = lessons.filter((l) => !(l.status === "scheduled" && !l.ended));
   const nowMs = now.getTime();
 
-  const materials: MaterialItem[] = materialRows.map((m) => ({
-    id: m.id,
-    kind: m.kind,
-    title: m.title,
-    url: m.url,
-    body: m.body,
-    fileName: m.fileName,
-    mimeType: m.mimeType,
-    sizeBytes: m.sizeBytes,
-    fromFamily: m.fromFamily,
-    shared: m.shared,
-    dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
-  }));
+  const materials = materialRows.map((m) => toMaterialItem(m, tz, today));
+  const materialLessons = lessonSets.map((l) => toMaterialLesson(l, tz, today));
 
   const formValues = {
     id: student.id,
@@ -287,7 +278,7 @@ async function loadStudent(query: URLSearchParams) {
               ) : null}
             </div>
           ),
-          materials: <MaterialsPanel owner={{ studentId: student.id }} items={materials} />,
+          materials: <MaterialsPanel owner={{ studentId: student.id }} items={materials} lessons={materialLessons} />,
           payments: (
             <Panel
               flush
