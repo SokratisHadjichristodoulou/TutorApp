@@ -499,7 +499,7 @@ const savedCamera = () =>
       }),
   );
 let canvasBox;
-// Drawing starts right of x = 200: the toolbar and its colour panel float over the left edge.
+// The tools and the board controls float along the top, about 60px tall: drawing stays below them.
 const onBoard = (x, y) => [canvasBox.x + x, canvasBox.y + y];
 
 await step("whiteboard: pen, straight line and text", async () => {
@@ -617,6 +617,40 @@ await step("whiteboard: right-drag moves the board and the mouse wheel zooms", a
   return `zoom ${moved.z.toFixed(2)} → ${zoomed.z.toFixed(2)} → ${out.z.toFixed(2)}`;
 });
 
+await step("whiteboard: colours open from the pen, close while writing, and the pointer is a pen", async () => {
+  const options = page.getByRole("group", { name: "Colour and size" });
+  const pen = page.getByRole("button", { name: "Pen (P)" });
+  const tools = await page.getByRole("toolbar", { name: "Tools" }).boundingBox();
+  if (!tools || tools.y > canvasBox.y + 80) throw new Error("the tools are not along the top");
+  await pen.click();
+  await options.waitFor();
+  await options.getByRole("radio", { name: "Blue" }).click();
+  await options.getByRole("radio", { name: "Bold" }).click();
+  if ((await pen.getAttribute("aria-expanded")) !== "true") throw new Error("the pen does not say its options are open");
+  const before = await boardCount();
+  await page.mouse.move(...onBoard(500, 500));
+  const cursor = await page.locator("[data-whiteboard] canvas").evaluate((c) => c.style.cursor);
+  if (!cursor.startsWith('url("data:image/svg+xml') || !cursor.includes(encodeURIComponent("#2459c7"))) throw new Error(`cursor ${cursor.slice(0, 60)}`);
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(560, 520), { steps: 4 });
+  await options.waitFor({ state: "detached", timeout: 2000 });
+  await page.mouse.up();
+  if ((await boardCount()) !== before + 1) throw new Error("the stroke was not drawn");
+  // Pressing the pen again brings them back, and again puts them away.
+  await pen.click();
+  await options.getByRole("radio", { name: "Blue", checked: true }).waitFor();
+  await pen.click();
+  await options.waitFor({ state: "detached", timeout: 2000 });
+  await page.keyboard.press("Control+z");
+  if ((await boardCount()) !== before) throw new Error("undo did not remove the stroke");
+  // Back to black and medium, as it was.
+  await pen.click();
+  await options.getByRole("radio", { name: "Black" }).click();
+  await options.getByRole("radio", { name: "Medium" }).click();
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "detached", timeout: 2000 });
+});
+
 await step("whiteboard: a big board downloads and sends as page-sized pictures", async () => {
   // Zoomed far out, a line from one side of the screen to the other spans several pages.
   await page.keyboard.press("l");
@@ -638,7 +672,8 @@ await step("whiteboard: a big board downloads and sends as page-sized pictures",
   await page.getByRole("button", { name: /^Send/ }).click();
   await page.getByRole("dialog").getByLabel("Send to", { exact: true }).selectOption({ label: "Alex Jansen" });
   await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
-  await toast(`Sent as a lesson of ${pages} pages to Alex Jansen's materials`);
+  // Five pictures go up one after another: give them longer than a single toast.
+  await page.locator("[data-sonner-toast]", { hasText: `Sent as a lesson of ${pages} pages to Alex Jansen's materials` }).first().waitFor({ timeout: 45000 });
   await page.goto(`${studentUrl}&tab=materials`);
   // The pages are one lesson, in page order.
   const lesson = page.getByRole("listitem", { name: /^Lesson: Board 1 / }).first();
