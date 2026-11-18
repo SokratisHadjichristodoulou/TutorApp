@@ -15,7 +15,7 @@ import { maybe, must } from "@/lib/supabase/must";
 import { createClient } from "@/lib/supabase/browser";
 import { isUuid } from "@/lib/tokens";
 import { safeHttpUrl } from "@/lib/urls";
-import { done, fail, type ActionResult } from "./result";
+import { done, fail, ok, type ActionResult } from "./result";
 
 async function ownStudent(tutorId: string, studentId: string) {
   if (!isUuid(studentId)) return null;
@@ -67,10 +67,15 @@ export async function startUpload(input: UploadInput & MaterialOwner): Promise<A
 
 /** Step 2: the file is in storage, record it against the student or the group. */
 export async function finishUpload(
-  input: MaterialOwner & { key: string; fileName: string; contentType: string },
+  input: MaterialOwner & { key: string; fileName: string; contentType: string; setId?: string },
 ): Promise<ActionResult> {
   const owner = "groupId" in input ? { groupId: input.groupId } : { studentId: input.studentId };
-  const result = await finishTutorUpload({ ...owner, key: input.key, fileName: input.fileName });
+  const result = await finishTutorUpload({
+    ...owner,
+    key: input.key,
+    fileName: input.fileName,
+    ...(input.setId ? { setId: input.setId } : {}),
+  });
   if (!result.ok) return result;
   refresh();
   return done();
@@ -190,6 +195,143 @@ export async function deleteMaterial(id: string): Promise<ActionResult> {
   );
   const keys = removed.map((r) => r.storage_key).filter((k): k is string => Boolean(k));
   await deleteObjects(keys).catch(() => undefined);
+  refresh();
+  return done();
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Lessons on the shelf: several files under one title and a few words. In the database they    */
+/* are material_sets, so they are never confused with scheduled lessons.                         */
+/* ------------------------------------------------------------------------------------------ */
+
+const setInput = z.object({
+  title: z.string().trim().min(1, "Give the lesson a title.").max(160),
+  description: z.string().trim().max(1000, "Keep the description under 1000 characters."),
+});
+
+/** A new, empty lesson on a student's or a group's shelf. Its files are uploaded into it next. */
+export async function createMaterialSet(
+  owner: MaterialOwner,
+  input: { title: string; description: string },
+): Promise<ActionResult<{ id: string }>> {
+  const tutor = await requireTutor();
+  const parsed = setInput.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0].message);
+  const form = new FormData();
+  if ("groupId" in owner) form.set("groupId", owner.groupId);
+  else form.set("studentId", owner.studentId);
+  const whose = await ownerFromForm(tutor.userId, form);
+  if (typeof whose === "string") return fail(whose);
+  const supabase = await createClient();
+  const [row] = must(
+    await supabase
+      .from("material_sets")
+      .insert({
+        tutor_id: tutor.userId,
+        ...whose,
+        title: parsed.data.title,
+        description: parsed.data.description || null,
+      })
+      .select("id"),
+  );
+  refresh();
+  return ok({ id: row.id });
+}
+
+export async function updateMaterialSet(
+  id: string,
+  input: { title: string; description: string },
+): Promise<ActionResult> {
+  const tutor = await requireTutor();
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const parsed = setInput.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0].message);
+  const supabase = await createClient();
+  const updated = must(
+    await supabase
+      .from("material_sets")
+      .update({ title: parsed.data.title, description: parsed.data.description || null })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
+  if (updated.length === 0) return fail("That lesson no longer exists.");
+  refresh();
+  return done();
+}
+
+/** Shows or hides every file of a lesson at once. */
+export async function setMaterialSetShared(id: string, shared: boolean): Promise<ActionResult> {
+  const tutor = await requireTutor();
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const supabase = await createClient();
+  must(
+    await supabase
+      .from("materials")
+      .update({ shared: Boolean(shared) })
+      .eq("set_id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
+  refresh();
+  return done();
+}
+
+/** Deletes a lesson with everything in it, files included. */
+export async function deleteMaterialSet(id: string): Promise<ActionResult> {
+  const tutor = await requireTutor();
+  if (!isUuid(id)) return fail("That lesson no longer exists.");
+  const supabase = await createClient();
+  const removed = must(
+    await supabase
+      .from("materials")
+      .delete()
+      .eq("set_id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("storage_key"),
+  );
+  must(await supabase.from("material_sets").delete().eq("id", id).eq("tutor_id", tutor.userId).select("id"));
+  const keys = removed.map((r) => r.storage_key).filter((k): k is string => Boolean(k));
+  await deleteObjects(keys).catch(() => undefined);
+  refresh();
+  return done();
+}
+
+/** Files an item under a lesson on the same shelf, or (`setId` null) takes it out of its lesson. */
+export async function moveMaterial(id: string, setId: string | null): Promise<ActionResult> {
+  const tutor = await requireTutor();
+  if (!isUuid(id) || (setId !== null && !isUuid(setId))) return fail("That item no longer exists.");
+  const supabase = await createClient();
+  const item = maybe(
+    await supabase
+      .from("materials")
+      .select("student_id, group_id")
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .maybeSingle(),
+  );
+  if (!item) return fail("That item no longer exists.");
+  if (setId) {
+    const set = maybe(
+      await supabase
+        .from("material_sets")
+        .select("student_id, group_id")
+        .eq("id", setId)
+        .eq("tutor_id", tutor.userId)
+        .maybeSingle(),
+    );
+    // Only within one shelf: a student's file never ends up in another student's lesson.
+    if (!set || set.student_id !== item.student_id || set.group_id !== item.group_id)
+      return fail("That lesson no longer exists.");
+  }
+  must(
+    await supabase
+      .from("materials")
+      .update({ set_id: setId })
+      .eq("id", id)
+      .eq("tutor_id", tutor.userId)
+      .select("id"),
+  );
   refresh();
   return done();
 }

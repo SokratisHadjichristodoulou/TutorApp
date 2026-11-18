@@ -112,6 +112,8 @@ export type MaterialRow = {
   /** Set for a material shared with a whole group. */
   group_id: string | null;
   lesson_id: string | null;
+  /** The lesson on the materials shelf it is filed under (material_sets), if any. */
+  set_id: string | null;
   kind: MaterialKind;
   title: string;
   url: string | null;
@@ -122,6 +124,17 @@ export type MaterialRow = {
   size_bytes: number | null;
   from_family: boolean;
   shared: boolean;
+  created_at: string;
+};
+
+/** A lesson on the materials shelf: files uploaded together under one title. */
+export type MaterialSetRow = {
+  id: string;
+  tutor_id: string;
+  student_id: string | null;
+  group_id: string | null;
+  title: string;
+  description: string | null;
   created_at: string;
 };
 
@@ -150,6 +163,7 @@ export type Database = {
       // ends_at is written by a trigger; the value sent is ignored.
       lessons: Table<LessonRow, "tutor_id" | "student_id" | "starts_at" | "minutes" | "ends_at">;
       materials: Table<MaterialRow, "tutor_id" | "kind" | "title">;
+      material_sets: Table<MaterialSetRow, "tutor_id" | "title">;
       transactions: Table<
         TransactionRow,
         "tutor_id" | "student_id" | "kind" | "amount_cents" | "occurred_on"

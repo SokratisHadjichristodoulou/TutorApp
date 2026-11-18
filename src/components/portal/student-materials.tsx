@@ -1,13 +1,14 @@
 "use client";
 
 import clsx from "clsx";
-import { Download, FileText, Image as ImageIcon, Link2, Search, StickyNote, Upload } from "lucide-react";
+import { Download, FileText, FolderOpen, Image as ImageIcon, Link2, Search, StickyNote, Upload } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Segmented } from "@/components/ui/field";
 import { MAX_UPLOAD_BYTES, fileKind, putWithProgress, readableSize } from "@/components/upload";
 import { finishStudentUpload, startStudentUpload } from "@/lib/actions/materials";
+import { fileIntoLessons, type ShelfEntry } from "@/lib/shelf";
 
 export type StudentMaterial = {
   id: string;
@@ -23,7 +24,21 @@ export type StudentMaterial = {
   dateLabel: string;
   /** "November 2026": the heading this item is filed under. */
   month: string;
+  /** The lesson it is filed under, if any: files the tutor uploaded together. */
+  setId: string | null;
+  lesson: { id: string; title: string; description: string | null } | null;
+  /** When it was added, for ordering: milliseconds. */
+  at: number;
 };
+
+type ShelfLesson = { id: string; title: string; description: string | null; at: number };
+
+/** The tutor's lessons, from the files filed under them. A lesson shows where its newest file does. */
+function shelf(items: StudentMaterial[]) {
+  const lessons = new Map<string, ShelfLesson>();
+  for (const item of items) if (item.lesson && !lessons.has(item.lesson.id)) lessons.set(item.lesson.id, { ...item.lesson, at: 0 });
+  return fileIntoLessons(items, [...lessons.values()]);
+}
 
 type Filter = "all" | "tutor" | "student";
 
@@ -100,14 +115,18 @@ export function StudentMaterials({
       if (filter === "tutor" && item.fromStudent) return false;
       if (filter === "student" && !item.fromStudent) return false;
       if (words.length === 0) return true;
-      const text = `${item.title} ${item.fileName ?? ""} ${item.body ?? ""}`.toLowerCase();
+      // A lesson's title and description find every file in it.
+      const lesson = item.lesson ? `${item.lesson.title} ${item.lesson.description ?? ""}` : "";
+      const text = `${item.title} ${item.fileName ?? ""} ${item.body ?? ""} ${lesson}`.toLowerCase();
       return words.every((word) => text.includes(word));
     });
-    const byMonth: { month: string; items: StudentMaterial[] }[] = [];
-    for (const item of shown) {
+    // Filed by month, a lesson under the month of its newest file.
+    const byMonth: { month: string; entries: Entry[] }[] = [];
+    for (const entry of shelf(shown)) {
+      const month = entry.kind === "lesson" ? (entry.newest?.month ?? "") : entry.item.month;
       const last = byMonth[byMonth.length - 1];
-      if (last && last.month === item.month) last.items.push(item);
-      else byMonth.push({ month: item.month, items: [item] });
+      if (last && last.month === month) last.entries.push(entry);
+      else byMonth.push({ month, entries: [entry] });
     }
     return byMonth;
   }, [items, filter, query]);
@@ -248,9 +267,7 @@ export function StudentMaterials({
               {group.month}
             </h3>
             <ul>
-              {group.items.map((item) => (
-                <MaterialRow key={item.id} item={item} token={token} />
-              ))}
+              <EntryList entries={group.entries} token={token} />
             </ul>
           </section>
         ))
@@ -259,8 +276,62 @@ export function StudentMaterials({
   );
 }
 
+type Entry = ShelfEntry<StudentMaterial, ShelfLesson>;
+
+function EntryList({ entries, token }: { entries: Entry[]; token: string }) {
+  return entries.map((entry) =>
+    entry.kind === "lesson" ? (
+      <LessonBlock key={entry.lesson.id} lesson={entry.lesson} items={entry.items} token={token} />
+    ) : (
+      <MaterialRow key={entry.item.id} item={entry.item} token={token} />
+    ),
+  );
+}
+
+/** A list of materials, filed into the tutor's lessons: what a group shares, on its card. */
+export function ShelfEntries({ items, token }: { items: StudentMaterial[]; token: string }) {
+  return <EntryList entries={shelf(items)} token={token} />;
+}
+
+/** A lesson: its title and the tutor's few words, then its files. */
+function LessonBlock({ lesson, items, token }: { lesson: ShelfLesson; items: StudentMaterial[]; token: string }) {
+  const newest = items.reduce<StudentMaterial | null>((a, b) => (!a || b.at > a.at ? b : a), null);
+  return (
+    <li aria-label={`Lesson: ${lesson.title}`} className="border-b border-line bg-ground/60 last:border-b-0">
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-2 sm:px-5">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-done-soft text-done">
+          <FolderOpen className="size-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 dir="auto" className="line-clamp-2 text-left font-bold break-words">
+            {lesson.title}
+          </h3>
+          <p className="text-ink-2 tabular-nums">
+            {items.length} {items.every((item) => item.kind === "file") ? "file" : "item"}
+            {items.length === 1 ? "" : "s"}
+            {newest ? ` · ${newest.dateLabel}` : ""}
+          </p>
+          {lesson.description ? (
+            <p dir="auto" className="mt-1.5 text-left whitespace-pre-wrap">
+              {lesson.description}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      <ul
+        aria-label={`In ${lesson.title}`}
+        className="mr-3 mb-3 ml-4 rounded-control border border-line bg-surface sm:mr-5 sm:ml-[4.5rem]"
+      >
+        {items.map((item) => (
+          <MaterialRow key={item.id} item={item} token={token} nested />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
 /** One item on the student's page: their own shelf, or a group's list. */
-export function MaterialRow({ item, token }: { item: StudentMaterial; token: string }) {
+export function MaterialRow({ item, token, nested }: { item: StudentMaterial; token: string; nested?: boolean }) {
   const Icon =
     item.kind === "link"
       ? Link2
@@ -281,7 +352,7 @@ export function MaterialRow({ item, token }: { item: StudentMaterial; token: str
 
   return (
     <li className="border-b border-line last:border-b-0">
-      <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
+      <div className={clsx("flex items-center gap-3", nested ? "py-2 pr-1.5 pl-3" : "px-4 py-3 sm:px-5")}>
         <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2">
           <Icon className="size-5" aria-hidden="true" />
         </span>
@@ -320,7 +391,10 @@ export function MaterialRow({ item, token }: { item: StudentMaterial; token: str
       {item.kind === "note" && item.body ? (
         <p
           dir="auto"
-          className="mx-4 mb-3 rounded-control bg-ground px-3 py-2.5 text-left whitespace-pre-wrap sm:mr-5 sm:ml-[4.5rem]"
+          className={clsx(
+            "mb-3 rounded-control bg-ground px-3 py-2.5 text-left whitespace-pre-wrap",
+            nested ? "mr-3 ml-[3.75rem]" : "mx-4 sm:mr-5 sm:ml-[4.5rem]",
+          )}
         >
           {item.body}
         </p>

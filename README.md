@@ -12,7 +12,9 @@ each parent.
   own parent's bill. One log records the lesson for everyone, with who came and who is charged.
   Students who join later get the group's lessons still to come; a new link or price reaches them
   too. A student's page and a parent's page show the group's name, never the other students.
-- **Materials**: files, links and notes per student. Students can send files back.
+- **Materials**: files, links and notes per student or group. Several files can go up together as
+  one lesson, with a title and a short description, and stay together on the student's page.
+  Students can send files back.
 - **Payments**: each student is billed per lesson or a fixed fee per month. Per lesson, a logged
   lesson adds its price to the parent's balance. Monthly, the fee is added at the start of each
   month in the tutor's time zone (an hourly database job, `bill-monthly-fees`), lessons are not

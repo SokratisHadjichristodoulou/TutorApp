@@ -35,6 +35,7 @@ import {
 } from "@/components/whiteboard/geometry";
 import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
 import { groupLessonMessage } from "@/lib/share";
+import { fileIntoLessons } from "@/lib/shelf";
 import {
   PARENT_PAGE,
   STUDENT_PAGE,
@@ -271,7 +272,7 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
     lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z", group_id: "g1", group_session_id: "gs1", groups: { name: "GCSE Maths", price_cents: 4500, meeting_url: "https://meet.example/PRIVATE" } },
     group_members: { group_id: GROUP_ID, student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: GROUP_ID, name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
-    materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z" },
+    materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z", set_id: "set1", material_sets: { id: "set1", title: "Lesson 3", description: "Fractions", tutor_id: TUTOR_ID, student_id: STUDENT_ID } },
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
   };
   const real = globalThis.fetch;
@@ -308,6 +309,7 @@ test("worker: a student link never reads or returns money, or private notes", as
   const body = await result.text();
   assert.equal(result.status, 200);
   assert.match(body, /Worksheet/);
+  assert.match(body, /"material_sets":\{"id":"set1","title":"Lesson 3","description":"Fractions"\}/);
   assert.match(body, /Ex\. 4/);
   // A group lesson brings the group's name, and nothing else of the group.
   assert.match(body, /"groups":\{"name":"GCSE Maths"\}/);
@@ -441,6 +443,30 @@ test("worker: a group's file opens only for a student who is in the group now", 
 /* ------------------------------------------------------------------------------------------ */
 /* Whiteboard geometry                                                                          */
 /* ------------------------------------------------------------------------------------------ */
+
+test("shelf: a lesson holds its files by name and sits where its newest file is", () => {
+  const item = (id: string, title: string, at: number, setId: string | null = null) => ({ id, title, at, setId });
+  const entries = fileIntoLessons(
+    [
+      item("a", "Homework back", 50),
+      item("p10", "Board - page 10 of 10", 40, "L1"),
+      item("p2", "Board - page 2 of 10", 41, "L1"),
+      item("p1", "Board - page 1 of 10", 39, "L1"),
+      item("old", "Old worksheet", 10),
+      item("lost", "In a lesson that is not on this shelf", 30, "gone"),
+    ],
+    [
+      { id: "L1", at: 35 },
+      { id: "empty", at: 45 },
+    ],
+  );
+  assert.deepEqual(
+    entries.map((e) => (e.kind === "lesson" ? `${e.lesson.id}:${e.items.map((i) => i.id).join(",")}` : e.item.id)),
+    ["a", "empty:", "L1:p1,p2,p10", "lost", "old"],
+  );
+  const l1 = entries.find((e) => e.kind === "lesson" && e.lesson.id === "L1");
+  assert.equal(l1?.kind === "lesson" ? l1.newest?.id : null, "p2");
+});
 
 test("whiteboard: placing, turning and scaling an item round-trips", () => {
   const item = { x: 10, y: -4, r: 0.7, s: 2.5 };
