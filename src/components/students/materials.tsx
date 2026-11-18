@@ -20,7 +20,16 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useRef, useState, useTransition, type DragEvent, type FormEvent } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  useTransition,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import { toast } from "sonner";
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogActions, FormError } from "@/components/ui/dialog";
@@ -36,7 +45,7 @@ import {
   deleteMaterial,
   deleteMaterialSet,
   finishUpload,
-  moveMaterial,
+  moveMaterials,
   renameMaterial,
   setMaterialSetShared,
   setMaterialShared,
@@ -101,6 +110,15 @@ export const toMaterialLesson = (l: MaterialSet, timezone: string, today: string
 });
 
 type Uploading = { key: string; name: string; progress: number };
+
+/** The items the tutor has ticked, to put into a lesson together. */
+type Selection = {
+  selected: ReadonlySet<string>;
+  toggle: (id: string) => void;
+  /** Ticks or unticks several at once: every item of a lesson. */
+  setMany: (ids: string[], on: boolean) => void;
+};
+const SelectionContext = createContext<Selection>({ selected: new Set(), toggle: () => {}, setMany: () => {} });
 type Upload = (files: File[], lesson?: { id: string; title: string }) => Promise<void>;
 
 /** Who sees the materials: "the student", or every student of a group. */
@@ -134,6 +152,34 @@ export function MaterialsPanel({
   const [dragging, setDragging] = useState(false);
   const [adding, setAdding] = useState<"link" | "note" | null>(null);
   const [newLesson, setNewLesson] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [filing, setFiling] = useState(false);
+  const [taking, startTaking] = useTransition();
+  const toggle = useCallback(
+    (id: string) =>
+      setPicked((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
+  const setMany = useCallback(
+    (ids: string[], on: boolean) =>
+      setPicked((current) => {
+        const next = new Set(current);
+        for (const id of ids) {
+          if (on) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      }),
+    [],
+  );
+  // Only what is still on the shelf: a deleted item drops out of the selection by itself.
+  const selected = items.filter((item) => picked.has(item.id));
+  const clearSelection = () => setPicked(new Set());
 
   const upload: Upload = async (files, lesson) => {
     let added = 0;
@@ -234,6 +280,43 @@ export function MaterialsPanel({
         <p className="ml-auto hidden text-meta text-ink-3 xl:block">or drop files anywhere here · 25 MB each</p>
       </div>
 
+      {/* Stays in view while scrolling, under the phone's own top bar. */}
+      {selected.length > 0 ? (
+        <div
+          role="region"
+          aria-label="Selected items"
+          className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 flex flex-wrap items-center gap-2 border-b border-upcoming-line bg-upcoming-soft px-4 py-2.5 sm:px-5 lg:top-0"
+        >
+          <p className="mr-1 font-semibold tabular-nums">{selected.length} selected</p>
+          <Button size="sm" icon={<FolderInput className="size-4" aria-hidden="true" />} onClick={() => setFiling(true)}>
+            Add to a lesson
+          </Button>
+          {selected.some((item) => item.setId) ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={taking}
+              onClick={() =>
+                startTaking(async () => {
+                  const result = await moveMaterials(
+                    selected.filter((item) => item.setId).map((item) => item.id),
+                    null,
+                  );
+                  if (!result.ok) return void toast.error(result.error);
+                  toast.success("Taken out of the lesson");
+                  clearSelection();
+                })
+              }
+            >
+              Take out of lesson
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={clearSelection}>
+            Clear
+          </Button>
+        </div>
+      ) : null}
+
       {uploading.length > 0 ? (
         <ul aria-label="Uploading">
           {uploading.map((u) => (
@@ -268,26 +351,36 @@ export function MaterialsPanel({
             : "Worksheets, past papers, links and notes you add here appear on the student's page. Upload a lesson to keep its files together, with a few words about it. Students can send files back, like finished homework."}
         </EmptyState>
       ) : (
-        <ul>
-          {entries.map((entry) =>
-            entry.kind === "lesson" ? (
-              <LessonBlock
-                key={entry.lesson.id}
-                lesson={entry.lesson}
-                items={entry.items}
-                owner={owner}
-                lessons={lessons}
-                upload={upload}
-              />
-            ) : (
-              <MaterialRow key={entry.item.id} item={entry.item} owner={owner} lessons={lessons} />
-            ),
-          )}
-        </ul>
+        <SelectionContext value={{ selected: picked, toggle, setMany }}>
+          <ul>
+            {entries.map((entry) =>
+              entry.kind === "lesson" ? (
+                <LessonBlock
+                  key={entry.lesson.id}
+                  lesson={entry.lesson}
+                  items={entry.items}
+                  owner={owner}
+                  lessons={lessons}
+                  upload={upload}
+                />
+              ) : (
+                <MaterialRow key={entry.item.id} item={entry.item} owner={owner} lessons={lessons} />
+              ),
+            )}
+          </ul>
+        </SelectionContext>
       )}
 
       <AddDialog kind={adding} owner={owner} onClose={() => setAdding(null)} />
       <LessonDialog open={newLesson} owner={owner} onClose={() => setNewLesson(false)} upload={upload} />
+      <FileIntoLessonDialog
+        open={filing}
+        onClose={() => setFiling(false)}
+        onDone={clearSelection}
+        owner={owner}
+        items={selected}
+        lessons={lessons}
+      />
     </div>
   );
 }
@@ -315,6 +408,9 @@ function LessonBlock({
   const hidden = items.length > 0 && items.every((item) => !item.shared);
   const noun = items.every((item) => item.kind === "file") ? "file" : "item";
   const files = `${items.length} ${noun}${items.length === 1 ? "" : "s"}`;
+  const { selected, setMany } = useContext(SelectionContext);
+  const ticked = items.filter((item) => selected.has(item.id)).length;
+  const all = items.length > 0 && ticked === items.length;
 
   return (
     <li
@@ -342,7 +438,26 @@ function LessonBlock({
         dragging ? "bg-upcoming-soft" : "bg-ground/60",
       )}
     >
-      <div className="flex items-start gap-3 px-4 pt-3.5 pb-2 sm:px-5">
+      <div className="flex items-start gap-3 pt-3.5 pr-4 pb-2 pl-2.5 sm:pr-5 sm:pl-3.5">
+        {/* Ticks every item in the lesson, to move them all at once. */}
+        <label
+          className={clsx(
+            "-mr-1 flex size-9 shrink-0 items-center justify-center mt-0.5 rounded-control",
+            items.length > 0 ? "cursor-pointer hover:bg-sunken" : "opacity-40",
+          )}
+        >
+          <input
+            type="checkbox"
+            checked={all}
+            disabled={items.length === 0}
+            ref={(box) => {
+              if (box) box.indeterminate = ticked > 0 && !all;
+            }}
+            onChange={() => setMany(items.map((item) => item.id), !all)}
+            aria-label={`Select everything in ${lesson.title}`}
+            className="size-[1.125rem] cursor-pointer accent-primary disabled:cursor-default"
+          />
+        </label>
         <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-done-soft text-done">
           <FolderOpen className="size-5" aria-hidden="true" />
         </span>
@@ -352,7 +467,7 @@ function LessonBlock({
           </h3>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
             <span className="tabular-nums">
-              Lesson · {files} · {lesson.dateLabel}
+              {items.length > 0 ? `Lesson · ${files} · ${lesson.dateLabel}` : `Lesson · ${lesson.dateLabel}`}
             </span>
             {hidden ? <Stamped tone="quiet">Hidden from {who}</Stamped> : null}
           </p>
@@ -417,13 +532,13 @@ function LessonBlock({
       </div>
 
       {items.length > 0 ? (
-        <ul aria-label={`In ${lesson.title}`} className="mr-3 mb-3 ml-4 rounded-control border border-line bg-surface sm:mr-5 sm:ml-[4.5rem]">
+        <ul aria-label={`In ${lesson.title}`} className="mr-3 mb-3 ml-4 rounded-control border border-line bg-surface sm:mr-5 sm:ml-[6.875rem]">
           {items.map((item) => (
             <MaterialRow key={item.id} item={item} owner={owner} lessons={lessons} nested />
           ))}
         </ul>
       ) : (
-        <p className="mr-4 mb-3 ml-4 rounded-control border border-dashed border-line-strong px-3 py-2.5 text-ink-2 sm:mr-5 sm:ml-[4.5rem]">
+        <p className="mr-4 mb-3 ml-4 rounded-control border border-dashed border-line-strong px-3 py-2.5 text-ink-2 sm:mr-5 sm:ml-[6.875rem]">
           No files yet. Drop them here, or use Add files in the menu.
         </p>
       )}
@@ -470,6 +585,8 @@ function MaterialRow({
   nested?: boolean;
 }) {
   const who = audience(owner);
+  const { selected, toggle } = useContext(SelectionContext);
+  const ticked = selected.has(item.id);
   const [renaming, setRenaming] = useState(false);
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -485,8 +602,23 @@ function MaterialRow({
   const href = item.kind === "file" ? `/files/${item.id}` : item.kind === "link" ? item.url! : undefined;
 
   return (
-    <li className="border-b border-line last:border-b-0">
-      <div className={clsx("flex items-center gap-3", nested ? "px-3 py-2.5" : "px-4 py-3 sm:px-5")}>
+    <li
+      className={clsx(
+        "border-b border-line transition-[background-color] duration-150 ease-out last:border-b-0",
+        ticked && "bg-upcoming-soft/60",
+      )}
+    >
+      <div className={clsx("flex items-center gap-3", nested ? "py-2.5 pr-3 pl-2" : "py-3 pr-4 pl-2.5 sm:pr-5 sm:pl-3.5")}>
+        {/* A bigger target than the box itself, without moving anything else. */}
+        <label className="-mr-1 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-control hover:bg-sunken">
+          <input
+            type="checkbox"
+            checked={ticked}
+            onChange={() => toggle(item.id)}
+            aria-label={`Select ${item.title}`}
+            className="size-[1.125rem] cursor-pointer accent-primary"
+          />
+        </label>
         <KindIcon item={item} />
         <div className="min-w-0 flex-1">
           {href ? (
@@ -527,12 +659,10 @@ function MaterialRow({
               <Pencil aria-hidden="true" />
               Rename
             </MenuItem>
-            {lessons.length > 0 && !item.fromFamily ? (
-              <MenuItem onClick={() => setMoving(true)}>
-                <FolderInput aria-hidden="true" />
-                {item.setId ? "Move to another lesson" : "Move into a lesson"}
-              </MenuItem>
-            ) : null}
+            <MenuItem onClick={() => setMoving(true)}>
+              <FolderInput aria-hidden="true" />
+              {item.setId ? "Move to another lesson" : "Add to a lesson"}
+            </MenuItem>
             <MenuItem
               onClick={() =>
                 startTransition(async () => {
@@ -564,7 +694,7 @@ function MaterialRow({
         <p
           className={clsx(
             "mb-3 rounded-control bg-ground px-3 py-2.5 whitespace-pre-wrap text-ink-2",
-            nested ? "mr-3 ml-[3.75rem]" : "mx-4 sm:mr-5 sm:ml-[4.5rem]",
+            nested ? "mx-3 sm:ml-[6.5rem]" : "mx-4 sm:mr-5 sm:ml-[6.875rem]",
           )}
         >
           {item.body}
@@ -572,9 +702,13 @@ function MaterialRow({
       ) : null}
 
       <RenameDialog open={renaming} onClose={() => setRenaming(false)} item={item} />
-      {lessons.length > 0 ? (
-        <MoveDialog open={moving} onClose={() => setMoving(false)} item={item} lessons={lessons} />
-      ) : null}
+      <FileIntoLessonDialog
+        open={moving}
+        onClose={() => setMoving(false)}
+        owner={owner}
+        items={[item]}
+        lessons={lessons}
+      />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
@@ -599,51 +733,116 @@ function MaterialRow({
   );
 }
 
-function MoveDialog({
+/**
+ * Puts one item, or every ticked one, into a lesson: one already on the shelf, or a new one made
+ * here with a title and a few words. Items already in a lesson can also be taken out.
+ */
+function FileIntoLessonDialog({
   open,
   onClose,
-  item,
+  onDone,
+  owner,
+  items,
   lessons,
 }: {
   open: boolean;
   onClose: () => void;
-  item: MaterialItem;
+  onDone?: () => void;
+  owner: MaterialOwner;
+  items: MaterialItem[];
   lessons: MaterialLesson[];
 }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const shared = items.length > 0 && items.every((item) => item.setId === items[0].setId) ? items[0].setId : null;
+  const firstChoice = shared ?? lessons[0]?.id ?? "new";
+  const [to, setTo] = useState(firstChoice);
+  // Each time it opens, it starts from where the items are now.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setTo(firstChoice);
+      setError(null);
+    }
+  }
+  const one = items.length === 1 ? items[0] : null;
+  const id = one ? `file-${one.id}` : "file-selected";
+
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const to = String(new FormData(event.currentTarget).get("lesson") ?? "");
+    const form = new FormData(event.currentTarget);
+    const ids = items.map((item) => item.id);
     setError(null);
     startTransition(async () => {
-      const result = await moveMaterial(item.id, to || null);
+      let lesson = lessons.find((l) => l.id === to) ?? null;
+      if (to === "new") {
+        const input = { title: String(form.get("title") ?? ""), description: String(form.get("description") ?? "") };
+        const made = await createMaterialSet(owner, input);
+        if (!made.ok) return setError(made.error);
+        lesson = { id: made.data.id, title: input.title.trim(), description: null, dateLabel: "", at: 0 };
+      }
+      const result = await moveMaterials(ids, lesson ? lesson.id : null);
       if (!result.ok) return setError(result.error);
-      const lesson = lessons.find((l) => l.id === to);
-      toast.success(lesson ? `Moved into ${lesson.title}` : "Moved out of the lesson");
+      toast.success(
+        lesson
+          ? `${one ? "Added" : `Added ${ids.length} items`} to ${lesson.title}`
+          : "Taken out of the lesson",
+      );
+      onDone?.();
       onClose();
     });
   }
+
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()} title={`Move ${item.title}`}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      title={one ? `Add ${one.title} to a lesson` : `Add ${items.length} items to a lesson`}
+      description={
+        "groupId" in owner
+          ? "A lesson keeps its files together, under one title, on every group student's page."
+          : "A lesson keeps its files together, under one title, on the student's page."
+      }
+    >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FormError message={error} />
-        <Field label="Lesson" htmlFor={`move-${item.id}`}>
-          <Select id={`move-${item.id}`} name="lesson" defaultValue={item.setId ?? ""}>
-            <option value="">Not in a lesson</option>
-            {lessons.map((lesson) => (
-              <option key={lesson.id} value={lesson.id}>
-                {lesson.title}
-              </option>
-            ))}
+        <Field label="Lesson" htmlFor={`${id}-lesson`}>
+          <Select id={`${id}-lesson`} name="lesson" value={to} onChange={(event) => setTo(event.target.value)}>
+            <option value="new">A new lesson</option>
+            {lessons.length > 0 ? (
+              <optgroup label="Lessons on this page">
+                {lessons.map((lesson) => (
+                  <option key={lesson.id} value={lesson.id}>
+                    {lesson.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            {items.some((item) => item.setId) ? <option value="">Not in a lesson</option> : null}
           </Select>
         </Field>
+        {to === "new" ? (
+          <>
+            <Field label="Title" htmlFor={`${id}-title`} hint="For example: Lesson 3, fractions.">
+              <Input id={`${id}-title`} name="title" required maxLength={160} autoFocus autoComplete="off" />
+            </Field>
+            <Field
+              label="Description"
+              htmlFor={`${id}-description`}
+              optional
+              hint="A few words on what it covers, or what to do with it."
+            >
+              <Textarea id={`${id}-description`} name="description" rows={3} maxLength={1000} />
+            </Field>
+          </>
+        ) : null}
         <DialogActions>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" loading={pending}>
-            Move
+            {to === "" ? "Take out" : to === "new" ? "Make lesson" : "Add to lesson"}
           </Button>
         </DialogActions>
       </form>

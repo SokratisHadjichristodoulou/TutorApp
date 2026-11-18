@@ -239,14 +239,41 @@ await step("materials: upload three files as one lesson, with a few words about 
   if (names.join("|") !== lessonFiles.join("|")) throw new Error(`lesson holds ${names.join(", ")}`);
 });
 
-await step("materials: move a link into the lesson", async () => {
+await step("materials: add a link to the lesson from its menu", async () => {
   await page.getByRole("button", { name: "More for Desmos graphing calculator" }).first().click();
-  await page.getByRole("menuitem", { name: "Move into a lesson" }).click();
-  const dialog = page.getByRole("dialog", { name: "Move Desmos graphing calculator" });
-  await dialog.getByLabel("Lesson").selectOption({ label: LESSON });
-  await dialog.getByRole("button", { name: "Move", exact: true }).click();
-  await toast(`Moved into ${LESSON}`);
+  await page.getByRole("menuitem", { name: "Add to a lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add Desmos graphing calculator to a lesson" });
+  await dialog.getByLabel("Lesson", { exact: true }).selectOption({ label: LESSON });
+  await dialog.getByRole("button", { name: "Add to lesson", exact: true }).click();
+  await toast(`Added to ${LESSON}`);
   await lessonBlock(page).getByRole("link", { name: "Desmos graphing calculator" }).waitFor({ timeout: 15000 });
+});
+
+await step("materials: tick two items and make a new lesson of them, then take them out again", async () => {
+  await page.getByRole("checkbox", { name: "Select Worksheet 4 - discriminant.pdf" }).first().check();
+  await page.getByRole("checkbox", { name: "Select Formula sheet: quadratics" }).first().check();
+  const bar = page.getByRole("region", { name: "Selected items" });
+  await bar.getByText("2 selected").waitFor();
+  await bar.getByRole("button", { name: "Add to a lesson" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add 2 items to a lesson" });
+  await dialog.getByLabel("Lesson", { exact: true }).selectOption({ label: "A new lesson" });
+  await dialog.getByLabel("Title").fill("Revision pack");
+  await dialog.getByLabel(/^Description/).fill("For the mock exam.");
+  await dialog.getByRole("button", { name: "Make lesson" }).click();
+  await toast("Added 2 items to Revision pack");
+  const pack = page.getByRole("listitem", { name: "Lesson: Revision pack" });
+  await pack.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).waitFor({ timeout: 15000 });
+  await pack.getByText("Formula sheet: quadratics").waitFor();
+  await pack.getByText("For the mock exam.").waitFor();
+  if ((await bar.count()) > 0) throw new Error("the selection stayed after the move");
+
+  // Every item of the lesson at once, with its own box, and out again.
+  await page.getByRole("checkbox", { name: "Select everything in Revision pack" }).check();
+  await bar.getByText("2 selected").waitFor();
+  await bar.getByRole("button", { name: "Take out of lesson" }).click();
+  await toast("Taken out of the lesson");
+  await pack.getByText("No files yet").waitFor({ timeout: 15000 });
+  if ((await pack.getByRole("link").count()) > 0) throw new Error("items are still in the lesson");
 });
 
 await step("record a payment and see the balance drop", async () => {
