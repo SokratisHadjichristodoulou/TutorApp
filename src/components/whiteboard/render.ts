@@ -1,4 +1,5 @@
-import { LINE_HEIGHT, boxesTouch, pageRects, unionBox, worldBox, type Item } from "./geometry";
+import { LINE_HEIGHT, pageSize, worldBox, type Item, type Page } from "./geometry";
+import { buildPdf } from "./pdf";
 import type { Camera } from "./store";
 
 /** Pictures by their stored id, once the browser has decoded them. */
@@ -72,7 +73,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, item: Item, pictures: Pi
   ctx.restore();
 }
 
-/** The board as it is on screen: the dot grid, then every item, bottom to top. */
+/** The page as it is on screen: a white sheet on the desk, its dot grid, then every item on it. */
 export function drawScene(
   ctx: CanvasRenderingContext2D,
   opts: {
@@ -83,12 +84,36 @@ export function drawScene(
     width: number;
     height: number;
     dpr: number;
+    /** The sheet, in board units from (0, 0). */
+    page: { w: number; h: number };
     hidden?: string | null;
   },
 ) {
-  const { camera: c, dpr, width, height } = opts;
+  const { camera: c, dpr, width, height, page } = opts;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  // The desk around the sheet.
+  ctx.fillStyle = "oklch(0.93 0.012 165)";
+  ctx.fillRect(0, 0, width, height);
+
+  // The sheet, with a soft shadow, in screen pixels.
+  const left = -c.x * c.z;
+  const top = -c.y * c.z;
+  const pw = page.w * c.z;
+  const ph = page.h * c.z;
+  ctx.save();
+  ctx.shadowColor = "rgba(20, 40, 32, 0.16)";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(left, top, pw, ph);
+  ctx.restore();
+
+  // Nothing is drawn off the sheet: what shows is what goes into the PDF.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, pw, ph);
+  ctx.clip();
 
   // A dot grid that is easy to write along, and thins out when zoomed out so it never turns into
   // a grey wash. Round dots, 2px across at normal zoom, in one path so drawing them stays cheap.
@@ -96,11 +121,13 @@ export function drawScene(
   while (gap * c.z < 14) gap *= 2;
   ctx.fillStyle = "oklch(0.72 0.02 165)";
   const radius = Math.max(0.75, Math.min(1.25, c.z));
-  const startX = Math.floor(c.x / gap) * gap;
-  const startY = Math.floor(c.y / gap) * gap;
+  const startX = Math.max(gap, Math.floor(c.x / gap) * gap);
+  const startY = Math.max(gap, Math.floor(c.y / gap) * gap);
+  const endX = Math.min(page.w, c.x + width / c.z);
+  const endY = Math.min(page.h, c.y + height / c.z);
   ctx.beginPath();
-  for (let x = startX; (x - c.x) * c.z < width; x += gap) {
-    for (let y = startY; (y - c.y) * c.z < height; y += gap) {
+  for (let x = startX; x < endX; x += gap) {
+    for (let y = startY; y < endY; y += gap) {
       const px = (x - c.x) * c.z;
       const py = (y - c.y) * c.z;
       ctx.moveTo(px + radius, py);
@@ -117,65 +144,40 @@ export function drawScene(
     if (b.maxX < view.minX || b.minX > view.maxX || b.maxY < view.minY || b.minY > view.maxY) continue;
     drawItem(ctx, item, opts.pictures, opts.font);
   }
-}
-
-/** The whole board as a PNG on white, cropped to what is drawn on it. Null for an empty board. */
-export async function exportPng(items: Item[], pictures: Pictures, font: string): Promise<Blob | null> {
-  const box = unionBox(items.map(worldBox));
-  if (!box) return null;
-  const pad = 32;
-  const w = box.maxX - box.minX + pad * 2;
-  const h = box.maxY - box.minY + pad * 2;
-  // Sharp on a phone screen, and never a huge file.
-  const scale = Math.min(2, 4096 / Math.max(w, h));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(w * scale);
-  canvas.height = Math.ceil(h * scale);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(scale, 0, 0, scale, (pad - box.minX) * scale, (pad - box.minY) * scale);
-  for (const item of items) drawItem(ctx, item, pictures, font);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  ctx.restore();
 }
 
 /**
- * The board as pictures, one per page (see `pageRects`): a small board is one picture cropped to
- * what is drawn, a big one is cut into page-sized pictures numbered "2 / 3" in the corner, so
- * every part stays readable. Empty for an empty board.
+ * Every page of a board as one PDF: each page on an A4 sheet, upright or sideways as it is on
+ * screen, drawn sharp enough to print. Empty pages are kept: the tutor added them.
  */
-export async function exportPages(items: Item[], pictures: Pictures, font: string): Promise<Blob[]> {
-  const pages = pageRects(items);
-  if (pages.length <= 1) {
-    const one = await exportPng(items, pictures, font);
-    return one ? [one] : [];
-  }
+export async function exportPdf(pages: Page[], pictures: Pictures, font: string): Promise<Blob> {
   const scale = 2;
-  const blobs: Blob[] = [];
-  for (const [index, page] of pages.entries()) {
+  const rendered = [];
+  for (const page of pages) {
+    const size = pageSize(page.landscape);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round((page.maxX - page.minX) * scale);
-    canvas.height = Math.round((page.maxY - page.minY) * scale);
+    canvas.width = Math.round(size.w * scale);
+    canvas.height = Math.round(size.h * scale);
     const ctx = canvas.getContext("2d");
-    if (!ctx) continue;
+    if (!ctx) throw new Error("This browser can't make the PDF.");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, -page.minX * scale, -page.minY * scale);
-    for (const item of items) {
-      if (boxesTouch(worldBox(item), page)) drawItem(ctx, item, pictures, font);
-    }
-    // The page number, small and grey, in the bottom corner.
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "oklch(0.6 0.02 165)";
-    ctx.font = `${13 * scale}px ${font}`;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "bottom";
-    ctx.fillText(`${index + 1} / ${pages.length}`, canvas.width - 14 * scale, canvas.height - 10 * scale);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (blob) blobs.push(blob);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, size.w, size.h);
+    ctx.clip();
+    for (const item of page.items) drawItem(ctx, item, pictures, font);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("This browser can't make the PDF.");
+    rendered.push({
+      jpeg: new Uint8Array(await blob.arrayBuffer()),
+      width: canvas.width,
+      height: canvas.height,
+      landscape: page.landscape,
+    });
   }
-  return blobs;
+  return new Blob([buildPdf(rendered) as BlobPart], { type: "application/pdf" });
 }
 
 /**

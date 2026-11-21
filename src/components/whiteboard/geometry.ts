@@ -344,3 +344,46 @@ export function isMouseWheel(e: { deltaMode: number; deltaX: number; deltaY: num
   if (typeof legacy === "number" && legacy !== 0) return legacy !== -3 * e.deltaY;
   return false;
 }
+
+/** One page of a board: its own drawing, on a sheet that is upright or sideways. */
+export type Page = { id: string; landscape: boolean; items: Item[] };
+
+/** A page's size in board units: an A4 sheet, sideways or upright. */
+export function pageSize(landscape: boolean): { w: number; h: number } {
+  return landscape ? { w: PAGE.w, h: PAGE.h } : { w: PAGE.h, h: PAGE.w };
+}
+
+export const blankPage = (landscape = true): Page => ({ id: newId(), landscape, items: [] });
+
+/**
+ * A board from before pages: one endless sheet. It becomes sideways pages the way it used to be
+ * cut for export, each item on the page that holds its middle, so nothing moves on the sheet it
+ * is on. A drawing that fits on one page is set in the middle of it.
+ */
+export function pagesFromItems(items: Item[]): Page[] {
+  const rects = pageRects(items);
+  if (rects.length === 0) return [blankPage()];
+  if (rects.length === 1) {
+    const r = rects[0];
+    const dx = PAGE.w / 2 - (r.minX + r.maxX) / 2;
+    const dy = PAGE.h / 2 - (r.minY + r.maxY) / 2;
+    return [{ id: newId(), landscape: true, items: items.map((i) => ({ ...i, x: i.x + dx, y: i.y + dy })) }];
+  }
+  const pages: Page[] = rects.map(() => ({ id: newId(), landscape: true, items: [] }));
+  for (const item of items) {
+    // The page holding the item's middle, or else the nearest one.
+    let best = 0;
+    let bestDistance = Infinity;
+    rects.forEach((r, i) => {
+      const dx = Math.max(r.minX - item.x, 0, item.x - r.maxX);
+      const dy = Math.max(r.minY - item.y, 0, item.y - r.maxY);
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    });
+    pages[best].items.push({ ...item, x: item.x - rects[best].minX, y: item.y - rects[best].minY });
+  }
+  return pages.filter((p) => p.items.length > 0);
+}
