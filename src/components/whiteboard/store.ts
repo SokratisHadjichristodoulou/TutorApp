@@ -1,10 +1,10 @@
-import type { Item } from "./geometry";
+import { pagesFromItems, type Item, type Page } from "./geometry";
 
 /**
  * Boards are kept in this browser (IndexedDB), so drawing never waits on the network and costs
  * the site nothing. Each board belongs to the tutor who made it: a second tutor signing in on the
  * same computer does not see it. To share a board with a student, it is sent to their materials
- * as a picture.
+ * as a PDF, one page per page.
  */
 
 export type Camera = { x: number; y: number; z: number };
@@ -13,10 +13,30 @@ export type Board = {
   id: string;
   owner: string;
   name: string;
-  items: Item[];
+  /** In order. Never empty. */
+  pages: Page[];
+  /** The page open last. */
+  page: number;
   camera: Camera;
   updatedAt: number;
 };
+
+/** A board as boards were kept before pages: one endless sheet. */
+type OldBoard = Omit<Board, "pages" | "page"> & { items: Item[]; pages?: undefined; page?: undefined };
+
+/** Every item on every page. */
+export const boardItems = (board: Board): Item[] => board.pages.flatMap((p) => p.items);
+
+/** A board as this version keeps it: an older one is set out on pages the first time it opens. */
+export function upgradeBoard(stored: Board | OldBoard): Board {
+  if (Array.isArray(stored.pages) && stored.pages.length > 0) {
+    const board = stored as Board;
+    const page = Math.min(Math.max(0, Math.floor(board.page ?? 0)), board.pages.length - 1);
+    return { ...board, page };
+  }
+  const { items, ...rest } = stored as OldBoard;
+  return { ...rest, pages: pagesFromItems(items ?? []), page: 0 };
+}
 
 const DB = "tutorapp-whiteboard";
 const BOARDS = "boards";
@@ -56,8 +76,8 @@ function run<T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStor
 
 /** The tutor's boards, most recently changed first. */
 export async function listBoards(owner: string): Promise<Board[]> {
-  const boards = await run<Board[]>(BOARDS, "readonly", (s) => s.index("owner").getAll(owner));
-  return boards.sort((a, b) => b.updatedAt - a.updatedAt);
+  const boards = await run<(Board | OldBoard)[]>(BOARDS, "readonly", (s) => s.index("owner").getAll(owner));
+  return boards.map(upgradeBoard).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function saveBoard(board: Board): Promise<IDBValidKey> {
@@ -67,8 +87,8 @@ export function saveBoard(board: Board): Promise<IDBValidKey> {
 /** Removes a board and the pictures that only it used. */
 export async function deleteBoard(board: Board, others: Board[]): Promise<void> {
   await run(BOARDS, "readwrite", (s) => s.delete(board.id));
-  const used = new Set(others.flatMap((b) => b.items.flatMap((i) => (i.kind === "image" ? [i.imageId] : []))));
-  for (const item of board.items) {
+  const used = new Set(others.flatMap((b) => boardItems(b).flatMap((i) => (i.kind === "image" ? [i.imageId] : []))));
+  for (const item of boardItems(board)) {
     if (item.kind === "image" && !used.has(item.imageId)) {
       await run(IMAGES, "readwrite", (s) => s.delete(item.imageId)).catch(() => undefined);
     }

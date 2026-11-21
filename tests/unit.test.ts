@@ -26,6 +26,8 @@ import {
   itemAt,
   makeStroke,
   pageRects,
+  pageSize,
+  pagesFromItems,
   snapAngle,
   sweep,
   toLocal,
@@ -33,6 +35,8 @@ import {
   touchesBox,
   worldBox,
 } from "@/components/whiteboard/geometry";
+import { A4, buildPdf } from "@/components/whiteboard/pdf";
+import { upgradeBoard } from "@/components/whiteboard/store";
 import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
 import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
@@ -646,6 +650,57 @@ test("whiteboard: a small board is one picture, a big one is cut into pages with
   const grid = pageRects([dot(0, 0), dot(2000, 0), dot(0, 1400), dot(2000, 1400)]);
   assert.equal(grid.length, 4);
   assert.ok(grid[0].minY === grid[1].minY && grid[1].minX > grid[0].minX && grid[2].minY > grid[0].minY);
+});
+
+test("whiteboard: a board from before pages keeps everything, each item on the page that holds it", () => {
+  const dot = (x: number, y: number) => makeStroke([x, y, x + 10, y + 10], "#000", 4);
+  const empty = upgradeBoard({ id: "b", owner: "t", name: "Board 1", items: [], camera: { x: 0, y: 0, z: 1 }, updatedAt: 1 });
+  assert.equal(empty.pages.length, 1);
+  assert.equal(empty.page, 0);
+  assert.equal(empty.pages[0].landscape, true);
+  assert.equal("items" in empty, false);
+
+  // A small drawing is set in the middle of one sideways page.
+  const [one] = pagesFromItems([dot(-500, -300), dot(-400, -250)]);
+  const box = one.items.map(worldBox).reduce((a, b) => ({
+    minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY),
+  }));
+  assert.ok(Math.abs((box.minX + box.maxX) / 2 - PAGE.w / 2) < 1 && Math.abs((box.minY + box.maxY) / 2 - PAGE.h / 2) < 1);
+
+  // A wide one becomes two pages, each item on its sheet, nothing lost.
+  const items = [dot(0, 0), dot(3000, 0), dot(3010, 20)];
+  const pages = pagesFromItems(items);
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages.map((p) => p.items.length), [1, 2]);
+  const sheet = pageSize(true);
+  for (const page of pages) for (const item of page.items) assert.ok(item.x > 0 && item.x < sheet.w && item.y > 0 && item.y < sheet.h);
+
+  // A board with pages keeps them, and a page number out of range is brought back in.
+  const kept = upgradeBoard({ ...empty, pages, page: 9 });
+  assert.equal(kept.pages, pages);
+  assert.equal(kept.page, 1);
+  assert.deepEqual(pageSize(false), { w: PAGE.h, h: PAGE.w });
+});
+
+test("whiteboard: the PDF has one A4 page per board page, the right way round, and a sound index", () => {
+  const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, ...Array.from({ length: n }, (_, i) => i % 256), 0xff, 0xd9]);
+  const pdf = buildPdf([
+    { jpeg: jpeg(50), width: 2400, height: 1696, landscape: true },
+    { jpeg: jpeg(80), width: 1696, height: 2400, landscape: false },
+  ]);
+  const text = new TextDecoder("latin1").decode(pdf);
+  assert.ok(text.startsWith("%PDF-1.4"));
+  assert.ok(text.trimEnd().endsWith("%%EOF"));
+  assert.match(text, /\/Count 2 /);
+  assert.ok(text.includes(`/MediaBox [0 0 ${A4.long} ${A4.short}]`), "the first page is sideways");
+  assert.ok(text.includes(`/MediaBox [0 0 ${A4.short} ${A4.long}]`), "the second is upright");
+  assert.match(text, /\/Width 2400 \/Height 1696 .*\/Filter \/DCTDecode \/Length 54 /);
+  // Every offset in the index points at the object it names.
+  const start = Number(/startxref\n(\d+)/.exec(text)![1]);
+  assert.ok(text.slice(start).startsWith("xref"));
+  const rows = text.slice(start).split("\n").slice(3).filter((row) => / 00000 n $/.test(row));
+  assert.equal(rows.length, 1 + 1 + 2 * 3);
+  rows.forEach((row, i) => assert.ok(text.slice(Number(row.slice(0, 10))).startsWith(`${i + 1} 0 obj`), `object ${i + 1}`));
 });
 
 test("whiteboard: a mouse wheel zooms, two fingers on a trackpad move", () => {
