@@ -3,6 +3,8 @@
 import clsx from "clsx";
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Eraser,
@@ -11,6 +13,8 @@ import {
   MousePointer2,
   Pencil,
   Plus,
+  RectangleHorizontal,
+  RectangleVertical,
   Redo2,
   Send,
   Trash,
@@ -24,12 +28,13 @@ import { ConfirmDialog, Dialog, DialogActions, FormError } from "@/components/ui
 import { Field, Input, Select } from "@/components/ui/field";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { putWithProgress } from "@/components/upload";
-import { createMaterialSet, finishUpload, startUpload } from "@/lib/actions/materials";
+import { finishUpload, startUpload } from "@/lib/actions/materials";
 import { listGroups, listStudents } from "@/lib/data/queries";
 import type { Student } from "@/lib/db/schema";
 import { requireReadyTutor } from "@/lib/session";
 import {
   aboutPivot,
+  blankPage,
   boxOf,
   corners,
   duplicate,
@@ -37,6 +42,7 @@ import {
   itemAt,
   makeStroke,
   newId,
+  pageSize,
   snapAngle,
   snapLine,
   sweep,
@@ -45,11 +51,12 @@ import {
   unionBox,
   worldBox,
   type Item,
+  type Page,
   type Point,
   type TextItem,
   isMouseWheel,
 } from "./geometry";
-import { drawScene, exportPages, measureText, preparePicture, type Pictures } from "./render";
+import { drawScene, exportPdf, measureText, preparePicture, type Pictures } from "./render";
 import { deleteBoard, listBoards, loadImage, saveBoard, saveImage, type Board as BoardDoc, type Camera } from "./store";
 
 type Tool = "select" | "pen" | "line" | "text" | "eraser";
@@ -111,7 +118,13 @@ type Editing = { item: TextItem; isNew: boolean };
 type View = {
   boardId: string | null;
   boardName: string;
+  /** Items on the page in view. */
   count: number;
+  /** Items on every page. */
+  total: number;
+  page: number;
+  pages: number;
+  landscape: boolean;
   selected: number;
   inkSelected: boolean;
   canUndo: boolean;
@@ -158,8 +171,9 @@ function pointInPolygon(p: Point, poly: Point[]): boolean {
 /**
  * The tutor's whiteboard: draw with a pen, rule straight lines, write text, paste or drop in
  * pictures, rub out ink, and select anything to move, resize, turn, recolour, copy or delete it.
- * Boards are saved in this browser as you go. Right-drag moves around, the mouse wheel zooms.
- * "Send" puts the board into a student's or a group's materials, cut into pages when it is big.
+ * A board is a set of pages, one in view at a time, each upright or sideways; pages are added
+ * when the tutor wants one. Boards are saved in this browser as you go. Right-drag moves around,
+ * the mouse wheel zooms. Download and "Send" give one PDF of every page.
  */
 export function Whiteboard() {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -184,6 +198,13 @@ export function Whiteboard() {
   const clipboardRef = useRef<Item[]>([]);
   const boardRef = useRef<BoardDoc | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  // The board's pages. The one in view keeps its items in itemsRef while it is open, and its
+  // Undo in pastRef and futureRef; each other page's Undo waits in historyRef.
+  const pagesRef = useRef<Page[]>([blankPage()]);
+  const pageRef = useRef(0);
+  const historyRef = useRef(new Map<string, { past: Item[][]; future: Item[][] }>());
+  // Set when a page opens before the board knows its own size: it is fitted once it does.
+  const needsFitRef = useRef(false);
 
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState(INKS[0].value);
@@ -208,10 +229,16 @@ export function Whiteboard() {
 
   const snapshot = useCallback((): View => {
     const ids = new Set(selectedRef.current);
+    const pages = pagesRef.current;
+    const index = pageRef.current;
     return {
       boardId: boardRef.current?.id ?? null,
       boardName: boardRef.current?.name ?? "Whiteboard",
       count: itemsRef.current.length,
+      total: pages.reduce((sum, p, i) => sum + (i === index ? itemsRef.current.length : p.items.length), 0),
+      page: index,
+      pages: pages.length,
+      landscape: pages[index]?.landscape ?? true,
       selected: ids.size,
       inkSelected: toolRef.current === "select" && itemsRef.current.some((i) => ids.has(i.id) && i.kind !== "image"),
       canUndo: pastRef.current.length > 0,
@@ -223,6 +250,10 @@ export function Whiteboard() {
     boardId: null,
     boardName: "Whiteboard",
     count: 0,
+    total: 0,
+    page: 0,
+    pages: 1,
+    landscape: true,
     selected: 0,
     inkSelected: false,
     canUndo: false,
@@ -280,6 +311,7 @@ export function Whiteboard() {
       width,
       height,
       dpr,
+      page: pageSize(pagesRef.current[pageRef.current]?.landscape ?? true),
       hidden: editingRef.current?.item.id,
     });
 
@@ -369,16 +401,23 @@ export function Whiteboard() {
   /* Saving and history                                                                        */
   /* ---------------------------------------------------------------------------------------- */
 
+  /** Every page, the one in view with what is on it now. */
+  const currentPages = useCallback(
+    (): Page[] => pagesRef.current.map((p, i) => (i === pageRef.current ? { ...p, items: itemsRef.current } : p)),
+    [],
+  );
+
   const flushSave = useCallback(() => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     const board = boardRef.current;
     if (!board) return;
-    const next = { ...board, items: itemsRef.current, camera: cameraRef.current, updatedAt: Date.now() };
+    pagesRef.current = currentPages();
+    const next = { ...board, pages: pagesRef.current, page: pageRef.current, camera: cameraRef.current, updatedAt: Date.now() };
     boardRef.current = next;
     saveBoard(next).catch(() => toast.error("This board couldn't be saved in this browser."));
     setBoards((list) => list?.map((b) => (b.id === next.id ? next : b)) ?? list);
-  }, []);
+  }, [currentPages]);
 
   const scheduleSave = useCallback(() => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -452,38 +491,59 @@ export function Whiteboard() {
     [redraw],
   );
 
+  /** The whole page in view, as large as it fits between the tools above and the page bar below. */
+  const fitPage = useCallback(() => {
+    const { width, height } = sizeRef.current;
+    if (!width || !height) {
+      needsFitRef.current = true;
+      return;
+    }
+    needsFitRef.current = false;
+    const size = pageSize(pagesRef.current[pageRef.current]?.landscape ?? true);
+    // A phone has two rows along the top.
+    const top = width < 640 ? 124 : 72;
+    const bottom = 72;
+    const side = 24;
+    const z = clampZoom(Math.min((width - side * 2) / size.w, (height - top - bottom) / size.h, 2));
+    cameraRef.current = {
+      x: size.w / 2 - width / 2 / z,
+      y: size.h / 2 - (top + (height - top - bottom) / 2) / z,
+      z,
+    };
+    scheduleSave();
+    bump();
+    redraw();
+  }, [bump, redraw, scheduleSave]);
+
   const openBoard = useCallback(
     (board: BoardDoc) => {
       flushSave();
       boardRef.current = board;
-      itemsRef.current = board.items;
+      pagesRef.current = board.pages;
+      pageRef.current = board.page;
+      itemsRef.current = board.pages[board.page].items;
+      historyRef.current = new Map();
       pastRef.current = [];
       futureRef.current = [];
       selectedRef.current = [];
-      const { width, height } = sizeRef.current;
-      // A new board opens with its middle at (0, 0).
-      cameraRef.current =
-        board.camera.z > 0 ? board.camera : { x: -width / 2, y: -height / 2, z: 1 };
-      for (const item of board.items) if (item.kind === "image") void ensurePicture(item.imageId);
+      for (const page of board.pages)
+        for (const item of page.items) if (item.kind === "image") void ensurePicture(item.imageId);
       setEditing(null);
-      bump();
-      redraw();
+      fitPage();
     },
-    [bump, ensurePicture, flushSave, redraw],
+    [ensurePicture, fitPage, flushSave],
   );
 
   const newBoard = useCallback(
-    (forOwner: string, count: number): BoardDoc => {
-      const { width, height } = sizeRef.current;
-      return {
-        id: newId(),
-        owner: forOwner,
-        name: `Board ${count + 1}`,
-        items: [],
-        camera: { x: -width / 2, y: -height / 2, z: 1 },
-        updatedAt: Date.now(),
-      };
-    },
+    (forOwner: string, count: number): BoardDoc => ({
+      id: newId(),
+      owner: forOwner,
+      name: `Board ${count + 1}`,
+      pages: [blankPage()],
+      page: 0,
+      camera: { x: 0, y: 0, z: 1 },
+      updatedAt: Date.now(),
+    }),
     [],
   );
 
@@ -535,13 +595,14 @@ export function Whiteboard() {
       canvas.height = Math.round(rect.height * dpr);
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
+      if (needsFitRef.current) fitPage();
       draw();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
     resize();
     return () => observer.disconnect();
-  }, [draw]);
+  }, [draw, fitPage]);
 
   /* ---------------------------------------------------------------------------------------- */
   /* Camera                                                                                    */
@@ -662,7 +723,10 @@ export function Whiteboard() {
       const added: Item[] = [];
       const { width: vw, height: vh } = sizeRef.current;
       const z = cameraRef.current.z;
+      const sheet = pageSize(pagesRef.current[pageRef.current]?.landscape ?? true);
       let place = at ?? centerOfView();
+      // Off the sheet, a picture goes in the middle of the page instead.
+      if (place.x < 0 || place.y < 0 || place.x > sheet.w || place.y > sheet.h) place = { x: sheet.w / 2, y: sheet.h / 2 };
       for (const file of pictures) {
         try {
           const { blob, width, height } = await preparePicture(file);
@@ -670,7 +734,7 @@ export function Whiteboard() {
           await saveImage(imageId, blob);
           picturesRef.current.set(imageId, await createImageBitmap(blob));
           // At most 60% of the view, and never blown up past its own size.
-          const s = Math.min(1, (0.6 * vw) / width, (0.6 * vh) / height) / z;
+          const s = Math.min(Math.min(1, (0.6 * vw) / width, (0.6 * vh) / height) / z, (0.9 * sheet.w) / width, (0.9 * sheet.h) / height);
           added.push({ id: newId(), kind: "image", imageId, w: width, h: height, x: place.x, y: place.y, r: 0, s, color: "" });
           place = { x: place.x + 24 / z, y: place.y + 24 / z };
         } catch {
@@ -788,6 +852,86 @@ export function Whiteboard() {
     [bump, finishText, redraw],
   );
 
+  /* ---------------------------------------------------------------------------------------- */
+  /* Pages                                                                                     */
+  /* ---------------------------------------------------------------------------------------- */
+
+  /** Opens page `index`, keeping the Undo of the page it leaves for when it comes back. */
+  const showPage = useCallback(
+    (index: number, pages: Page[] = currentPages()) => {
+      if (index < 0 || index >= pages.length) return;
+      const leaving = pagesRef.current[pageRef.current];
+      if (leaving) historyRef.current.set(leaving.id, { past: pastRef.current, future: futureRef.current });
+      pagesRef.current = pages;
+      pageRef.current = index;
+      itemsRef.current = pages[index].items;
+      const kept = historyRef.current.get(pages[index].id);
+      pastRef.current = kept?.past ?? [];
+      futureRef.current = kept?.future ?? [];
+      selectedRef.current = [];
+      gestureRef.current = null;
+      fitPage();
+    },
+    [currentPages, fitPage],
+  );
+
+  const goToPage = useCallback(
+    (index: number) => {
+      if (editingRef.current) finishText();
+      if (index === pageRef.current) return;
+      showPage(index);
+    },
+    [finishText, showPage],
+  );
+
+  /** A blank page right after this one, the same way round, and opens it. */
+  const addPage = useCallback(() => {
+    if (editingRef.current) finishText();
+    const pages = currentPages();
+    const at = pageRef.current + 1;
+    const next = [...pages.slice(0, at), blankPage(pages[pageRef.current]?.landscape ?? true), ...pages.slice(at)];
+    pagesRef.current = next;
+    showPage(at, next);
+  }, [currentPages, finishText, showPage]);
+
+  const deletePage = useCallback(() => {
+    if (editingRef.current) finishText();
+    const pages = currentPages();
+    if (pages.length <= 1) return;
+    const gone = pages[pageRef.current];
+    historyRef.current.delete(gone.id);
+    const next = pages.filter((p) => p.id !== gone.id);
+    // Nothing of the deleted page is kept for Undo on the page that opens instead.
+    pagesRef.current = next;
+    pageRef.current = Math.min(pageRef.current, next.length - 1);
+    const index = pageRef.current;
+    const kept = historyRef.current.get(next[index].id);
+    itemsRef.current = next[index].items;
+    pastRef.current = kept?.past ?? [];
+    futureRef.current = kept?.future ?? [];
+    selectedRef.current = [];
+    fitPage();
+  }, [currentPages, finishText, fitPage]);
+
+  /** Turns the page in view sideways (landscape) or upright (portrait). */
+  const setLandscape = useCallback(
+    (landscape: boolean) => {
+      const pages = currentPages();
+      const page = pages[pageRef.current];
+      if (!page || page.landscape === landscape) return;
+      pagesRef.current = pages.map((p, i) => (i === pageRef.current ? { ...p, landscape } : p));
+      const size = pageSize(landscape);
+      // Nothing is lost: what no longer fits is kept, and shows again if the page turns back.
+      const off = page.items.some((item) => {
+        const b = worldBox(item);
+        return b.maxX > size.w + 1 || b.maxY > size.h + 1;
+      });
+      if (off) toast("Part of this page is off the sheet now. Move it back on, or turn the page back.");
+      fitPage();
+    },
+    [currentPages, fitPage],
+  );
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (typing(e.target) || editingRef.current || document.querySelector("[role=dialog]")) return;
@@ -832,7 +976,9 @@ export function Whiteboard() {
         else if (key === "i") fileRef.current?.click();
         else if (key === "=" || key === "+") zoomBy(1.25);
         else if (key === "-") zoomBy(0.8);
-        else if (key === "0") zoomBy(1 / cameraRef.current.z);
+        else if (key === "0") fitPage();
+        else if (key === "pagedown") goToPage(pageRef.current + 1);
+        else if (key === "pageup") goToPage(pageRef.current - 1);
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -847,7 +993,7 @@ export function Whiteboard() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [chooseTool, commit, copySelection, deleteSelection, pasteCopied, redo, select, undo, zoomBy]);
+  }, [chooseTool, commit, copySelection, deleteSelection, fitPage, goToPage, pasteCopied, redo, select, undo, zoomBy]);
 
   /* ---------------------------------------------------------------------------------------- */
   /* Pointer                                                                                   */
@@ -929,6 +1075,13 @@ export function Whiteboard() {
     }
     if (e.button !== 0) return;
     const t = toolRef.current;
+    // Writing starts on the sheet: off it, nothing would show or go into the PDF.
+    const sheet = pageSize(pagesRef.current[pageRef.current]?.landscape ?? true);
+    const onSheet = world.x >= 0 && world.y >= 0 && world.x <= sheet.w && world.y <= sheet.h;
+    if ((t === "pen" || t === "line" || t === "text") && !onSheet) {
+      gestureRef.current = null;
+      return;
+    }
 
     if (t === "pen") {
       gestureRef.current = { type: "draw", id, points: [world.x, world.y] };
@@ -1113,25 +1266,34 @@ export function Whiteboard() {
   const [deleting, setDeleting] = useState(false);
   const [sending, setSending] = useState(false);
 
-  const { camera, count, selected, inkSelected } = view;
+  const { camera, count, total, selected, inkSelected } = view;
 
-  // One picture for a small board; a big one is cut into pages, one picture each.
-  const download = async () => {
+  const [deletingPage, setDeletingPage] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  /** Every page of the board, as one PDF. */
+  const makePdf = useCallback(async () => {
     flushSave();
-    const pages = await exportPages(itemsRef.current, picturesRef.current, fontRef.current);
-    if (pages.length === 0) return toast("The board is empty.");
-    const name = boardRef.current?.name ?? "Whiteboard";
-    for (const [index, blob] of pages.entries()) {
-      const url = URL.createObjectURL(blob);
+    return exportPdf(pagesRef.current, picturesRef.current, fontRef.current);
+  }, [flushSave]);
+
+  const download = async () => {
+    setExporting(true);
+    try {
+      const pdf = await makePdf();
+      const url = URL.createObjectURL(pdf);
       const a = document.createElement("a");
       a.href = url;
-      a.download = pages.length === 1 ? `${name}.png` : `${name} - page ${index + 1} of ${pages.length}.png`;
+      a.download = `${boardRef.current?.name ?? "Whiteboard"}.pdf`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      // Browsers drop downloads that start in the same instant.
-      if (index < pages.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 350));
+      const n = pagesRef.current.length;
+      toast.success(n === 1 ? "Downloaded as a PDF" : `Downloaded as a PDF of ${n} pages`);
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "The PDF couldn't be made. Try again.");
+    } finally {
+      setExporting(false);
     }
-    if (pages.length > 1) toast.success(`Downloaded as ${pages.length} pages`);
   };
 
   const switchTo = (next: BoardDoc) => {
@@ -1184,7 +1346,7 @@ export function Whiteboard() {
   const zoomShown = Math.round(camera.z * 100);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-surface" data-whiteboard="" data-ready={view.boardId ? "" : undefined} data-items={count} data-selected={selected}>
+    <div className="relative h-full w-full overflow-hidden bg-surface" data-whiteboard="" data-ready={view.boardId ? "" : undefined} data-items={count} data-selected={selected} data-page={view.page + 1} data-pages={view.pages}>
       <div
         ref={wrapRef}
         className="absolute inset-0"
@@ -1316,7 +1478,7 @@ export function Whiteboard() {
                 </MenuItem>
                 <MenuItem onClick={() => setRenaming(true)}>Rename board</MenuItem>
                 <MenuItem disabled={count === 0} onClick={() => commit([])}>
-                  Clear board
+                  Clear this page
                 </MenuItem>
                 <MenuSeparator />
                 <MenuItem danger onClick={() => setDeleting(true)}>
@@ -1338,8 +1500,8 @@ export function Whiteboard() {
               </IconButton>
               <button
                 type="button"
-                title="Back to 100% (0)"
-                onClick={() => zoomBy(1 / camera.z)}
+                title="Fit the page (0)"
+                onClick={fitPage}
                 className="h-9 min-w-14 cursor-pointer rounded-control px-1 text-meta font-semibold text-ink-2 tabular-nums hover:bg-sunken hover:text-ink"
               >
                 {zoomShown}%
@@ -1350,10 +1512,10 @@ export function Whiteboard() {
             </div>
           </div>
           <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
-            <IconButton label="Download as pictures, one per page" disabled={count === 0} onClick={download}>
+            <IconButton label="Download as a PDF" disabled={total === 0 || exporting} onClick={() => void download()}>
               <Download className="size-5" aria-hidden="true" />
             </IconButton>
-            <Button size="sm" icon={<Send className="size-4" aria-hidden="true" />} disabled={count === 0} onClick={() => setSending(true)}>
+            <Button size="sm" icon={<Send className="size-4" aria-hidden="true" />} disabled={total === 0} onClick={() => setSending(true)}>
               <span>
                 Send<span className="max-sm:sr-only"> the board</span>
               </span>
@@ -1364,9 +1526,50 @@ export function Whiteboard() {
 
       {count === 0 && !editing ? (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 px-6 text-center text-ink-3 select-none">
-          Draw, write, or paste a picture to start.
+          {view.pages > 1 ? "A blank page. Draw, write, or paste a picture." : "Draw, write, or paste a picture to start."}
         </p>
       ) : null}
+
+      {/* The pages: one in view at a time, each sideways or upright, all of them in the PDF. */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center">
+        <div
+          role="toolbar"
+          aria-label="Pages"
+          className="pointer-events-auto flex items-center gap-0.5 rounded-panel border border-line bg-surface p-1 shadow-pop sm:gap-1"
+        >
+          <IconButton label="Previous page (Page Up)" disabled={view.page === 0} onClick={() => goToPage(view.page - 1)}>
+            <ChevronLeft className="size-5" aria-hidden="true" />
+          </IconButton>
+          <span aria-live="polite" className="min-w-10 px-1 text-center text-meta font-semibold text-ink-2 tabular-nums sm:min-w-24">
+            <span className="max-sm:hidden">Page </span>
+            {view.page + 1}
+            <span className="max-sm:hidden"> of </span>
+            <span className="sm:hidden">/</span>
+            {view.pages}
+          </span>
+          <IconButton label="Next page (Page Down)" disabled={view.page === view.pages - 1} onClick={() => goToPage(view.page + 1)}>
+            <ChevronRight className="size-5" aria-hidden="true" />
+          </IconButton>
+          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
+          <ToolButton label="Portrait page (upright)" active={!view.landscape} onClick={() => setLandscape(false)}>
+            <RectangleVertical className="size-5" aria-hidden="true" />
+          </ToolButton>
+          <ToolButton label="Landscape page (sideways)" active={view.landscape} onClick={() => setLandscape(true)}>
+            <RectangleHorizontal className="size-5" aria-hidden="true" />
+          </ToolButton>
+          <IconButton
+            label="Delete this page"
+            disabled={view.pages <= 1}
+            onClick={() => (count > 0 ? setDeletingPage(true) : deletePage())}
+          >
+            <Trash className="size-5" aria-hidden="true" />
+          </IconButton>
+          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
+          <Button size="sm" variant="ghost" icon={<Plus className="size-4" aria-hidden="true" />} onClick={addPage}>
+            <span className="max-sm:sr-only">Add page</span>
+          </Button>
+        </div>
+      </div>
 
       <input
         ref={fileRef}
@@ -1391,15 +1594,23 @@ export function Whiteboard() {
         confirmLabel="Delete board"
         onConfirm={() => void removeBoard()}
       >
-        Everything on it is removed from this browser. Pictures already sent to a student stay in their
+        Everything on it is removed from this browser. PDFs already sent to a student stay in their
         materials.
       </ConfirmDialog>
+      <ConfirmDialog
+        open={deletingPage}
+        onOpenChange={setDeletingPage}
+        title={`Delete page ${view.page + 1}?`}
+        confirmLabel="Delete page"
+        onConfirm={() => {
+          deletePage();
+          setDeletingPage(false);
+        }}
+      >
+        Everything on it is removed. This can&apos;t be undone.
+      </ConfirmDialog>
       {sending ? (
-        <SendDialog
-          boardName={view.boardName}
-          onClose={() => setSending(false)}
-          pages={() => exportPages(itemsRef.current, picturesRef.current, fontRef.current)}
-        />
+        <SendDialog boardName={view.boardName} pageCount={view.pages} onClose={() => setSending(false)} pdf={makePdf} />
       ) : null}
     </div>
   );
@@ -1629,17 +1840,19 @@ function RenameDialog({
 }
 
 /**
- * Puts the board into a student's materials, or a group's, where their pages show it: one
- * picture, or one per page for a big board.
+ * Puts the board into a student's materials, or a group's, where their pages show it: one PDF
+ * with every page.
  */
 function SendDialog({
   boardName,
+  pageCount,
   onClose,
-  pages,
+  pdf,
 }: {
   boardName: string;
+  pageCount: number;
   onClose: () => void;
-  pages: () => Promise<Blob[]>;
+  pdf: () => Promise<Blob>;
 }) {
   const [students, setStudents] = useState<Student[] | null>(null);
   const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
@@ -1672,37 +1885,15 @@ function SendDialog({
     setError(null);
     setProgress(0);
     try {
-      const blobs = await pages();
-      if (blobs.length === 0) throw new Error("The board is empty.");
+      const blob = await pdf();
       const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date());
-      // A board of several pages goes in as one lesson, so its pages stay together, in order.
-      let setId: string | undefined;
-      if (blobs.length > 1) {
-        const lesson = await createMaterialSet(owner, {
-          title: `${boardName} ${day}`,
-          description: `The whiteboard, in ${blobs.length} pages.`,
-        });
-        if (!lesson.ok) throw new Error(lesson.error);
-        setId = lesson.data.id;
-      }
-      for (const [index, blob] of blobs.entries()) {
-        const fileName =
-          blobs.length === 1 ? `${boardName} ${day}.png` : `${boardName} ${day} - page ${index + 1} of ${blobs.length}.png`;
-        const started = await startUpload({ ...owner, fileName, size: blob.size, contentType: "image/png" });
-        if (!started.ok) throw new Error(started.error);
-        await putWithProgress(started.data.url, new File([blob], fileName, { type: "image/png" }), started.data.contentType, (p) =>
-          setProgress((index + p) / blobs.length),
-        );
-        const finished = await finishUpload({
-          ...owner,
-          key: started.data.key,
-          fileName,
-          contentType: started.data.contentType,
-          ...(setId ? { setId } : {}),
-        });
-        if (!finished.ok) throw new Error(finished.error);
-      }
-      const what = blobs.length === 1 ? "Sent" : `Sent as a lesson of ${blobs.length} pages`;
+      const fileName = `${boardName} ${day}.pdf`;
+      const started = await startUpload({ ...owner, fileName, size: blob.size, contentType: "application/pdf" });
+      if (!started.ok) throw new Error(started.error);
+      await putWithProgress(started.data.url, new File([blob], fileName, { type: "application/pdf" }), started.data.contentType, setProgress);
+      const finished = await finishUpload({ ...owner, key: started.data.key, fileName, contentType: started.data.contentType });
+      if (!finished.ok) throw new Error(finished.error);
+      const what = pageCount === 1 ? "Sent" : `Sent ${pageCount} pages`;
       toast.success(kind === "g" ? `${what} to the ${name} group's materials` : `${what} to ${name}'s materials`);
       onClose();
     } catch (e) {
@@ -1716,7 +1907,11 @@ function SendDialog({
       open
       onOpenChange={(open) => !open && progress === null && onClose()}
       title="Send the board"
-      description="It goes into their materials as a picture, or one picture per page for a big board, and shows on their page."
+      description={
+        pageCount === 1
+          ? "It goes into their materials as a PDF, and shows on their page."
+          : `It goes into their materials as one PDF of all ${pageCount} pages, and shows on their page.`
+      }
     >
       <div className="flex flex-col gap-4">
         <FormError message={error} />

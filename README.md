@@ -30,12 +30,13 @@ each parent.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
   calendars.
 - **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
-  pictures pasted, dropped or chosen from a file. The tools run along the top; pressing a tool
-  opens its colours and sizes, which close as soon as you write. The select tool moves, resizes, turns, recolours,
-  copies and deletes anything; Undo and Redo cover every change. Right-drag (or Space-drag, or two
-  fingers) moves around; the mouse wheel, a pinch or Ctrl + scroll zooms. Boards are saved in the
-  tutor's browser as they draw. Download and "Send" (to a student or a whole group) give one
-  picture for a small board, and cut a big one into page-sized pictures, numbered in the corner.
+  pictures pasted, dropped or chosen from a file. A board is a set of pages, one in view at a time:
+  add a page when you want one, and turn each upright (portrait) or sideways (landscape). The tools
+  run along the top; pressing a tool opens its colours and sizes, which close as soon as you write.
+  The select tool moves, resizes, turns, recolours, copies and deletes anything; Undo and Redo
+  cover every change. Right-drag (or Space-drag, or two fingers) moves around; the mouse wheel, a
+  pinch or Ctrl + scroll zooms. Boards are saved in the tutor's browser as they draw. Download and
+  "Send" (to a student or a whole group) give one PDF with every page.
 
 ## Stack
 
@@ -208,9 +209,11 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
   lesson per student, sharing `group_session_id`, so the student page, the parent page, the
   balance and the calendar feeds treat it like any other lesson. The tutor's lists show it once
   (`src/lib/groups.ts`).
-- `src/components/whiteboard` is the whiteboard: `geometry.ts` (the model, hit testing, the
-  eraser; unit-tested), `render.ts` (drawing on a canvas, export to PNG), `store.ts` (boards in
-  the browser's IndexedDB) and `board.tsx` (tools, gestures, keyboard shortcuts).
+- `src/components/whiteboard` is the whiteboard: `geometry.ts` (the model, pages, hit testing,
+  the eraser; unit-tested), `render.ts` (drawing a page on a canvas, export), `pdf.ts` (a small
+  PDF writer, one picture per page; unit-tested), `store.ts` (boards in the browser's IndexedDB,
+  and setting out boards from before pages on pages) and `board.tsx` (tools, pages, gestures,
+  keyboard shortcuts).
 - `public/_headers` sets the security headers of the static files.
 - `PRODUCT.md` and `DESIGN.md` record what the product is for and how it should look.
 

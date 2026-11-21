@@ -481,7 +481,10 @@ const savedItems = () =>
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const all = open.result.transaction("boards").objectStore("boards").getAll();
-          all.onsuccess = () => resolve(all.result.sort((a, b) => b.updatedAt - a.updatedAt)[0]?.items ?? []);
+          all.onsuccess = () => {
+            const board = all.result.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+            resolve(board?.pages?.[board.page]?.items ?? []);
+          };
         };
       }),
   );
@@ -587,7 +590,7 @@ await step("whiteboard: send to a student's materials", async () => {
   await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
   await toast("Sent to Alex Jansen's materials");
   await page.goto(`${studentUrl}&tab=materials`);
-  await page.getByRole("link", { name: /^Board 1 .*\.png$/ }).first().waitFor({ timeout: 15000 });
+  await page.getByRole("link", { name: /^Board 1 .*\.pdf$/ }).first().waitFor({ timeout: 15000 });
 });
 
 await step("whiteboard: right-drag moves the board and the mouse wheel zooms", async () => {
@@ -618,6 +621,8 @@ await step("whiteboard: right-drag moves the board and the mouse wheel zooms", a
 });
 
 await step("whiteboard: colours open from the pen, close while writing, and the pointer is a pen", async () => {
+  // The whole page back in view.
+  await page.keyboard.press("0");
   const options = page.getByRole("group", { name: "Colour and size" });
   const pen = page.getByRole("button", { name: "Pen (P)" });
   const tools = await page.getByRole("toolbar", { name: "Tools" }).boundingBox();
@@ -651,37 +656,59 @@ await step("whiteboard: colours open from the pen, close while writing, and the 
   await options.waitFor({ state: "detached", timeout: 2000 });
 });
 
-await step("whiteboard: a big board downloads and sends as page-sized pictures", async () => {
-  // Zoomed far out, a line from one side of the screen to the other spans several pages.
+await step("whiteboard: add a page, turn it upright, and the PDF has every page", async () => {
+  const pages = page.getByRole("toolbar", { name: "Pages" });
+  const onFirst = await boardCount();
+  await pages.getByRole("button", { name: "Add page" }).click();
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.pages === "2");
+  if ((await board.getAttribute("data-page")) !== "2") throw new Error("the new page did not open");
+  if ((await boardCount()) !== 0) throw new Error("the new page is not blank");
+  await pages.getByRole("button", { name: "Portrait page (upright)" }).click();
+  if ((await pages.getByRole("button", { name: "Portrait page (upright)" }).getAttribute("aria-pressed")) !== "true")
+    throw new Error("the page did not turn upright");
+  // Upright, the sheet is taller than it is wide: a line down its middle lands on it.
   await page.keyboard.press("l");
-  await page.mouse.move(...onBoard(240, 650));
+  const middle = canvasBox.width / 2;
+  await page.mouse.move(...onBoard(middle, 200));
   await page.mouse.down();
-  await page.mouse.move(...onBoard(canvasBox.width - 40, 650), { steps: 5 });
+  await page.mouse.move(...onBoard(middle, 600), { steps: 5 });
   await page.mouse.up();
-  await page.waitForTimeout(800);
-  const files = [];
-  const collect = (download) => files.push(download.suggestedFilename());
-  page.on("download", collect);
-  await page.getByRole("button", { name: "Download as pictures, one per page" }).click();
-  await toast("Downloaded as");
-  await page.waitForTimeout(1500);
-  page.off("download", collect);
-  const pages = files.length;
-  if (pages < 2 || !files.every((name, i) => name === `Board 1 - page ${i + 1} of ${pages}.png`))
-    throw new Error(`downloaded ${files.join(", ") || "nothing"}`);
+  if ((await boardCount()) !== 1) throw new Error("the line did not land on the new page");
+  // Off the sheet, nothing is drawn.
+  await page.mouse.move(...onBoard(20, 400));
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(60, 420), { steps: 3 });
+  await page.mouse.up();
+  if ((await boardCount()) !== 1) throw new Error("ink went down off the sheet");
+
+  // Page Up goes back to the first page, as it was.
+  await page.keyboard.press("PageUp");
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.page === "1");
+  if ((await boardCount()) !== onFirst) throw new Error(`the first page has ${await boardCount()} items, not ${onFirst}`);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 20000 }),
+    page.getByRole("button", { name: "Download as a PDF" }).click(),
+  ]);
+  if (download.suggestedFilename() !== "Board 1.pdf") throw new Error(`downloaded ${download.suggestedFilename()}`);
+  const pdf = (await import("node:fs")).readFileSync(await download.path()).toString("latin1");
+  if (!pdf.startsWith("%PDF-") || !/\/Count 2 /.test(pdf)) throw new Error("the PDF does not have both pages");
+  if (!pdf.includes("/MediaBox [0 0 841.89 595.28]") || !pdf.includes("/MediaBox [0 0 595.28 841.89]"))
+    throw new Error("the PDF's pages are not one sideways, one upright");
+
   await page.getByRole("button", { name: /^Send/ }).click();
   await page.getByRole("dialog").getByLabel("Send to", { exact: true }).selectOption({ label: "Alex Jansen" });
   await page.getByRole("dialog").getByRole("button", { name: "Send", exact: true }).click();
-  // Five pictures go up one after another: give them longer than a single toast.
-  await page.locator("[data-sonner-toast]", { hasText: `Sent as a lesson of ${pages} pages to Alex Jansen's materials` }).first().waitFor({ timeout: 45000 });
-  await page.goto(`${studentUrl}&tab=materials`);
-  // The pages are one lesson, in page order.
-  const lesson = page.getByRole("listitem", { name: /^Lesson: Board 1 / }).first();
-  await lesson.waitFor({ timeout: 15000 });
-  const names = await lesson.getByRole("list").getByRole("link").allInnerTexts();
-  if (names.length !== pages || !names.every((name, i) => new RegExp(`^Board 1 .* - page ${i + 1} of ${pages}\\.png$`).test(name)))
-    throw new Error(`the lesson holds ${names.join(", ")}`);
-  return `${pages} pages`;
+  await page.locator("[data-sonner-toast]", { hasText: "Sent 2 pages to Alex Jansen's materials" }).first().waitFor({ timeout: 30000 });
+
+  // The second page goes again; the board is back to one.
+  await page.keyboard.press("PageDown");
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.page === "2");
+  await pages.getByRole("button", { name: "Delete this page" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete page" }).click();
+  await page.waitForFunction(() => document.querySelector("[data-whiteboard]")?.dataset.pages === "1");
+  if ((await boardCount()) !== onFirst) throw new Error("the first page did not come back after the delete");
+  return `${pdf.length} bytes`;
 });
 
 await step("student calendar feed", async () => {
