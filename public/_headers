@@ -6,7 +6,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Strict-Transport-Security: max-age=31536000
-  # Nothing here is public content.
+  # Nothing here is for search engines, the public tutor pages (/find, /t/*) included for now.
   X-Robots-Tag: noindex, nofollow, noarchive
 
 # File names under /_next/static carry a hash of their content, so they never change.

@@ -5,6 +5,7 @@ import Link from "@/components/link";
 import { Loaded } from "@/components/shell/loaded";
 import { NewGroupButton, type GroupDefaults } from "@/components/groups/group-form";
 import { AddStudentButton } from "@/components/students/student-form";
+import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageHeader, PageSkeleton } from "@/components/ui/layout";
 import { Stamped } from "@/components/ui/stamps";
 import { GroupAvatar, StudentAvatar } from "@/components/ui/student";
@@ -16,6 +17,7 @@ import {
   listStudents,
   type GroupWithMembers,
 } from "@/lib/data/queries";
+import { newEnquiries } from "@/lib/data/directory";
 import { parentOptions } from "@/lib/data/workspace";
 import type { Student } from "@/lib/db/schema";
 import type { Ledger } from "@/lib/ledger";
@@ -101,12 +103,14 @@ async function loadStudents(query: URLSearchParams) {
   const today = dayKey(now, tutor.timezone);
   const horizon = new Date(now.getTime() + 60 * 86_400_000);
 
-  const [all, parents, ledgers, coming, groups] = await Promise.all([
+  const [all, parents, ledgers, coming, groups, requests] = await Promise.all([
     listStudents(tutor.userId, true),
     listParents(tutor.userId),
     ledgersByStudent(tutor.userId),
     lessonsBetween(tutor.userId, now, horizon),
     listGroups(tutor.userId),
+    // People who wrote from the public page and may become students.
+    newEnquiries(tutor.userId).catch(() => []),
   ]);
 
   const nextByStudent = new Map<string, string>();
@@ -142,7 +146,16 @@ async function loadStudents(query: URLSearchParams) {
             ? "Nobody here yet."
             : `${active.length} ${active.length === 1 ? "student" : "students"}`
         }
-        actions={<AddStudentButton defaults={defaults} autoOpen={query.get("new") === "1"} />}
+        actions={
+          <>
+            {requests.length > 0 ? (
+              <Link href="/requests" className={buttonClass({ variant: "secondary" })}>
+                {requests.length === 1 ? "1 new request" : `${requests.length} new requests`}
+              </Link>
+            ) : null}
+            <AddStudentButton defaults={defaults} autoOpen={query.get("new") === "1"} />
+          </>
+        }
       />
 
       {active.length === 0 ? (

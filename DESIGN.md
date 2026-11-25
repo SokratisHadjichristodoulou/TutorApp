@@ -57,7 +57,11 @@ only means money due. Lightness and chroma are fixed in CSS (`.hue-dot`, `.hue-s
   every lesson row. Blue outline: upcoming. Solid green: done. Dashed ink: ended but not logged.
   Amber: missed. Dashed grey: cancelled.
 - **State stamp** (`.stamp`, `StatusStamp`, `MoneyStamp`, `Stamped`): `DUE €45.00`, `PAID`,
-  `PART PAID`, `CREDIT`, `MISSED`, `CANCELLED`.
+  `PART PAID`, `CREDIT`, `MISSED`, `CANCELLED`. On the public profile: `PUBLISHED` (green),
+  `WAITING FOR APPROVAL` (blue), `NOT PUBLISHED` and `HIDDEN` (quiet). On a request: `NEW` (blue),
+  `STUDENT` (green), `DECLINED` and `SPAM` (quiet), and `SENT` on the visitor's side.
+- A request's row starts with the date stamp of the day it was sent, in the ink of its state.
+  A declined request stays in the list, struck through, like a cancelled lesson.
 - A cancelled or missed lesson restyles its row in place. Nothing disappears from the record.
 
 ## Layout
@@ -70,6 +74,13 @@ only means money due. Lightness and chroma are fixed in CSS (`.hue-dot`, `.hue-s
 - The two pages without an account are single columns, 672px at most. The student page leads with
   the upload and the materials shelf and never shows money. The parent page leads with one figure,
   what is due, in vermilion, then one panel per child.
+- The public pages (`/find`, `/t/<name>`, `/privacy`) are built like those two: the green bar at
+  the head, one column, 672px at most. `/find` leads with the search field on the green bar; the
+  results are rows in one panel, a tutor per row, with the courses the search found first. A
+  tutor's page leads with how to write to them, then the facts as a ruled list, then the courses.
+  Level, format, length and price are plain text in one line, never stamps or chips; no new ink.
+- A tutor's picture is a square with the control radius, like the photo on a library card, so it
+  is never read as a student's round colour dot. Without a picture it holds their initials.
 - Narrow screens drop whole columns rather than squeezing them.
 - Radii: 4px stamps, 8px controls, 12px panels. Touch targets are at least 44px on phones.
 
@@ -88,7 +99,8 @@ State changes only, 130 to 280ms, ease-out. No page-load choreography, and nothi
 it was triggered from the keyboard.
 
 - The one authored moment: when a lesson is logged or a balance clears, its stamp lands once
-  (`.stamp-land`, 180ms; `.stamp-land-late` waits for the dialog to leave).
+  (`.stamp-land`, 180ms; `.stamp-land-late` waits for the dialog to leave). The same landing marks
+  a profile being published, a request becoming a student, and a visitor's request being sent.
 - Dialog, backdrop and the delayed stamp share one clock: `--dialog-in`, `--dialog-out`,
   `--dialog-ease`.
 - Only `scale`, `translate`, `opacity` and colour are animated. Reduced motion keeps opacity only.

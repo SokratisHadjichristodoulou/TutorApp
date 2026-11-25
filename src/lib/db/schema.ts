@@ -11,10 +11,13 @@ import type {
   MaterialKind,
   MaterialRow,
   MaterialSetRow,
+  EnquiryRow,
   ParentRow,
   StudentRow,
   TransactionKind,
   TransactionRow,
+  TutorCourseRow,
+  TutorProfileRow,
   TutorRow,
 } from "@/lib/supabase/types";
 
@@ -285,5 +288,104 @@ export const toTransaction = (r: TransactionRow): Transaction => ({
   method: r.method,
   note: r.note,
   period: r.period,
+  createdAt: new Date(r.created_at),
+});
+
+/** A tutor's public profile, as the tutor edits it. */
+export type TutorProfile = {
+  tutorId: string;
+  /** The end of the public address: /t/<slug>. */
+  slug: string;
+  displayName: string;
+  headline: string | null;
+  about: string | null;
+  photoKey: string | null;
+  languages: string[];
+  online: boolean;
+  inPerson: boolean;
+  city: string | null;
+  showTimezone: boolean;
+  /** The tutor's own switch. */
+  published: boolean;
+  /** The site owner has approved this tutor. Listed means published and approved. */
+  approved: boolean;
+};
+
+export const toTutorProfile = (r: TutorProfileRow): TutorProfile => ({
+  tutorId: r.tutor_id,
+  slug: r.slug,
+  displayName: r.display_name,
+  headline: r.headline,
+  about: r.about,
+  photoKey: r.photo_key,
+  languages: r.languages ?? [],
+  online: r.online,
+  inPerson: r.in_person,
+  city: r.city,
+  showTimezone: r.show_timezone,
+  published: r.published,
+  approved: r.approved_at !== null,
+});
+
+export type TutorCourse = {
+  id: string;
+  title: string;
+  subject: string;
+  level: string | null;
+  format: TutorCourseRow["format"];
+  minutes: number | null;
+  /** The price of one lesson, or null when the tutor does not state it. */
+  priceCents: number | null;
+  description: string | null;
+  position: number;
+  /** Kept by the tutor, left off the public page. */
+  hidden: boolean;
+};
+
+export const toTutorCourse = (r: TutorCourseRow): TutorCourse => ({
+  id: r.id,
+  title: r.title,
+  subject: r.subject,
+  level: r.level,
+  format: r.format,
+  minutes: r.minutes,
+  priceCents: r.price_cents,
+  description: r.description,
+  position: r.position,
+  hidden: r.hidden,
+});
+
+/** A request a visitor sent from the tutor's public page. */
+export type Enquiry = {
+  id: string;
+  /** The course asked about, while the tutor still lists it. */
+  courseId: string | null;
+  /** Its title when the request was sent. */
+  courseTitle: string | null;
+  fromName: string;
+  email: string | null;
+  phone: string | null;
+  forWhom: EnquiryRow["for_whom"];
+  /** The child's first name, when the request is for a child and they gave it. */
+  studentName: string | null;
+  message: string;
+  status: EnquiryRow["status"];
+  /** The student this request became. */
+  studentId: string | null;
+  createdAt: Date;
+};
+
+export const toEnquiry = (r: EnquiryRow): Enquiry => ({
+  id: r.id,
+  courseId: r.course_id,
+  courseTitle: r.course_title,
+  fromName: r.from_name,
+  email: r.email,
+  phone: r.phone,
+  forWhom: r.for_whom,
+  studentName: r.student_name,
+  message: r.message,
+  status: r.status,
+  studentId: r.student_id,
   createdAt: new Date(r.created_at),
 });

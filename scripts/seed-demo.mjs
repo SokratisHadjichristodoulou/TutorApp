@@ -3,6 +3,9 @@
 //   node scripts/seed-demo.mjs add      replace the test tutor's data with the sample
 //   node scripts/seed-demo.mjs remove   delete the test tutor's students (and everything under them)
 //   node scripts/seed-demo.mjs purge    delete the test tutor's account entirely
+//   node scripts/seed-demo.mjs approve  approve the test tutor's public profile, as the site owner would
+//   node scripts/seed-demo.mjs list     publish and approve it, for screenshots and scripts/cpu.mjs
+//   node scripts/seed-demo.mjs unlist   take the test tutor's public profile out of the search again
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
 
@@ -21,9 +24,23 @@ if (!email) throw new Error("Set DEV_TEST_EMAIL in .env.local");
 const tutor = must(await admin.from("tutors").select("user_id").eq("email", email).maybeSingle());
 const command = process.argv[2];
 
+// The public profile came later than the rest: a database without it yet has nothing to remove.
+const later = (error) => {
+  if (error && !/tutor_profiles|enquiries|schema cache/.test(error.message)) throw new Error(error.message);
+};
+/** Removes a tutor's public profile (with its courses and photo) and the requests sent to it. */
+async function removeDirectory(id) {
+  const { data: profile, error } = await admin.from("tutor_profiles").select("photo_key").eq("tutor_id", id).maybeSingle();
+  later(error);
+  if (profile?.photo_key) await admin.storage.from("profile-photos").remove([profile.photo_key]);
+  later((await admin.from("enquiries").delete().eq("tutor_id", id)).error);
+  later((await admin.from("tutor_profiles").delete().eq("tutor_id", id)).error);
+}
+
 if (command === "purge") {
   const users = must(await admin.auth.admin.listUsers({ perPage: 1000 })).users.filter((u) => u.email === email);
   for (const user of users) {
+    await removeDirectory(user.id);
     const files = must(await admin.from("materials").select("storage_key").eq("tutor_id", user.id).not("storage_key", "is", null));
     if (files.length) await admin.storage.from("materials").remove(files.map((f) => f.storage_key));
     must(await admin.auth.admin.deleteUser(user.id));
@@ -35,6 +52,34 @@ if (command === "purge") {
 if (!tutor) throw new Error(`No tutor profile for ${email}. Sign up in the app first.`);
 const tutorId = tutor.user_id;
 
+if (command === "unlist") {
+  later((await admin.from("tutor_profiles").update({ published: false, approved_at: null }).eq("tutor_id", tutorId)).error);
+  console.log("the test tutor is not listed");
+  process.exit(0);
+}
+
+if (command === "list") {
+  const listed = must(
+    await admin
+      .from("tutor_profiles")
+      .update({ published: true, approved_at: new Date().toISOString() })
+      .eq("tutor_id", tutorId)
+      .select("slug"),
+  );
+  if (listed.length === 0) throw new Error("The test tutor has no public profile yet.");
+  console.log(`listed /t/${listed[0].slug}. Unlist it when you are done: node scripts/seed-demo.mjs unlist`);
+  process.exit(0);
+}
+
+if (command === "approve") {
+  const approved = must(
+    await admin.from("tutor_profiles").update({ approved_at: new Date().toISOString() }).eq("tutor_id", tutorId).select("slug"),
+  );
+  if (approved.length === 0) throw new Error("The test tutor has no public profile yet.");
+  console.log(`approved /t/${approved[0].slug}`);
+  process.exit(0);
+}
+
 const files = must(await admin.from("materials").select("storage_key").eq("tutor_id", tutorId).not("storage_key", "is", null));
 if (files.length) await admin.storage.from("materials").remove(files.map((f) => f.storage_key));
 must(await admin.from("students").delete().eq("tutor_id", tutorId).select("id"));
@@ -44,6 +89,7 @@ must(await admin.from("students").delete().eq("tutor_id", tutorId).select("id"))
   if (error && !/groups/.test(error.message)) throw new Error(error.message);
 }
 must(await admin.from("parents").delete().eq("tutor_id", tutorId).select("id"));
+await removeDirectory(tutorId);
 if (command === "remove") {
   console.log("removed the sample data");
   process.exit(0);

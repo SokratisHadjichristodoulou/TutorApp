@@ -28,6 +28,9 @@ managed sign-in (Neon Auth) and private file storage. Chosen because it gives a 
 - **The parent (secondary).** Wants to know what is owed and how to pay it, how the lessons are
   going, and how to reach the tutor. One parent may have several children with the same tutor and
   sees them on one page. Neither the student nor the parent creates an account.
+- **The visitor (added 25 Nov 2026).** Someone looking for a tutor: a parent, or an adult learner.
+  They search by the subject they want, read a tutor's public page and write to the tutor. They
+  have no account and no link; they become a student and a parent only when the tutor adds them.
 
 ## Product Purpose
 
@@ -72,9 +75,16 @@ extra effort.
   monthly fee added at the start of each month, with single lessons still chargeable on top. A
   recorded payment reduces the balance.
   Payments settle the oldest lessons first. Credit is supported (paying in advance).
+- Public profile (owner's request, 25 Nov 2026): a tutor can publish a page with their courses
+  (title, subject, level, one to one or group, length, price) so students can find them by
+  subject. Opt-in: nothing is public until the tutor publishes and the owner has approved that
+  tutor once; unpublishing hides everything. Visitors send a request that lands in the tutor's
+  app; the tutor turns it into a student and a parent, declines it, or marks it as spam.
+  Not in search engines yet. No email is sent about a request.
 - One currency and one time zone per tutor.
 - Not decided: one payment split across siblings, group lessons, taking card payments,
-  sending email from the app, multiple tutors in one organisation.
+  sending email from the app, multiple tutors in one organisation, letting search engines list
+  the public pages, reviews, booking a trial lesson from a public page.
 
 ## Brand Commitments
 
@@ -94,7 +104,8 @@ the product before a tutor adds their own are sample data and must never be pres
 3. **Money is stated plainly.** One number owed, with the lessons and payments that explain it.
 4. **Nothing to learn.** A tutor should be able to use it the first evening without a manual.
 5. **Private by default.** A student's files are visible only to the tutor and to whoever holds
-   that student's link; the money only to the tutor and whoever holds the parent's link.
+   that student's link; the money only to the tutor and whoever holds the parent's link. The one
+   public thing is a profile the tutor chose to publish, and it never includes their students.
 
 ## Accessibility & Inclusion
 
