@@ -77,9 +77,12 @@ export function TutorBody({ tutor, preview }: { tutor: PublicTutor; preview?: bo
             ))}
         </dl>
         {tutor.about ? (
-          <p dir="auto" className="max-w-[68ch] border-t border-line px-4 py-4 text-left whitespace-pre-line sm:px-5">
-            {tutor.about}
-          </p>
+          // The rule runs the width of the panel; only the text keeps to a readable measure.
+          <div className="border-t border-line px-4 py-4 sm:px-5">
+            <p dir="auto" className="max-w-[68ch] text-left whitespace-pre-line">
+              {tutor.about}
+            </p>
+          </div>
         ) : null}
       </section>
 
