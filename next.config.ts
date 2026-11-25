@@ -31,6 +31,7 @@ const development: NextConfig = {
       { source: "/s/:token/files/:id", destination: `${worker}/s/:token/files/:id` },
       { source: "/s/:token", destination: "/s" },
       { source: "/p/:token", destination: "/p" },
+      { source: "/t/:slug", destination: "/t" },
       { source: "/api/:path*", destination: `${worker}/api/:path*` },
       { source: "/cal/:token", destination: `${worker}/cal/:token` },
       { source: "/files/:id", destination: `${worker}/files/:id` },

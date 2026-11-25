@@ -52,21 +52,32 @@ function parentLabel(parent: ParentOption): string {
 
 const LENGTHS = [30, 45, 60, 75, 90, 120];
 
+/** What a new student's form starts with, when they come from a request. */
+export type StudentStart = Partial<
+  Pick<StudentFormValues, "name" | "subject" | "parentName" | "parentEmail" | "parentPhone" | "lessonMinutes" | "notes">
+>;
+
 export function StudentDialog({
   open,
   onOpenChange,
   student,
   defaults,
+  start,
+  onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   student?: StudentFormValues;
   defaults: TutorDefaults;
+  /** Fills in the form for a new student. Ignored when editing. */
+  start?: StudentStart;
+  /** Called with the new student's id instead of opening their page. */
+  onSaved?: (id: string) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={student ? "Edit details" : "Add a student"} wide>
       {/* The form mounts with the dialog, so it always starts from the current values. */}
-      <StudentForm student={student} defaults={defaults} onClose={() => onOpenChange(false)} />
+      <StudentForm student={student} defaults={defaults} start={start} onSaved={onSaved} onClose={() => onOpenChange(false)} />
     </Dialog>
   );
 }
@@ -74,10 +85,14 @@ export function StudentDialog({
 function StudentForm({
   student,
   defaults,
+  start,
+  onSaved,
   onClose,
 }: {
   student?: StudentFormValues;
   defaults: TutorDefaults;
+  start?: StudentStart;
+  onSaved?: (id: string) => void;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -86,9 +101,9 @@ function StudentForm({
 
   // Brothers and sisters share one parent, and so one parent page and one bill.
   const [parentChoice, setParentChoice] = useState(student?.parentId ?? "new");
-  const [parentName, setParentName] = useState(student?.parentName ?? "");
-  const [parentPhone, setParentPhone] = useState(student?.parentPhone ?? "");
-  const [parentEmail, setParentEmail] = useState(student?.parentEmail ?? "");
+  const [parentName, setParentName] = useState(student?.parentName ?? start?.parentName ?? "");
+  const [parentPhone, setParentPhone] = useState(student?.parentPhone ?? start?.parentPhone ?? "");
+  const [parentEmail, setParentEmail] = useState(student?.parentEmail ?? start?.parentEmail ?? "");
 
   // Per lesson charges each logged lesson. Monthly adds one fixed fee a month; single lessons
   // can still be charged on top when the tutor ticks the box while logging them.
@@ -113,6 +128,8 @@ function StudentForm({
       onClose();
       if (student) {
         toast.success("Details saved");
+      } else if (onSaved) {
+        onSaved(result.data.id);
       } else {
         toast.success("Student added");
         router.push(studentHref(result.data.id));
@@ -120,10 +137,8 @@ function StudentForm({
     });
   }
 
-  const lengths =
-    student?.lessonMinutes && !LENGTHS.includes(student.lessonMinutes)
-      ? [...LENGTHS, student.lessonMinutes].sort((a, b) => a - b)
-      : LENGTHS;
+  const minutes = student ? student.lessonMinutes : (start?.lessonMinutes ?? null);
+  const lengths = minutes && !LENGTHS.includes(minutes) ? [...LENGTHS, minutes].sort((a, b) => a - b) : LENGTHS;
   const others = defaults.parents.filter((p) => p.id !== student?.parentId);
   const shared = defaults.parents.find((p) => p.id === parentChoice);
   const sharedWith = shared?.studentNames.filter((name) => name !== student?.name) ?? [];
@@ -134,10 +149,10 @@ function StudentForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Student's name" htmlFor="st-name">
-          <Input id="st-name" name="name" required maxLength={80} defaultValue={student?.name ?? ""} autoComplete="off" autoFocus={!student} />
+          <Input id="st-name" name="name" required maxLength={80} defaultValue={student?.name ?? start?.name ?? ""} autoComplete="off" autoFocus={!student} />
         </Field>
         <Field label="Subject" htmlFor="st-subject" optional>
-          <Input id="st-subject" name="subject" maxLength={80} defaultValue={student?.subject ?? ""} autoComplete="off" placeholder="Maths, Year 10" />
+          <Input id="st-subject" name="subject" maxLength={80} defaultValue={student?.subject ?? start?.subject ?? ""} autoComplete="off" placeholder="Maths, Year 10" />
         </Field>
       </div>
 
@@ -241,7 +256,7 @@ function StudentForm({
             <Input id="st-rate" name="rate" inputMode="decimal" autoComplete="off" defaultValue={moneyInput(student?.rateCents)} placeholder={moneyInput(defaults.rateCents)} />
           </Field>
           <Field label="Lesson length" htmlFor="st-minutes">
-            <Select id="st-minutes" name="lessonMinutes" defaultValue={student?.lessonMinutes ?? ""}>
+            <Select id="st-minutes" name="lessonMinutes" defaultValue={minutes ?? ""}>
               <option value="">My usual ({defaults.lessonMinutes} minutes)</option>
               {lengths.map((value) => (
                 <option key={value} value={value}>
@@ -258,7 +273,7 @@ function StudentForm({
       </Field>
 
       <Field label="Private notes" htmlFor="st-notes" optional hint="Only you can see these.">
-        <Textarea id="st-notes" name="notes" rows={3} maxLength={4000} defaultValue={student?.notes ?? ""} placeholder="Goals, exam board, what works for them" />
+        <Textarea id="st-notes" name="notes" rows={3} maxLength={4000} defaultValue={student?.notes ?? start?.notes ?? ""} placeholder="Goals, exam board, what works for them" />
       </Field>
 
       <DialogActions>

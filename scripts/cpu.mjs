@@ -106,6 +106,19 @@ const { data: file } = await admin
   .limit(1)
   .maybeSingle();
 
+// The test tutor's public page, when they have one that is listed: a visitor's request is the
+// only thing the directory asks of the Worker. Searching and reading a page go straight to the
+// database. A request written by a program is included too; it is answered without the database.
+const { data: listed } = await admin
+  .from("tutor_profiles")
+  .select("slug")
+  .eq("tutor_id", tutor.user_id)
+  .eq("published", true)
+  .not("approved_at", "is", null)
+  .maybeSingle();
+const enquiry = (extra) =>
+  JSON.stringify({ name: "CPU test", email: "cpu-test@example.com", forWhom: "me", message: "A request sent by scripts/cpu.mjs to measure the Worker.", took: 9000, ...extra });
+
 if (paths.length === 0) {
   paths = [
     // Pages: static files.
@@ -125,6 +138,14 @@ if (paths.length === 0) {
     `/cal/${parent.portal_token}.ics`,
     ...(file ? [`/files/${file.id}`, `/s/${file.students.student_token}/files/${file.id}`] : []),
     `POST /api/uploads ${JSON.stringify({ studentId: student.id, fileName: "cpu-test.pdf", size: 1000, contentType: "application/pdf" })}`,
+    "/find",
+    ...(listed
+      ? [
+          `/t/${listed.slug}`,
+          `POST /api/t/${listed.slug}/enquiries ${enquiry({})}`,
+          `POST /api/t/${listed.slug}/enquiries ${enquiry({ website: "filled-in-by-a-program" })}`,
+        ]
+      : []),
   ];
 }
 
@@ -133,13 +154,14 @@ const show = (path) =>
     .replace(/ \{.*$/, "")
     .replace(/\/(s|p|cal)\/[^/?.]+/, "/$1/<token>")
     .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, "<id>");
-const publicLink = (path) => /^\/(api\/)?(s|p|cal)\//.test(path);
+const publicLink = (path) => /^\/(api\/)?(s|p|cal|t)\//.test(path) || path === "/find";
 const get = async (target) => {
   const [, method = "GET", path, body] = /^(?:(POST) )?(\S+)(?: (.*))?$/.exec(target);
   const response = await fetch(`${base}${path}`, {
     method,
     redirect: "manual",
-    headers: { ...(publicLink(path) ? {} : { cookie }), ...(body ? { "content-type": "application/json" } : {}) },
+    // A browser names the page a form was sent from; a visitor's request is refused without it.
+    headers: { ...(publicLink(path) ? {} : { cookie }), ...(body ? { "content-type": "application/json", origin: base } : {}) },
     body,
   });
   const bytes = (await response.arrayBuffer()).byteLength;

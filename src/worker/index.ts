@@ -13,6 +13,11 @@
  *   POST /api/uploads[/finish]           a tutor sends a file to a student or a group, or a lesson of theirs
  *   POST /api/files/delete               a tutor's deleted files leave storage
  *   GET  /cal/<token>.ics                calendar feeds
+ *   POST /api/t/<slug>/enquiries         a visitor sends a request from a tutor's public page
+ *   POST /api/profile-photo[/finish|/remove]  a tutor's public photo
+ *
+ * The public pages themselves (/find, /t/<slug>) never come here: they read the two public
+ * functions of the database straight from the browser.
  *
  * It is written with plain `fetch` on purpose. Cloudflare's free plan allows about 10 ms of CPU
  * per request; a framework or the Supabase client would spend that before doing any work. Each
@@ -21,6 +26,7 @@
  * The service-role key bypasses row level security, so every handler first resolves who is
  * asking (a secret link, or a tutor's session) and scopes each query to that one owner.
  */
+import { checkEnquiry, isSlug, senderBucket } from "@/lib/directory";
 import { buildCalendar, type IcsEvent } from "@/lib/ics";
 import { isToken, isUuid } from "@/lib/tokens";
 
@@ -32,6 +38,10 @@ export type Env = {
 
 const BUCKET = "materials";
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+// Profile photos are public, so they have a bucket of their own. The browser shrinks them first.
+const PHOTO_BUCKET = "profile-photos";
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+const isPhotoKey = (key: unknown): key is string => typeof key === "string" && /^[0-9a-f-]{36}\.jpg$/.test(key);
 const MAX_FAMILY_FILES = 200;
 const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/;
 
@@ -125,8 +135,8 @@ const storage = (env: Env, path: string, init?: RequestInit) =>
   });
 
 /** A URL the browser can PUT one file to. The bucket itself enforces the 25 MB limit. */
-async function signUpload(env: Env, key: string): Promise<string> {
-  const response = await storage(env, `object/upload/sign/${BUCKET}/${key}`, { method: "POST", body: "{}" });
+async function signUpload(env: Env, key: string, bucket = BUCKET): Promise<string> {
+  const response = await storage(env, `object/upload/sign/${bucket}/${key}`, { method: "POST", body: "{}" });
   if (!response.ok) throw new Error(`Could not prepare the upload (${response.status})`);
   const { url } = (await response.json()) as { url: string };
   return `${env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1${url}`;
@@ -144,8 +154,8 @@ async function signDownload(env: Env, key: string, fileName: string, inline: boo
 }
 
 /** Size and stored content type of an uploaded object, or null when it is not there. */
-async function objectInfo(env: Env, key: string): Promise<{ size: number; contentType: string } | null> {
-  const response = await storage(env, `object/info/${BUCKET}/${key}`);
+async function objectInfo(env: Env, key: string, bucket = BUCKET): Promise<{ size: number; contentType: string } | null> {
+  const response = await storage(env, `object/info/${bucket}/${key}`);
   if (!response.ok) return null;
   const info = (await response.json()) as {
     size?: number;
@@ -159,9 +169,9 @@ async function objectInfo(env: Env, key: string): Promise<{ size: number; conten
   return { size, contentType: (contentType ?? "application/octet-stream").slice(0, 200) };
 }
 
-async function deleteObjects(env: Env, keys: string[]): Promise<void> {
+async function deleteObjects(env: Env, keys: string[], bucket = BUCKET): Promise<void> {
   for (let i = 0; i < keys.length; i += 100) {
-    await storage(env, `object/${BUCKET}`, {
+    await storage(env, `object/${bucket}`, {
       method: "DELETE",
       body: JSON.stringify({ prefixes: keys.slice(i, i + 100) }),
     });
@@ -543,6 +553,151 @@ async function tutorDeleteFiles(env: Env, request: Request): Promise<Response> {
 }
 
 /* ---------------------------------------------------------------------------------------------- */
+/* The tutor directory: requests from visitors, and a tutor's public photo                        */
+/* ---------------------------------------------------------------------------------------------- */
+
+/** The only fields a request carries into the database. tests/unit.test.ts holds it to these. */
+export const ENQUIRY_FIELDS = [
+  "p_slug",
+  "p_course",
+  "p_name",
+  "p_email",
+  "p_phone",
+  "p_for",
+  "p_student",
+  "p_message",
+  "p_sender",
+] as const;
+
+/**
+ * Who a request came from, for the limits and for "Spam": a keyed hash of the network address,
+ * so the address itself is never stored. Keyed with the secret this Worker already holds.
+ */
+export async function senderKey(env: Env, request: Request): Promise<string> {
+  const address = request.headers.get("cf-connecting-ip") ?? "local";
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(env.SUPABASE_SERVICE_ROLE_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(`enquiry-sender:${senderBucket(address)}`));
+  return [...new Uint8Array(mac).slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A visitor's request to a tutor. Nobody is signed in and there is no CAPTCHA, so this is where
+ * spam is kept down: the request must come from this site's own page, be small and plain, and
+ * pass checkEnquiry (which also spots a form filled in by a program). The limits per sender and
+ * per tutor, and senders a tutor marked as spam, are handled in the database by record_enquiry,
+ * in the same single call that stores the request.
+ */
+async function sendEnquiry(env: Env, request: Request, slug: string): Promise<Response> {
+  // Stricter than the tutor endpoints: a browser always names the page a form was sent from.
+  if (request.headers.get("origin") !== new URL(request.url).origin) return notFound();
+  if (!isSlug(slug)) return notFound();
+  if (Number(request.headers.get("content-length") ?? 0) > 8192) return fail("That message is too long.");
+  const body = await request.text();
+  if (body.length > 8192) return fail("That message is too long.");
+  let input: unknown;
+  try {
+    input = JSON.parse(body);
+  } catch {
+    return fail("That request could not be read. Reload the page and try again.");
+  }
+  if (!input || typeof input !== "object") return fail("That request could not be read. Reload the page and try again.");
+
+  const checked = checkEnquiry(input as Record<string, unknown>);
+  if (!checked.ok) return fail(checked.error);
+  // A program filled the form in: it hears "sent" like anyone else, and nothing is stored.
+  if (checked.bot) return ok(null);
+
+  const { values } = checked;
+  const row: Record<(typeof ENQUIRY_FIELDS)[number], string | null> = {
+    p_slug: slug,
+    p_course: values.courseId,
+    p_name: values.name,
+    p_email: values.email,
+    p_phone: values.phone,
+    p_for: values.forWhom,
+    p_student: values.studentName,
+    p_message: values.message,
+    p_sender: await senderKey(env, request),
+  };
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/record_enquiry`, {
+    method: "POST",
+    headers: { ...keyHeaders(env), "Content-Type": "application/json" },
+    body: JSON.stringify(row),
+  });
+  if (!response.ok) throw new Error(`Database write failed (${response.status})`);
+  const outcome: unknown = await response.json();
+  if (outcome === "sent") return ok(null);
+  if (outcome === "limited") return fail("You have sent several requests in a short time. Try again tomorrow.");
+  if (outcome === "busy") return fail("This tutor has had a lot of requests today. Try again tomorrow.");
+  return fail("This tutor is not taking requests at the moment.");
+}
+
+/** The signed-in tutor's profile row, or undefined when they have not started one. */
+async function ownProfile(env: Env, tutor: string): Promise<{ photo_key: string | null } | undefined> {
+  const rows = await rest<{ photo_key: string | null }>(
+    env,
+    `tutor_profiles?tutor_id=eq.${tutor}&select=photo_key&limit=1`,
+  );
+  return rows[0];
+}
+
+async function setPhoto(env: Env, tutor: string, key: string | null): Promise<boolean> {
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/tutor_profiles?tutor_id=eq.${tutor}`, {
+    method: "PATCH",
+    headers: { ...keyHeaders(env), "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify({ photo_key: key }),
+  });
+  // 409: that file is already another profile's photo.
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error(`Database write failed (${response.status})`);
+  return true;
+}
+
+/**
+ * A tutor's public photo, in three small steps like any upload: a signed URL to send the picture
+ * to, then "finish" puts it on the profile and removes the one it replaces; "remove" takes it off.
+ * The profile's photo is written only here, after the stored file has been looked at.
+ */
+async function tutorPhoto(env: Env, request: Request, step: "start" | "finish" | "remove"): Promise<Response> {
+  const tutor = await tutorId(request, env);
+  if (!tutor) return fail("You are signed out. Sign in and try again.", 401);
+  const profile = await ownProfile(env, tutor);
+  if (!profile) return fail("Save your profile first.");
+
+  if (step === "start") {
+    const { size } = await readJson(request);
+    if (typeof size !== "number" || !Number.isInteger(size) || size <= 0) return fail("That picture is empty.");
+    if (size > MAX_PHOTO_BYTES) return fail("That picture is too large. Choose another.");
+    const key = `${crypto.randomUUID()}.jpg`;
+    return ok({ url: await signUpload(env, key, PHOTO_BUCKET), key, contentType: "image/jpeg" });
+  }
+
+  if (step === "finish") {
+    const { key } = await readJson(request);
+    if (!isPhotoKey(key)) return fail("That picture didn't upload. Try again.");
+    // Trust what storage says about the file, not what the browser claims.
+    const stored = await objectInfo(env, key, PHOTO_BUCKET);
+    if (!stored) return fail("That picture didn't upload. Try again.");
+    if (stored.size > MAX_PHOTO_BYTES || !stored.contentType.startsWith("image/jpeg")) {
+      await deleteObjects(env, [key], PHOTO_BUCKET);
+      return fail("That picture can't be used. Choose another.");
+    }
+    if (!(await setPhoto(env, tutor, key))) return fail("That picture can't be used. Choose another.");
+  } else {
+    await setPhoto(env, tutor, null);
+  }
+  if (profile.photo_key && isPhotoKey(profile.photo_key)) await deleteObjects(env, [profile.photo_key], PHOTO_BUCKET);
+  return ok(null);
+}
+
+/* ---------------------------------------------------------------------------------------------- */
 /* Calendar feeds                                                                                 */
 /* ---------------------------------------------------------------------------------------------- */
 
@@ -702,7 +857,13 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     // A student's page in the workspace used to be /students/<id>.
     if (a === "students" && path.length === 2 && isUuid(b)) return redirect(`/student?id=${b}`);
   }
+  // A visitor's request has its own, stricter check of where it came from.
+  if (request.method === "POST" && a === "api" && b === "t" && d === "enquiries" && path.length === 4)
+    return sendEnquiry(env, request, c);
   if (post && a === "api") {
+    if (b === "profile-photo" && path.length === 2) return tutorPhoto(env, request, "start");
+    if (b === "profile-photo" && c === "finish" && path.length === 3) return tutorPhoto(env, request, "finish");
+    if (b === "profile-photo" && c === "remove" && path.length === 3) return tutorPhoto(env, request, "remove");
     if (b === "uploads" && path.length === 2) return tutorUpload(env, request, false);
     if (b === "uploads" && c === "finish" && path.length === 3) return tutorUpload(env, request, true);
     if (b === "files" && c === "delete" && path.length === 3) return tutorDeleteFiles(env, request);

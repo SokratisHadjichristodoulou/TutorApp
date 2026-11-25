@@ -1108,6 +1108,298 @@ await step("groups: deleting the group keeps the lesson already given", async ()
   await mila.getByText("Linear equations: balancing both sides.").first().waitFor({ timeout: 15000 });
 });
 
+// ---- The tutor directory: a public profile, the search anyone can use, and requests. ----
+// Its own address and an unlikely subject, so a real tutor in the same database is never touched.
+const SLUG = "maria-rossi-e2e";
+const SUBJECT = "Zymurgy";
+const COURSE = "Zymurgy for beginners";
+const visitorSide = await browser.newContext(phone);
+const vpage = await visitorSide.newPage();
+vpage.on("pageerror", (e) => pageErrors.push(`visitor: ${String(e).slice(0, 200)}`));
+const database = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const asNobody = { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY };
+const searchFor = async (words) => {
+  await vpage.goto(`${base}/find`);
+  await vpage.getByRole("heading", { name: "Find a tutor" }).waitFor({ timeout: 15000 });
+  await vpage.getByRole("searchbox", { name: "What do you want to learn?" }).fill(words);
+  await vpage.getByRole("button", { name: "Search" }).click();
+  await vpage.waitForURL(/\/find\?q=/, { timeout: 15000 });
+  // Either a list of tutors or the empty state has replaced the previous answer.
+  await vpage.getByRole("heading", { name: new RegExp(`for “${words}”|No tutors found`) }).waitFor({ timeout: 15000 });
+  return vpage.getByRole("link", { name: /Maria Rossi/ }).count();
+};
+const sendRequest = (body) =>
+  visitorSide.request.post(`${base}/api/t/${SLUG}/enquiries`, {
+    headers: { origin: base, "content-type": "application/json" },
+    data: { name: "Anna Petrou", email: "anna.petrou@example.com", forWhom: "me", took: 9000, ...body },
+  });
+
+await step("directory: the tutor writes a public profile, and nothing is public yet", async () => {
+  await page.goto(`${base}/profile`);
+  await page.getByRole("heading", { name: "Public profile" }).waitFor({ timeout: 15000 });
+  await page.getByText("Nothing about you is public").waitFor();
+  if ((await page.locator("#pf-name").inputValue()) !== "Maria Rossi") throw new Error("the public name does not start as the account name");
+  await page.fill("#pf-slug", SLUG);
+  await page.fill("#pf-headline", "Brewing science, from first principles");
+  await page.fill("#pf-about", "Ten years of teaching.\nPatient with beginners.");
+  await page.getByRole("checkbox", { name: "In person" }).check();
+  await page.fill("#pf-city", "Lisbon");
+  await page.getByRole("checkbox", { name: "English" }).check();
+  await page.getByRole("checkbox", { name: "Portuguese" }).check();
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await toast("Profile saved");
+  await page.getByText("Not published", { exact: true }).waitFor({ timeout: 15000 });
+  await vpage.goto(`${base}/t/${SLUG}`);
+  await vpage.getByRole("heading", { name: "This tutor isn't listed" }).waitFor({ timeout: 15000 });
+});
+
+await step("directory: publishing needs a course", async () => {
+  await page.getByRole("button", { name: "Publish" }).click();
+  await page.locator("[data-sonner-toast]", { hasText: "Add a course first" }).first().waitFor({ timeout: 15000 });
+});
+
+await step("directory: add courses, and hide one", async () => {
+  await page.getByRole("button", { name: "Add a course" }).first().click();
+  let dialog = page.getByRole("dialog", { name: "Add a course" });
+  await dialog.locator("#co-title").fill(COURSE);
+  await dialog.locator("#co-subject").fill(SUBJECT);
+  await dialog.locator("#co-level").fill("Adults");
+  await dialog.locator("#co-minutes").selectOption("90");
+  await dialog.locator("#co-price").fill("40");
+  await dialog.locator("#co-description").fill("Yeast, malt and patience.");
+  await dialog.getByRole("button", { name: "Add course" }).click();
+  await toast("Course added");
+  await page.getByRole("button", { name: "Add a course" }).first().click();
+  dialog = page.getByRole("dialog", { name: "Add a course" });
+  await dialog.locator("#co-title").fill("Unfinished draft course");
+  await dialog.locator("#co-subject").fill("Draftology");
+  await dialog.getByRole("button", { name: "Add course" }).click();
+  await toast("Course added");
+  await page.getByRole("button", { name: "More for Unfinished draft course" }).click();
+  await page.getByRole("menuitem", { name: "Hide from my page" }).click();
+  await toast("Hidden from your page");
+  const row = page.locator("li", { hasText: COURSE }).first();
+  if (!(await row.innerText()).includes("Adults · One to one · 1 h 30 min · €40.00 a lesson")) throw new Error(await row.innerText());
+});
+
+await step("directory: a photo is shrunk in the browser and stored as a small JPEG", async () => {
+  await page.getByLabel("Choose a photo").setInputFiles({ name: "portrait.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await toast("Photo updated");
+  const src = await page.locator('img[src*="/profile-photos/"]').first().getAttribute("src");
+  const stored = await visitorSide.request.get(src);
+  if (stored.status() !== 200 || !String(stored.headers()["content-type"]).startsWith("image/jpeg")) throw new Error(`photo ${stored.status()} ${stored.headers()["content-type"]}`);
+  if ((await stored.body()).length > 200_000) throw new Error("the photo was not shrunk");
+});
+
+await step("directory: a published profile waits for the owner's approval", async () => {
+  await page.getByRole("button", { name: "Publish" }).click();
+  await toast("It shows in the search once you are approved");
+  await page.getByText("Waiting for approval", { exact: true }).waitFor({ timeout: 15000 });
+  await vpage.goto(`${base}/t/${SLUG}`);
+  await vpage.getByRole("heading", { name: "This tutor isn't listed" }).waitFor({ timeout: 15000 });
+  if (await searchFor(SUBJECT)) throw new Error("a tutor nobody approved is in the search");
+});
+
+await step("directory: the tutor can preview their page, and nobody else can", async () => {
+  await page.goto(`${base}/t/${SLUG}?preview=1`);
+  await page.getByText("Only you can see this page").waitFor({ timeout: 15000 });
+  await page.getByRole("heading", { name: "Maria Rossi" }).waitFor();
+  await page.getByRole("heading", { name: COURSE }).waitFor();
+  if (await page.getByText("Unfinished draft course").count()) throw new Error("a hidden course is on the preview");
+  await vpage.goto(`${base}/t/${SLUG}?preview=1`);
+  await vpage.getByRole("heading", { name: "This tutor isn't listed" }).waitFor({ timeout: 15000 });
+});
+
+await step("directory: the owner approves the tutor", async () => execFileSync("node", ["scripts/seed-demo.mjs", "approve"], { encoding: "utf8" }).trim());
+
+await step("directory: a visitor finds the tutor by subject, even with a typing mistake", async () => {
+  if ((await searchFor(SUBJECT.toLowerCase())) !== 1) throw new Error("not found by the subject");
+  const row = vpage.getByRole("link", { name: /Maria Rossi/ });
+  const text = await row.innerText();
+  if (!text.includes(COURSE) || !text.includes("€40.00 a lesson")) throw new Error(text.slice(0, 200));
+  if (text.includes("Unfinished draft")) throw new Error("a hidden course is in the search");
+  if ((await searchFor("zymurgi")) !== 1) throw new Error("not found with a typing mistake");
+  if ((await searchFor("draftology")) !== 0) throw new Error("found by a hidden course");
+  if ((await searchFor("qqqzzzxxx")) !== 0) throw new Error("found by nonsense");
+});
+
+await step("directory: the filters narrow the search", async () => {
+  await vpage.goto(`${base}/find?q=${SUBJECT}&lang=Greek`);
+  await vpage.getByRole("heading", { name: "No tutors found" }).waitFor({ timeout: 15000 });
+  await vpage.goto(`${base}/find?q=${SUBJECT}&near=1&city=lisb&lang=Portuguese`);
+  await vpage.getByRole("link", { name: /Maria Rossi/ }).waitFor({ timeout: 15000 });
+  await vpage.goto(`${base}/find?q=${SUBJECT}&near=1&city=Porto`);
+  await vpage.getByRole("heading", { name: "No tutors found" }).waitFor({ timeout: 15000 });
+});
+
+await step("directory: the tutor's page shows what they published and nothing private", async () => {
+  await searchFor(SUBJECT);
+  await vpage.getByRole("link", { name: /Maria Rossi/ }).click();
+  await vpage.waitForURL(`**/t/${SLUG}`, { timeout: 15000 });
+  await vpage.getByRole("heading", { name: "Maria Rossi" }).waitFor({ timeout: 15000 });
+  await vpage.getByRole("heading", { name: COURSE }).waitFor();
+  const text = await vpage.locator("body").innerText();
+  for (const shown of ["Brewing science, from first principles", "Patient with beginners.", "Online · In person in Lisbon", "English, Portuguese", "From €40.00 a lesson", "Yeast, malt and patience."]) {
+    if (!text.includes(shown)) throw new Error(`missing: ${shown}`);
+  }
+  for (const hidden of [process.env.DEV_TEST_EMAIL, "NL00 BANK", "Alex Jansen", "Unfinished draft course", "meet.google.com"]) {
+    if (text.includes(hidden)) throw new Error(`the public page shows ${hidden}`);
+  }
+});
+
+await step("directory: without an account, the database gives out only the two public answers", async () => {
+  for (const table of ["tutor_profiles", "tutor_courses", "enquiries", "students", "tutors"]) {
+    const response = await visitorSide.request.get(`${database}/rest/v1/${table}?select=*`, { headers: asNobody });
+    const rows = response.ok() ? await response.json() : [];
+    if (rows.length > 0) throw new Error(`anyone can read ${table}`);
+  }
+  const write = await visitorSide.request.post(`${database}/rest/v1/rpc/record_enquiry`, {
+    headers: { ...asNobody, "content-type": "application/json" },
+    data: { p_slug: SLUG, p_course: null, p_name: "x", p_email: "x@example.com", p_phone: null, p_for: "me", p_student: null, p_message: "straight to the database", p_sender: "0123456789abcdef0123" },
+  });
+  if (write.ok()) throw new Error("anyone can record a request without the site's checks");
+  const page1 = await visitorSide.request.post(`${database}/rest/v1/rpc/tutor_page`, { headers: { ...asNobody, "content-type": "application/json" }, data: { p_slug: SLUG } });
+  const profile = JSON.stringify(await page1.json());
+  if (!profile.includes(COURSE)) throw new Error("the public page function does not answer");
+  if (/tutor_id|user_id|approved|example\.com|rate_cents|calendar|Unfinished draft/.test(profile)) throw new Error(`private fields are public: ${profile.slice(0, 200)}`);
+});
+
+await step("directory: a visitor sends a request from the tutor's page", async () => {
+  await vpage.getByRole("button", { name: `Ask about ${COURSE}` }).click();
+  const dialog = vpage.getByRole("dialog", { name: "Write to Maria" });
+  await dialog.getByRole("button", { name: "Send to Maria" }).click();
+  // The browser asks for the name first; nothing has been sent.
+  await dialog.locator("#enq-name").fill("Anna Petrou");
+  await dialog.locator("#enq-message").fill("My son wants to learn the basics over the summer. Do you have space on Tuesdays?");
+  await dialog.getByRole("button", { name: "Send to Maria" }).click();
+  await dialog.locator('[role="alert"]', { hasText: "email address or a phone number" }).waitFor({ timeout: 15000 });
+  await dialog.locator("#enq-email").fill("anna.petrou@example.com");
+  await dialog.locator("#enq-phone").fill("+357 99 123456");
+  await dialog.getByText("My child", { exact: true }).click();
+  await dialog.locator("#enq-student").fill("Nikos");
+  if ((await dialog.locator("#enq-course").inputValue()) === "") throw new Error("the course asked about is not chosen in the form");
+  await vpage.waitForTimeout(2200);
+  await dialog.getByRole("button", { name: "Send to Maria" }).click();
+  await dialog.getByText("Your message is with Maria.").waitFor({ timeout: 15000 });
+});
+
+await step("directory: the request is on Today and in Requests, for this tutor only", async () => {
+  await page.goto(`${base}/today`);
+  const panel = page.locator("section", { has: page.getByRole("heading", { name: "New requests" }) });
+  await panel.getByText("Anna Petrou").waitFor({ timeout: 15000 });
+  await panel.getByRole("link", { name: "Answer in Requests" }).click();
+  await page.waitForURL("**/requests", { timeout: 15000 });
+  const row = page.getByRole("button", { name: /Anna Petrou/ });
+  await row.waitFor({ timeout: 15000 });
+  const text = await row.innerText();
+  if (!text.includes(COURSE) || !text.includes("For Nikos, their child") || !/new/i.test(text)) throw new Error(text.slice(0, 200));
+});
+
+await step("directory: the reply is written for WhatsApp and email", async () => {
+  await page.getByRole("button", { name: /Anna Petrou/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Request from Anna Petrou" });
+  await dialog.getByText("Do you have space on Tuesdays?").waitFor();
+  const wa = await dialog.getByRole("link", { name: "WhatsApp" }).getAttribute("href");
+  const mail = await dialog.getByRole("link", { name: "Email" }).getAttribute("href");
+  if (!wa.startsWith("https://wa.me/35799123456?text=")) throw new Error(`bad wa link ${wa}`);
+  if (!decodeURIComponent(wa).includes(`Hi Anna,\n\nThank you for your message about ${COURSE}.`)) throw new Error(decodeURIComponent(wa).slice(0, 200));
+  if (!mail.startsWith("mailto:anna.petrou%40example.com?subject=")) throw new Error(`bad mailto ${mail}`);
+});
+
+await step("directory: Add as student fills in the student and the parent", async () => {
+  await page.getByRole("button", { name: "Add as student" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a student" });
+  const value = (id) => dialog.locator(id).inputValue();
+  if ((await value("#st-name")) !== "Nikos") throw new Error(`student ${await value("#st-name")}`);
+  if ((await value("#st-subject")) !== COURSE) throw new Error(`subject ${await value("#st-subject")}`);
+  if ((await value("#st-parent")) !== "Anna Petrou") throw new Error(`parent ${await value("#st-parent")}`);
+  if ((await value("#st-email")) !== "anna.petrou@example.com") throw new Error(`email ${await value("#st-email")}`);
+  if ((await value("#st-phone")) !== "+357 99 123456") throw new Error(`phone ${await value("#st-phone")}`);
+  if ((await value("#st-minutes")) !== "90") throw new Error(`minutes ${await value("#st-minutes")}`);
+  if (!(await value("#st-notes")).includes("Do you have space on Tuesdays?")) throw new Error("the message is not in the notes");
+  await dialog.getByRole("button", { name: "Add student" }).click();
+  await toast("Student added");
+  // The request leaves the new ones and is stamped as a student among the answered.
+  const row = page.locator("section", { has: page.getByRole("heading", { name: "Answered" }) }).getByRole("button", { name: /Anna Petrou/ });
+  await row.waitFor({ timeout: 15000 });
+  if (!/student/i.test(await row.innerText())) throw new Error((await row.innerText()).slice(0, 200));
+  await page.goto(`${base}/students`);
+  await page.getByRole("link", { name: /Nikos/ }).waitFor({ timeout: 15000 });
+  if (await page.getByRole("link", { name: /new request/ }).count()) throw new Error("an answered request still counts as new");
+});
+
+await step("directory: a program's request is dropped, and a real sender is slowed down", async () => {
+  const quiet = await (await sendRequest({ message: "Filled in by a program, with the hidden field.", website: "https://spam.example" })).json();
+  const hasty = await (await sendRequest({ message: "Sent faster than anyone can write.", took: 50 })).json();
+  if (!quiet.ok || !hasty.ok) throw new Error("a program was told it had been caught");
+  const foreign = await visitorSide.request.post(`${base}/api/t/${SLUG}/enquiries`, {
+    headers: { origin: "https://evil.example", "content-type": "application/json" },
+    data: { name: "Anna", email: "a@example.com", forWhom: "me", message: "From another site's form.", took: 9000 },
+  });
+  if (foreign.status() !== 404) throw new Error(`another site's form got ${foreign.status()}`);
+  const second = await (await sendRequest({ message: "A second question, about group lessons." })).json();
+  const third = await (await sendRequest({ message: "A third question, about weekends." })).json();
+  const fourth = await (await sendRequest({ message: "A fourth question, a minute later." })).json();
+  if (!second.ok || !third.ok) throw new Error(`a second or third request was refused: ${JSON.stringify([second, third])}`);
+  if (fourth.ok || !/several requests/.test(fourth.error)) throw new Error(`a fourth request in an hour was taken: ${JSON.stringify(fourth)}`);
+  await page.goto(`${base}/requests`);
+  await page.getByRole("list", { name: "New requests" }).getByRole("button").nth(1).waitFor({ timeout: 15000 });
+  const fresh = await page.getByRole("list", { name: "New requests" }).getByRole("button").count();
+  if (fresh !== 2) throw new Error(`${fresh} new requests, expected the second and third only`);
+  if (await page.getByText("hidden field").count()) throw new Error("a program's request was stored");
+});
+
+await step("directory: decline keeps the request, struck through; spam blocks the sender", async () => {
+  const list = page.getByRole("list", { name: "New requests" });
+  await list.getByRole("button", { name: /about weekends/ }).click();
+  let dialog = page.getByRole("dialog", { name: "Request from Anna Petrou" });
+  await dialog.getByRole("button", { name: "Decline" }).click();
+  await toast("Declined");
+  // The request stays open and its reply turns into a kind no.
+  await dialog.getByText("Let Anna know").waitFor({ timeout: 15000 });
+  const sorry = decodeURIComponent(await dialog.getByRole("link", { name: "Email" }).getAttribute("href"));
+  if (!sorry.includes("I can't take on new students at the moment")) throw new Error(sorry.slice(0, 200));
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: /about weekends[\s\S]*Declined/i }).waitFor({ timeout: 15000 });
+  await list.getByRole("button", { name: /group lessons/ }).click();
+  dialog = page.getByRole("dialog", { name: "Request from Anna Petrou" });
+  await dialog.getByRole("button", { name: "Mark as spam" }).click();
+  await toast("Marked as spam");
+  // The blocked sender hears "sent", and nothing arrives.
+  const blocked = await (await sendRequest({ message: "Writing again after being marked as spam." })).json();
+  if (!blocked.ok) throw new Error(`a blocked sender was told so: ${JSON.stringify(blocked)}`);
+  await page.reload();
+  await page.getByRole("heading", { name: "Answered" }).waitFor({ timeout: 15000 });
+  if (await page.getByText("after being marked as spam").count()) throw new Error("a blocked sender's request was stored");
+  if (await page.getByRole("list", { name: "New requests" }).count()) throw new Error("something is still waiting");
+});
+
+await step("directory: unpublishing takes the page and the search result down at once", async () => {
+  await page.goto(`${base}/profile`);
+  await page.getByText("Published", { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Unpublish" }).click();
+  await toast("Your page is no longer public");
+  await page.getByText("Not published", { exact: true }).waitFor({ timeout: 15000 });
+  await vpage.goto(`${base}/t/${SLUG}`);
+  await vpage.getByRole("heading", { name: "This tutor isn't listed" }).waitFor({ timeout: 15000 });
+  if (await searchFor(SUBJECT)) throw new Error("an unpublished tutor is still in the search");
+  const gone = await (await sendRequest({ message: "Writing to a page that has been taken down." })).json();
+  if (gone.ok) throw new Error("an unpublished tutor still receives requests");
+});
+
+await step("directory: the photo can be removed", async () => {
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await toast("Photo removed");
+  await page.getByRole("button", { name: "Add a photo" }).waitFor({ timeout: 15000 });
+  if (await page.locator('img[src*="/profile-photos/"]').count()) throw new Error("the photo is still on the profile");
+});
+
+await step("directory: the privacy page opens for anyone", async () => {
+  await vpage.goto(`${base}/privacy`);
+  await vpage.getByRole("heading", { name: "Privacy" }).waitFor({ timeout: 15000 });
+  await vpage.getByText("deleted after 90 days").waitFor();
+});
+
 await step("sign out", async () => {
   await page.goto(`${base}/settings`);
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -1117,6 +1409,13 @@ await step("sign out", async () => {
 });
 
 await browser.close();
+// The database is shared with the live site: whatever happened above, the sample tutor must not
+// stay in the public search.
+try {
+  execFileSync("node", ["scripts/seed-demo.mjs", "unlist"], { encoding: "utf8" });
+} catch (error) {
+  console.log(`\nCOULD NOT UNLIST THE SAMPLE TUTOR: run "node scripts/seed-demo.mjs unlist". ${String(error.message ?? error).split("\n")[0]}`);
+}
 const failed = results.filter((r) => !r.pass);
 if (pageErrors.length) console.log("\nBROWSER ERRORS:\n" + [...new Set(pageErrors)].join("\n"));
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
