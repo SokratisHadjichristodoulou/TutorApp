@@ -1407,6 +1407,13 @@ await step("sign out", async () => {
 });
 
 await browser.close();
+// The database is shared with the live site: whatever happened above, the sample tutor must not
+// stay in the public search.
+try {
+  execFileSync("node", ["scripts/seed-demo.mjs", "unlist"], { encoding: "utf8" });
+} catch (error) {
+  console.log(`\nCOULD NOT UNLIST THE SAMPLE TUTOR: run "node scripts/seed-demo.mjs unlist". ${String(error.message ?? error).split("\n")[0]}`);
+}
 const failed = results.filter((r) => !r.pass);
 if (pageErrors.length) console.log("\nBROWSER ERRORS:\n" + [...new Set(pageErrors)].join("\n"));
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

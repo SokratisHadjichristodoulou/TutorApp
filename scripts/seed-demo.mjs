@@ -4,6 +4,7 @@
 //   node scripts/seed-demo.mjs remove   delete the test tutor's students (and everything under them)
 //   node scripts/seed-demo.mjs purge    delete the test tutor's account entirely
 //   node scripts/seed-demo.mjs approve  approve the test tutor's public profile, as the site owner would
+//   node scripts/seed-demo.mjs unlist   take the test tutor's public profile out of the search again
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
 
@@ -49,6 +50,12 @@ if (command === "purge") {
 
 if (!tutor) throw new Error(`No tutor profile for ${email}. Sign up in the app first.`);
 const tutorId = tutor.user_id;
+
+if (command === "unlist") {
+  later((await admin.from("tutor_profiles").update({ published: false, approved_at: null }).eq("tutor_id", tutorId)).error);
+  console.log("the test tutor is not listed");
+  process.exit(0);
+}
 
 if (command === "approve") {
   const approved = must(
