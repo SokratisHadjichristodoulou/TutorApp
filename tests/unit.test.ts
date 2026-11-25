@@ -41,6 +41,7 @@ import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
 import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
 import {
+  ENQUIRY_FIELDS,
   PARENT_PAGE,
   STUDENT_PAGE,
   accessToken,
@@ -48,7 +49,11 @@ import {
   keyBelongsTo,
   newStorageKey,
   oncePerGroupLesson,
+  senderKey,
 } from "@/worker/index";
+import { courseFacts, fromPrice, whereWords } from "@/components/directory/facts";
+import { findTutors, readSearch, searchHref, tutorPage } from "@/lib/data/find";
+import { checkEnquiry, isSlug, photoUrl, searchTerms, senderBucket, slugify } from "@/lib/directory";
 
 const lesson = (id: string, iso: string, priceCents: number, extra = {}) => ({
   id,
@@ -711,4 +716,282 @@ test("whiteboard: a mouse wheel zooms, two fingers on a trackpad move", () => {
   // Firefox: a mouse wheel scrolls in lines, a trackpad in pixels.
   assert.equal(isMouseWheel({ deltaMode: 1, deltaX: 0, deltaY: 3 }), true);
   assert.equal(isMouseWheel({ deltaMode: 0, deltaX: 0, deltaY: 12 }), false);
+});
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The tutor directory                                                                            */
+/* ---------------------------------------------------------------------------------------------- */
+
+test("directory: a page's address is plain letters, and a name makes a good one", () => {
+  assert.equal(isSlug("maria-georgiou"), true);
+  assert.equal(isSlug("m2"), false);
+  for (const bad of ["Maria", "maria georgiou", "-maria", "maria-", "maria--g", "maría", "a".repeat(41)]) {
+    assert.equal(isSlug(bad), false, bad);
+  }
+  assert.equal(slugify("Maria Georgiou"), "maria-georgiou");
+  assert.equal(slugify("  Chloé  D'Arcy-Martin "), "chloe-d-arcy-martin");
+  assert.equal(slugify("Μαρία Γεωργίου"), "maria-georgiou");
+  assert.equal(slugify("Li"), "tutor-li");
+  assert.equal(slugify("🦊"), "tutor");
+  assert.equal(isSlug(slugify("Dr. " + "Bartholomew ".repeat(8))), true);
+});
+
+test("directory: what a visitor types becomes the words to look for", () => {
+  assert.deepEqual(searchTerms("Maths for GCSE"), ["maths|math|mathematics|μαθηματικα", "gcse|igcse"]);
+  assert.deepEqual(searchTerms("IB Physics HL tutor"), ["ib|international baccalaureate", "physics|φυσικη", "hl"]);
+  // Accents and capitals do not matter, and Greek finds the English spelling too.
+  assert.deepEqual(searchTerms("Français"), ["francais|french|γαλλικα"]);
+  assert.deepEqual(searchTerms("ΜΑΘΗΜΑΤΙΚΆ"), ["μαθηματικα|maths|math|mathematics"]);
+  assert.deepEqual(searchTerms("a-level chemistry"), ["level", "chemistry|χημεια"]);
+  // Nothing typed can change the shape of the query: only letters and numbers get through.
+  assert.deepEqual(searchTerms("c++ & (python) | 'sql':*"), ["c", "python", "sql"]);
+  assert.deepEqual(searchTerms("   "), []);
+  // A search made only of filler keeps its words, and six words is the most.
+  assert.deepEqual(searchTerms("the"), ["the"]);
+  assert.equal(searchTerms("one two three four five six seven eight").length, 6);
+  assert.deepEqual(searchTerms("piano piano"), ["piano"]);
+});
+
+test("directory: a search is kept in the address", () => {
+  const search = readSearch(new URLSearchParams("q=+GCSE+maths&online=1&near=1&city=Nicosia&lang=Greek"));
+  assert.deepEqual(search, { query: "GCSE maths", online: true, inPerson: true, city: "Nicosia", language: "Greek" });
+  assert.equal(searchHref(search), "/find?q=GCSE+maths&online=1&near=1&city=Nicosia&lang=Greek");
+  assert.equal(searchHref(readSearch(new URLSearchParams(""))), "/find");
+  // A language that is not on the list, and a town without "in person", are dropped.
+  assert.equal(readSearch(new URLSearchParams("lang=Klingon")).language, "");
+  assert.equal(searchHref({ query: "", online: false, inPerson: false, city: "Nicosia", language: "" }), "/find");
+});
+
+test("directory: a course and a tutor in a few words", () => {
+  assert.equal(
+    courseFacts({ level: "GCSE", format: "one_to_one", minutes: 60, priceCents: 4000 }, "EUR"),
+    "GCSE · One to one · 1 h · €40.00 a lesson",
+  );
+  assert.equal(courseFacts({ level: null, format: "either", minutes: null, priceCents: null }, "EUR"), "One to one or group");
+  assert.equal(whereWords({ online: true, inPerson: true, city: "Nicosia" }), "Online · In person in Nicosia");
+  assert.equal(whereWords({ online: false, inPerson: true, city: null }), "In person");
+  assert.equal(fromPrice([{ priceCents: null }, { priceCents: 6000 }, { priceCents: 4000 }], "EUR"), "From €40.00 a lesson");
+  assert.equal(fromPrice([{ priceCents: null }], "EUR"), null);
+  assert.equal(photoUrl("https://db.example", "11111111-1111-4111-8111-111111111111.jpg"), "https://db.example/storage/v1/object/public/profile-photos/11111111-1111-4111-8111-111111111111.jpg");
+  assert.equal(photoUrl("https://db.example", "../materials/secret.pdf"), null);
+});
+
+const request = {
+  name: " Anna Petrou ",
+  email: "anna@example.com",
+  phone: "",
+  forWhom: "child",
+  studentName: "Nikos",
+  message: "Hello, do you have space on Tuesday afternoons?",
+  courseId: "",
+  website: "",
+  took: 9000,
+};
+
+test("directory: a request is checked before it is sent", () => {
+  const good = checkEnquiry(request);
+  assert.ok(good.ok && !good.bot);
+  assert.deepEqual(good.ok && good.values, {
+    name: "Anna Petrou",
+    email: "anna@example.com",
+    phone: null,
+    forWhom: "child",
+    studentName: "Nikos",
+    message: "Hello, do you have space on Tuesday afternoons?",
+    courseId: null,
+  });
+  // A child's name is kept only when the lessons are for a child.
+  const me = checkEnquiry({ ...request, forWhom: "me" });
+  assert.equal(me.ok && me.values.studentName, null);
+
+  const refused = (change: Record<string, unknown>, said: RegExp) => {
+    const result = checkEnquiry({ ...request, ...change });
+    assert.ok(!result.ok && said.test(result.error), JSON.stringify(change));
+  };
+  refused({ name: "" }, /your name/);
+  refused({ email: "", phone: "" }, /email address or a phone number/);
+  refused({ email: "anna@" }, /email address/);
+  refused({ email: "", phone: "12" }, /country code/);
+  refused({ message: "Hi" }, /little more/);
+  refused({ message: "x".repeat(1501) }, /under 1500/);
+  refused({ message: "Buy <a href='https://spam.example'>this</a> now" }, /plain text/);
+  refused({ message: "See https://a.example http://b.example and www.c.example today" }, /two links/);
+  refused({ courseId: "not-a-course" }, /no longer listed/);
+  // Not a string at all: treated as empty, never trusted.
+  refused({ name: { toString: () => "x" } }, /your name/);
+
+  // A program fills the hidden field, or answers faster than a person can write.
+  for (const change of [{ website: "https://spam.example" }, { took: 300 }, { took: undefined }, { took: "9000" }]) {
+    const bot = checkEnquiry({ ...request, ...change });
+    assert.ok(bot.ok && bot.bot, JSON.stringify(change));
+  }
+});
+
+test("directory: one sender is one address, or one home's share of IPv6", () => {
+  assert.equal(senderBucket("203.0.113.7"), "203.0.113.7");
+  assert.equal(senderBucket("2A02:1234:5678:9abc:1:2:3:4"), "2a02:1234:5678:9abc");
+  assert.equal(senderBucket("2a02:1234:5678:9abc:ffff:ffff:ffff:ffff"), "2a02:1234:5678:9abc");
+  assert.equal(senderBucket("2a02:1234::1"), "2a02:1234:0:0");
+  assert.equal(senderBucket("::1"), "0:0:0:0");
+  assert.notEqual(senderBucket("2a02:1234:5678:9abd::1"), senderBucket("2a02:1234:5678:9abc::1"));
+});
+
+/** Runs the Worker with a stand-in for Supabase that records every call and answers `answer`. */
+async function withRecordedCalls<T>(answer: unknown, run: () => Promise<T>) {
+  const calls: { url: string; method: string; body: string; headers: Record<string, string> }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? init.body : "",
+      headers: { ...(init?.headers as Record<string, string>) },
+    });
+    return new Response(JSON.stringify(answer));
+  }) as typeof fetch;
+  try {
+    return { result: await run(), calls };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const post = (path: string, body: unknown, headers: Record<string, string> = { origin: "https://app.example" }) =>
+  handle(
+    new Request(`https://app.example${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+    env,
+  );
+
+test("worker: a request from a tutor's page is stored with its own fields only, in one call", async () => {
+  const { result, calls } = await withRecordedCalls("sent", () =>
+    post("/api/t/maria-georgiou/enquiries", { ...request, tutor_id: TUTOR_ID, status: "accepted", approved_at: "now" }, {
+      origin: "https://app.example",
+      "cf-connecting-ip": "203.0.113.7",
+    }),
+  );
+  assert.deepEqual(await result.json(), { ok: true, data: null });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://db.example/rest/v1/rpc/record_enquiry");
+  assert.equal(calls[0].headers.apikey, "service-key");
+  const sent = JSON.parse(calls[0].body) as Record<string, unknown>;
+  // Nothing a visitor adds to the form reaches the database: only these fields are passed on.
+  assert.deepEqual(Object.keys(sent).sort(), [...ENQUIRY_FIELDS].sort());
+  assert.equal(sent.p_slug, "maria-georgiou");
+  assert.equal(sent.p_name, "Anna Petrou");
+  assert.equal(sent.p_for, "child");
+  // The sender is a keyed hash: never the address, and the same address gives the same key.
+  assert.match(String(sent.p_sender), /^[0-9a-f]{32}$/);
+  assert.doesNotMatch(calls[0].body, /203\.0\.113\.7/);
+  const again = await senderKey(env, new Request("https://app.example/", { headers: { "cf-connecting-ip": "203.0.113.7" } }));
+  const other = await senderKey(env, new Request("https://app.example/", { headers: { "cf-connecting-ip": "203.0.113.8" } }));
+  assert.equal(again, sent.p_sender);
+  assert.notEqual(other, sent.p_sender);
+});
+
+test("worker: a request is refused from another site, when it is too big, or when a program wrote it", async () => {
+  // Another site's form, or no page at all: nothing is read or written.
+  for (const headers of [{ origin: "https://evil.example" }, {}] as Record<string, string>[]) {
+    const { result, calls } = await withRecordedCalls("sent", () => post("/api/t/maria-georgiou/enquiries", request, headers));
+    assert.equal(result.status, 404, JSON.stringify(headers));
+    assert.deepEqual(calls, []);
+  }
+  const notAnAddress = await withRecordedCalls("sent", () => post("/api/t/Not%20A%20Slug/enquiries", request));
+  assert.equal(notAnAddress.result.status, 404);
+  assert.deepEqual(notAnAddress.calls, []);
+
+  const big = await withRecordedCalls("sent", () => post("/api/t/maria-georgiou/enquiries", { ...request, extra: "x".repeat(9000) }));
+  assert.deepEqual(await big.result.json(), { ok: false, error: "That message is too long." });
+  assert.deepEqual(big.calls, []);
+
+  const broken = await withRecordedCalls("sent", () => post("/api/t/maria-georgiou/enquiries", "{not json"));
+  assert.equal(((await broken.result.json()) as { ok: boolean }).ok, false);
+  assert.deepEqual(broken.calls, []);
+
+  const invalid = await withRecordedCalls("sent", () => post("/api/t/maria-georgiou/enquiries", { ...request, email: "", phone: "" }));
+  assert.match(((await invalid.result.json()) as { error: string }).error, /email address or a phone number/);
+  assert.deepEqual(invalid.calls, []);
+
+  // A program hears "sent" like anyone else, and nothing is stored.
+  const bot = await withRecordedCalls("sent", () => post("/api/t/maria-georgiou/enquiries", { ...request, website: "https://spam.example" }));
+  assert.deepEqual(await bot.result.json(), { ok: true, data: null });
+  assert.deepEqual(bot.calls, []);
+});
+
+test("worker: the database's answer to a request is said in plain words", async () => {
+  const said = async (outcome: string) => {
+    const { result } = await withRecordedCalls(outcome, () => post("/api/t/maria-georgiou/enquiries", request));
+    return (await result.json()) as { ok: boolean; error?: string };
+  };
+  assert.match((await said("limited")).error ?? "", /several requests/);
+  assert.match((await said("busy")).error ?? "", /a lot of requests today/);
+  assert.match((await said("gone")).error ?? "", /not taking requests/);
+  assert.equal((await said("sent")).ok, true);
+});
+
+test("worker: a tutor's photo needs their session", async () => {
+  for (const path of ["/api/profile-photo", "/api/profile-photo/finish", "/api/profile-photo/remove"]) {
+    const signedOut = await withRecordedCalls([], () => post(path, { size: 1000, key: "11111111-1111-4111-8111-111111111111.jpg" }));
+    assert.equal(signedOut.result.status, 401, path);
+    assert.deepEqual(signedOut.calls, [], path);
+    const foreign = await withRecordedCalls([], () => post(path, {}, { origin: "https://evil.example", authorization: "Bearer abc" }));
+    assert.equal(foreign.result.status, 404, path);
+    assert.deepEqual(foreign.calls, [], path);
+  }
+});
+
+test("directory: the public pages ask the database's two public functions, with the public key only", async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://db.example";
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "publishable-key";
+  const found = {
+    tutors: [
+      {
+        slug: "maria-georgiou",
+        name: "Maria G.",
+        headline: "Maths and physics",
+        about: null,
+        photo: null,
+        languages: ["English", "Greek"],
+        online: true,
+        in_person: true,
+        city: "Nicosia",
+        currency: "EUR",
+        timezone: "Europe/Nicosia",
+        courses: [{ id: "c1", title: "GCSE Maths", subject: "Maths", level: "GCSE", format: "one_to_one", minutes: 60, price_cents: 4000, description: null, match: true }],
+      },
+    ],
+    more: false,
+    subjects: ["Maths"],
+  };
+  const search = await withRecordedCalls(found, () =>
+    findTutors({ query: "GCSE maths", online: true, inPerson: false, city: "Nicosia", language: "Greek" }, 20),
+  );
+  assert.equal(search.calls.length, 1);
+  assert.equal(search.calls[0].url, "https://db.example/rest/v1/rpc/find_tutors");
+  assert.deepEqual(search.calls[0].headers, { apikey: "publishable-key", "Content-Type": "application/json" });
+  assert.deepEqual(JSON.parse(search.calls[0].body), {
+    p_terms: ["gcse|igcse", "maths|math|mathematics|μαθηματικα"],
+    p_online: true,
+    p_in_person: false,
+    // A town only narrows the search together with "in person".
+    p_city: "",
+    p_language: "Greek",
+    p_offset: 20,
+  });
+  assert.equal(search.result.tutors[0].courses[0].priceCents, 4000);
+  assert.equal(search.result.tutors[0].inPerson, true);
+
+  const page = await withRecordedCalls(found.tutors[0], () => tutorPage("maria-georgiou"));
+  assert.equal(page.calls[0].url, "https://db.example/rest/v1/rpc/tutor_page");
+  assert.deepEqual(JSON.parse(page.calls[0].body), { p_slug: "maria-georgiou" });
+  assert.equal(page.result?.name, "Maria G.");
+  // An address that cannot be a page asks nothing.
+  const nowhere = await withRecordedCalls(null, () => tutorPage("../../students"));
+  assert.equal(nowhere.result, null);
+  assert.deepEqual(nowhere.calls, []);
+  const unlisted = await withRecordedCalls(null, () => tutorPage("nobody-here"));
+  assert.equal(unlisted.result, null);
 });

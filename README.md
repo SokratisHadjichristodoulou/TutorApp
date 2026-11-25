@@ -1,7 +1,7 @@
 # TutorApp
 
 A workspace for private tutors who teach online, with a private page for each student and one for
-each parent.
+each parent, and a public page a tutor can choose to publish so new students find them.
 
 - **Students**: your rate, lesson length and meeting link, and the parent they belong to. Brothers
   and sisters share one parent.
@@ -29,6 +29,18 @@ each parent.
   either page.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
   calendars.
+- **Public profile** (`/profile`): a tutor can list the courses they teach ("GCSE Maths", "IB
+  Physics HL", "French conversation for adults") on a page of their own, `/t/<name>`, with a
+  photo, a headline, a few words about them, the languages they teach in, and whether they teach
+  online or in person. Nothing is public until they press Publish, and Unpublish takes all of it
+  down at once. Their students, parents, lessons, files and money are never part of it.
+- **Find a tutor** (`/find`): anyone can search the published tutors by subject, level or course,
+  with no account. The search forgives accents, other spellings ("math", "maths") and typing
+  mistakes, and can be narrowed to online, in person in a town, or a language.
+- **Requests** (`/requests`): a visitor writes to a tutor from the tutor's page. The message lands
+  in that tutor's Requests and on Today. "Add as student" opens the usual form with the student,
+  the parent and the lesson length filled in; Decline and Spam clear it. The app writes the reply
+  for WhatsApp or email and sends nothing itself.
 - **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
   pictures pasted, dropped or chosen from a file. A board is a set of pages, one in view at a time:
   add a page when you want one, and turn each upright (portrait) or sideways (landscape). The tools
@@ -71,6 +83,8 @@ calendar feeds are passed on to the Worker there.
 | `npm run cf:deploy` | Builds and deploys to Cloudflare |
 | `node scripts/e2e.mjs` | Drives the real app in headless Chrome against `npm run cf:preview` (needs a throwaway account in `.env.local`) |
 | `node scripts/cpu.mjs` | Measures the CPU each request costs the Worker, against `npm run cf:preview` |
+| `node scripts/supabase-admin.mjs waiting` | Lists the tutors who published a profile and wait for your approval, with what their page says |
+| `node scripts/supabase-admin.mjs approve <slug>` | Puts that tutor in the public search (`unapprove <slug>` takes them out) |
 | `SHOTS_BASE_URL=http://localhost:8787 node scripts/shots.mjs <dir> 1440x900 today=/today` | Saves screenshots |
 
 ## Supabase setup
@@ -107,7 +121,24 @@ They create the tables, the row level security rules and the private `materials`
 (25 MB per file).
 
 Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`
-only adds tables and columns, so the version before it keeps working with it.
+and `20261125000100_tutor_directory.sql` only add tables, columns and functions, so the version
+before them keeps working with them. To run one file: `node scripts/supabase-admin.mjs migrate
+tutor_directory`.
+
+### Approving tutors
+
+A tutor's profile shows in the public search when two things are true: the tutor has published
+it, and you have approved that tutor. Approval happens once per tutor; after it, their changes go
+live straight away, and they can still unpublish and publish as they like.
+
+```bash
+node scripts/supabase-admin.mjs waiting              # who is waiting, and what their page says
+node scripts/supabase-admin.mjs approve maria-georgiou
+node scripts/supabase-admin.mjs unapprove maria-georgiou   # take a profile out of the search
+```
+
+The slug is the end of the tutor's address, `/t/<slug>`. A tutor cannot approve themselves: the
+database does not let a tutor write that column.
 
 ### 3. Auth settings
 
@@ -160,7 +191,11 @@ that rendered nothing cost more than the limit. So nothing is rendered there any
   protects the data, not the page.
 - The Worker (`src/worker/index.ts`) is a few hundred lines of plain `fetch`. It answers only what
   needs the service-role key: the data of the student and parent pages, signed links for files,
-  and calendar feeds. Each costs about 1 ms.
+  calendar feeds, a visitor's request to a tutor and a tutor's public photo. Each costs about
+  1 ms.
+- The public search and a tutor's public page do not use the Worker at all. The visitor's browser
+  asks the database directly, with the publishable key, which opens exactly two functions there
+  (`find_tutors` and `tutor_page`).
 
 Measured on the local Workers build with `node scripts/cpu.mjs` (a laptop is several times faster
 than Cloudflare's machines, so compare the columns rather than reading them as live figures):
@@ -173,6 +208,8 @@ than Cloudflare's machines, so compare the columns rather than reading them as l
 | `/cal/<link>.ics` calendar feed | 8 ms | about 1 ms |
 | A change (log a lesson, save settings) | 15 ms | 0, goes from the browser to Supabase |
 | Open or upload a file | 8 ms or more | about 1 ms |
+| `/find`, `/t/<name>`, a search | (new) | 0, static file; the search goes from the browser to Supabase |
+| A visitor's request to a tutor | (new) | about 1 ms: checks, one hash, one database call |
 
 When adding something, keep it that way: a new page loads its data in the browser (see
 `src/components/shell/loaded.tsx`), and anything added to the Worker stays a handful of `fetch`
@@ -183,7 +220,8 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 
 1. Supabase → Authentication → URL Configuration: set **Site URL** to the live address and add
    `https://<live address>/**` to **Redirect URLs**.
-2. Check `https://<live address>/robots.txt` says `Disallow: /`.
+2. Check `https://<live address>/robots.txt` says `Disallow: /`. That covers the public tutor
+   pages too: they are open to anyone with the address, but not offered to search engines.
 3. Create your account on the live site and add a first student.
 
 ## How it is put together
@@ -191,11 +229,18 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
 - `src/app/(app)` holds the tutor's screens (Today, Schedule, Students, one student, Payments,
   Settings). Each is a `page.tsx` that is only a shell, and a `view.tsx` that loads the data in
   the browser and draws the page.
+- `src/app/find` is the public search and `src/app/t` a tutor's public page, served for every
+  `/t/<name>` address the same way as the private links below. They read with
+  `src/lib/data/find.ts`: plain `fetch` to the two public database functions, so these pages do
+  not carry the signed-in app. `src/lib/directory.ts` holds the rules the pages, the Worker and
+  the tests share: addresses, the words a search looks for, and the checks on a request.
+  `src/app/(app)/profile` and `src/app/(app)/requests` are the tutor's side
+  (`src/lib/actions/directory.ts`, `src/lib/data/directory.ts`, `src/components/directory`).
 - `src/app/s` is the student page and `src/app/p` the parent page. Cloudflare serves them for
   every `/s/<link>` and `/p/<link>` address (`public/_redirects`); the page reads the secret from
   the address and asks the Worker for that family's data (`src/lib/data/portal.ts`).
 - `src/worker/index.ts` is the whole server side: the two private pages' data, files, student
-  uploads and calendar feeds. It holds the service-role key and checks the secret in the link, or
+  uploads, calendar feeds, requests from visitors and public photos. It holds the service-role key and checks the secret in the link, or
   the tutor's session, before every read. It is also where the two rules of the private links
   are kept: the columns a student link and a parent link may read are listed at the top.
 - `src/lib/supabase/browser.ts` is the client that acts as the signed-in tutor, so row level
@@ -223,6 +268,19 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
   it. A tutor can replace any of them at any time, which switches the old one off. A student's
   link never opens the money, and a parent's link never opens the files.
 - The app does not send messages or take payments. It writes the message and records the money.
+- A public profile is opt-in twice over: the tutor publishes it, and you approve the tutor once.
+  What is public is written out in one place, the two functions at the end of
+  `supabase/migrations/20261125000100_tutor_directory.sql`; nobody without an account can read
+  any table. The account email, phone, rates, students, parents, lessons, files and payments are
+  not in those functions.
+- Requests have no CAPTCHA. A request must come from the site's own page and pass the form's
+  checks (which also spot a form filled in by a program); one sender can send 3 an hour and 10 a
+  day, and hold 2 unanswered with one tutor; a tutor takes 30 a day. "Spam" blocks that sender
+  for that tutor. The sender is remembered as a keyed hash of their network address, never the
+  address. Declined requests are deleted after 90 days, spam after 180.
+- A tutor is not told by email about a new request: it shows on Today and under Requests.
+- `/privacy` says who to write to about personal data. Put an address in `src/lib/site.ts`;
+  until then it says to write to the tutor.
 - One currency and one time zone per tutor.
 - Whiteboards live in the browser they were drawn in. Clearing the browser's site data removes
   them; a board sent to a student is safe in their materials.

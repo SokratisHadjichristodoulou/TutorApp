@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, ClipboardList, LogOut, Presentation, Settings, Users, Wallet } from "lucide-react";
+import { CalendarDays, ClipboardList, IdCard, Inbox, LogOut, Presentation, Settings, Users, Wallet } from "lucide-react";
 import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuLink, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
@@ -120,6 +120,15 @@ export function AccountMenu({
       </MenuTrigger>
       <MenuContent align={compact ? "end" : "start"} side={compact ? "bottom" : "top"}>
         {compact ? <MenuLabel>{email}</MenuLabel> : null}
+        <MenuLink render={<Link href="/profile" />}>
+          <IdCard aria-hidden="true" />
+          Public profile
+        </MenuLink>
+        <MenuLink render={<Link href="/requests" />}>
+          <Inbox aria-hidden="true" />
+          Requests
+        </MenuLink>
+        <MenuSeparator />
         <MenuLink render={<Link href="/settings" />}>
           <Settings aria-hidden="true" />
           Settings

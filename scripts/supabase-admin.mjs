@@ -5,6 +5,9 @@
 //   node scripts/supabase-admin.mjs keys               write the project URL and keys to .env.local
 //   node scripts/supabase-admin.mjs auth <site-url>    set the site URL, redirect URLs and sign-up rules
 //   node scripts/supabase-admin.mjs sql "select 1"     run one statement
+//   node scripts/supabase-admin.mjs waiting            tutors who published a profile and wait for approval
+//   node scripts/supabase-admin.mjs approve <slug>     list that tutor in the public search (once per tutor)
+//   node scripts/supabase-admin.mjs unapprove <slug>   take that tutor out of the public search
 import { config } from "dotenv";
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -77,8 +80,44 @@ if (command === "migrate") {
   });
   const now = await api("/config/auth");
   console.log(JSON.stringify({ site_url: now.site_url, uri_allow_list: now.uri_allow_list, mailer_autoconfirm: now.mailer_autoconfirm, password_min_length: now.password_min_length }));
+} else if (command === "waiting") {
+  // A published profile shows in the search only after the site owner has approved its tutor.
+  // Nobody else can open the page before that, so what it says is printed here to read first.
+  const rows = await sql(
+    `select p.slug, p.display_name, t.email, p.headline, p.about, p.published_at,
+            (select string_agg(c.title, '; ' order by c.position)
+               from public.tutor_courses c where c.tutor_id = p.tutor_id and not c.hidden) as courses
+       from public.tutor_profiles p join public.tutors t on t.user_id = p.tutor_id
+      where p.published and p.approved_at is null
+      order by p.published_at`,
+  );
+  if (rows.length === 0) console.log("Nobody is waiting.");
+  for (const row of rows) {
+    console.log(`${row.slug}\n  ${row.display_name} <${row.email}>, published ${String(row.published_at).slice(0, 10)}`);
+    if (row.headline) console.log(`  ${row.headline}`);
+    if (row.courses) console.log(`  Courses: ${row.courses}`);
+    if (row.about) console.log(`  About: ${String(row.about).replace(/\s+/g, " ").slice(0, 400)}`);
+    console.log(`  To list them: node scripts/supabase-admin.mjs approve ${row.slug}\n`);
+  }
+} else if (command === "approve" || command === "unapprove") {
+  // The slug comes from the address of the tutor's page: small letters, numbers and dashes only.
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(arg ?? "")) throw new Error(`Usage: node scripts/supabase-admin.mjs ${command} <slug>`);
+  const rows = await sql(
+    `update public.tutor_profiles
+        set approved_at = ${command === "approve" ? "coalesce(approved_at, now())" : "null"}
+      where slug = '${arg}'
+      returning slug, display_name, published`,
+  );
+  if (rows.length === 0) throw new Error(`No profile has the address ${arg}.`);
+  console.log(
+    command === "unapprove"
+      ? `${rows[0].display_name} is no longer in the public search.`
+      : rows[0].published
+        ? `${rows[0].display_name} is now in the public search: /t/${rows[0].slug}`
+        : `${rows[0].display_name} is approved, and will be in the search as soon as they publish.`,
+  );
 } else if (command === "sql") {
   console.log(JSON.stringify(await sql(arg)).slice(0, 4000));
 } else {
-  console.log("Commands: migrate | keys | auth <site-url> | sql \"<statement>\"");
+  console.log("Commands: migrate | keys | auth <site-url> | sql \"<statement>\" | waiting | approve <slug> | unapprove <slug>");
 }

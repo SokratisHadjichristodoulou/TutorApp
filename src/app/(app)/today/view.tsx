@@ -18,6 +18,7 @@ import {
   lessonsToLog,
   nextLesson,
 } from "@/lib/data/queries";
+import { newEnquiries } from "@/lib/data/directory";
 import { toLessonLite, workspaceData } from "@/lib/data/workspace";
 import { groupHref, studentHref } from "@/lib/links";
 import { formatMoney } from "@/lib/money";
@@ -43,12 +44,14 @@ async function loadToday() {
   const weekEnd = dayBounds(addDays(today, 7), tz)[0];
 
   // A group lesson is one row per student; here it shows once, for the whole group.
-  const [data, next, toLog, coming, ledgers] = await Promise.all([
+  const [data, next, toLog, coming, ledgers, requests] = await Promise.all([
     workspaceData(tutor, now),
     nextLesson(tutor.userId, now),
     lessonsToLog(tutor.userId, now).then((rows) => byGroupLesson(tutor.userId, rows)),
     lessonsBetween(tutor.userId, now, weekEnd).then((rows) => byGroupLesson(tutor.userId, rows)),
     ledgersByStudent(tutor.userId),
+    // Requests from the public page. Today must open even if they cannot be read.
+    newEnquiries(tutor.userId).catch(() => []),
   ]);
 
   const nowMs = now.getTime();
@@ -262,6 +265,43 @@ async function loadToday() {
                 </EmptyState>
               )}
             </Panel>
+
+            {requests.length > 0 ? (
+              <Panel
+                title="New requests"
+                className="order-2 min-w-0 lg:order-none"
+                flush
+                action={<Stamped tone="upcoming">{requests.length}</Stamped>}
+              >
+                <ul>
+                  {requests.slice(0, 3).map((request) => (
+                    <li key={request.id} className="border-b border-line">
+                      <Link
+                        href="/requests"
+                        className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:px-5"
+                      >
+                        <DateStamp parts={stampParts(request.createdAt, tz)} tone="upcoming" />
+                        <span className="min-w-0 flex-1">
+                          <span dir="auto" className="block truncate text-left font-semibold">
+                            {request.fromName}
+                          </span>
+                          <span dir="auto" className="block truncate text-left text-ink-2">
+                            {request.courseTitle ?? request.message}
+                          </span>
+                        </span>
+                        <ArrowRight className="size-5 shrink-0 text-ink-3" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  ))}
+                  <li className="px-4 py-3 text-ink-2 sm:px-5">
+                    {requests.length > 3 ? `and ${requests.length - 3} more. ` : null}
+                    <Link href="/requests" className="font-semibold text-ink underline">
+                      Answer in Requests
+                    </Link>
+                  </li>
+                </ul>
+              </Panel>
+            ) : null}
 
             <Panel
               title="Owed to you"

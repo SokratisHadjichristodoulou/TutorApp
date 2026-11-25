@@ -152,6 +152,62 @@ export type TransactionRow = {
   created_at: string;
 };
 
+/** A tutor's public profile. Public only while `published` and `approved_at` are both set. */
+export type TutorProfileRow = {
+  tutor_id: string;
+  slug: string;
+  display_name: string;
+  headline: string | null;
+  about: string | null;
+  /** A file in the public profile-photos bucket. Written by the Worker. */
+  photo_key: string | null;
+  languages: string[];
+  online: boolean;
+  in_person: boolean;
+  city: string | null;
+  show_timezone: boolean;
+  published: boolean;
+  published_at: string | null;
+  /** Set once by the site owner. */
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TutorCourseRow = {
+  id: string;
+  tutor_id: string;
+  title: string;
+  subject: string;
+  level: string | null;
+  format: "one_to_one" | "group" | "either";
+  minutes: number | null;
+  price_cents: number | null;
+  description: string | null;
+  position: number;
+  hidden: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A request a visitor sent from a tutor's public page. The sender's key is never readable. */
+export type EnquiryRow = {
+  id: string;
+  tutor_id: string;
+  course_id: string | null;
+  course_title: string | null;
+  from_name: string;
+  email: string | null;
+  phone: string | null;
+  for_whom: "me" | "child";
+  student_name: string | null;
+  message: string;
+  status: "new" | "accepted" | "declined" | "spam";
+  student_id: string | null;
+  created_at: string;
+  answered_at: string | null;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -168,6 +224,10 @@ export type Database = {
         TransactionRow,
         "tutor_id" | "student_id" | "kind" | "amount_cents" | "occurred_on"
       >;
+      tutor_profiles: Table<TutorProfileRow, "tutor_id" | "slug" | "display_name">;
+      tutor_courses: Table<TutorCourseRow, "tutor_id" | "title" | "subject">;
+      // Created only by the Worker (record_enquiry); a tutor reads, answers and deletes.
+      enquiries: Table<EnquiryRow, never>;
     };
     Views: { [_ in never]: never };
     Functions: {

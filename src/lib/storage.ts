@@ -40,6 +40,14 @@ export const startLinkUpload = (token: string, input: UploadFile) =>
 export const finishLinkUpload = (token: string, input: { key: string; fileName: string }) =>
   post<null>(`/api/s/${token}/uploads/finish`, input, false);
 
+/**
+ * The tutor's public photo. The same three steps as any upload, into a public bucket: the Worker
+ * signs the upload, then puts the stored picture on the profile (and removes the one before).
+ */
+export const startPhotoUpload = (size: number) => post<UploadTicket>("/api/profile-photo", { size }, true);
+export const finishPhotoUpload = (key: string) => post<null>("/api/profile-photo/finish", { key }, true);
+export const removePhoto = () => post<null>("/api/profile-photo/remove", {}, true);
+
 /** Removes files whose rows the tutor has just deleted. A failure only leaves an unused file behind. */
 export async function deleteObjects(keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += 50) {

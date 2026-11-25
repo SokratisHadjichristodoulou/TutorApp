@@ -153,6 +153,35 @@ export function reminderMessage(input: {
   return lines.join("\n");
 }
 
+/** A first reply to a request sent from the tutor's public page. The tutor finishes it. */
+export function enquiryReplyMessage(input: {
+  fromName: string;
+  courseTitle?: string | null;
+  tutorName: string;
+}): string {
+  return [
+    greeting(input.fromName),
+    "",
+    input.courseTitle
+      ? `Thank you for your message about ${input.courseTitle}.`
+      : "Thank you for your message.",
+    "",
+    "",
+    input.tutorName,
+  ].join("\n");
+}
+
+/** A short, kind no to a request. */
+export function enquiryDeclineMessage(input: { fromName: string; tutorName: string }): string {
+  return [
+    greeting(input.fromName),
+    "",
+    "Thank you for getting in touch. I'm sorry, I can't take on new students at the moment. I hope you find the right tutor soon.",
+    "",
+    input.tutorName,
+  ].join("\n");
+}
+
 export function whatsappUrl(phone: string | null | undefined, text: string): string {
   const digits = (phone ?? "").replace(/[^\d]/g, "");
   const base = digits.length >= 7 ? `https://wa.me/${digits}` : "https://wa.me/";

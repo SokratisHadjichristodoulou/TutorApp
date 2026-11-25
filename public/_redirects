@@ -7,3 +7,7 @@
 # match and go to the Worker.
 /s/:token /s 200
 /p/:token /p 200
+
+# A tutor's public page. Every /t/<name> gets the same static page, which reads the name from the
+# address and asks the database for that tutor's published profile.
+/t/:slug /t 200
