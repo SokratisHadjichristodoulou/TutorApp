@@ -223,7 +223,9 @@ export function Results({ search, first }: { search: TutorSearch; first: TutorRe
       <section aria-labelledby="results-heading">
         <h2 id="results-heading" aria-live="polite" className="mb-2 text-lead font-bold">
           {found.tutors.length === 0
-            ? "No tutors found"
+            ? searching || narrowed
+              ? "No tutors found"
+              : "No tutors listed yet"
             : searching
               ? `${count} for “${search.query.trim()}”`
               : narrowed
@@ -233,7 +235,13 @@ export function Results({ search, first }: { search: TutorSearch; first: TutorRe
         {found.tutors.length === 0 ? (
           <div className="rounded-panel border border-line bg-surface">
             <EmptyState
-              title={searching ? `Nobody lists “${search.query.trim()}” yet` : "No tutor matches those choices yet"}
+              title={
+                searching
+                  ? `Nobody lists “${search.query.trim()}” yet`
+                  : narrowed
+                    ? "No tutor matches those choices yet"
+                    : "Nobody has published a profile yet"
+              }
               action={
                 searching || narrowed ? (
                   <Link href="/find" className={buttonClass({ variant: "secondary" })}>

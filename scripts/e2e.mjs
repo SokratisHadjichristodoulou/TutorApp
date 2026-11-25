@@ -1355,6 +1355,8 @@ await step("directory: decline keeps the request, struck through; spam blocks th
   let dialog = page.getByRole("dialog", { name: "Request from Anna Petrou" });
   await dialog.getByRole("button", { name: "Decline" }).click();
   await toast("Declined");
+  // The request stays open and its reply turns into a kind no.
+  await dialog.getByText("Let Anna know").waitFor({ timeout: 15000 });
   const sorry = decodeURIComponent(await dialog.getByRole("link", { name: "Email" }).getAttribute("href"));
   if (!sorry.includes("I can't take on new students at the moment")) throw new Error(sorry.slice(0, 200));
   await dialog.getByRole("button", { name: "Done" }).click();
