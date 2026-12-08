@@ -66,28 +66,29 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
   return (
     <>
       {lessonSoon ? <AutoRefresh /> : null}
-      <header className="bg-rail pt-[env(safe-area-inset-top)] text-rail-ink">
-        <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
-          <p className="flex items-center gap-2 text-rail-ink-2">
-            <LogoMark className="size-5" />
+      <header className="pt-[env(safe-area-inset-top)] text-ink">
+        <div className="mx-auto max-w-2xl px-4 pt-2 sm:px-6 sm:pt-4">
+          {/* Whose page this is, as the page's top bar: the same place the wordmark has on /find. */}
+          <p className="flex min-h-14 items-center gap-2 font-semibold text-ink-2">
+            <LogoMark className="size-5 shrink-0 text-primary" />
             Lessons with {tutor.name}
           </p>
-          <h1 dir="auto" className="mt-3 text-left text-display font-bold tracking-[-0.015em]">
+          <h1 dir="auto" className="mt-6 text-left text-display font-bold sm:mt-8">
             {student.name}
           </h1>
           {student.subject ? (
-            <p dir="auto" className="mt-0.5 text-left text-rail-ink-2">
+            <p dir="auto" className="mt-0.5 text-left text-ink-2">
               {student.subject}
             </p>
           ) : null}
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
         {next ? (
           <section
             aria-label="Next lesson"
-            className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-panel border border-line bg-surface px-4 py-3.5 sm:px-5"
+            className="flex flex-wrap items-center gap-x-4 gap-y-3 card px-4 py-3.5 sm:px-5"
           >
             <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
             <div className="min-w-0 flex-1 basis-40">
@@ -100,7 +101,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
                   "Next lesson"
                 )}
               </p>
-              <p className="font-bold">{fmtDayLong(dayKey(next.startsAt, tz), today)}</p>
+              <p className="font-semibold">{fmtDayLong(dayKey(next.startsAt, tz), today)}</p>
               <p className="text-ink-2 tabular-nums">
                 {fmtTimeRange(next.startsAt, next.minutes, tz)}
                 {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
@@ -138,18 +139,18 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
         {/* Each group the student is in, whether or not its next lesson is their next one, and
             even before the tutor has scheduled one. Never the other students in it. */}
         {page.groups.length > 0 ? (
-          <section aria-labelledby="groups-heading" className="rounded-panel border border-line bg-surface">
-            <h2 id="groups-heading" className="flex min-h-14 items-center border-b border-line px-4 py-2 text-lead font-bold sm:px-5">
+          <section aria-labelledby="groups-heading" className="flex flex-col gap-2.5">
+            <h2 id="groups-heading" className="flex min-h-9 items-center text-lead font-[650]">
               {page.groups.length === 1 ? "Your group" : "Your groups"}
             </h2>
-            <ul>
+            <ul className="card overflow-clip py-1">
               {page.groups.map((group) => {
                 const lesson = group.nextLesson;
                 const sameAsNext = Boolean(lesson && next && lesson.id === next.id);
                 const link = lesson ? (lesson.meetingUrl ?? group.meetingUrl ?? tutor.meetingUrl) : null;
                 const soon = Boolean(lesson && link && lesson.startsAt.getTime() - now.getTime() <= 15 * 60_000);
                 return (
-                  <li key={group.id} className="border-b border-line last:border-b-0">
+                  <li key={group.id} className="sep">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-5">
                       <span
                         aria-hidden="true"
@@ -158,7 +159,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
                         <Users className="size-5" />
                       </span>
                       <div className="min-w-0 flex-1 basis-48">
-                        <p dir="auto" className="text-left font-bold">
+                        <p dir="auto" className="text-left font-semibold">
                           {group.name}
                         </p>
                         {group.subject ? (
@@ -188,7 +189,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
                     </div>
                     {/* What the tutor shared with the whole group, the same for everyone in it. */}
                     {group.materials.length > 0 ? (
-                      <ul aria-label={`Shared with ${group.name}`} className="border-t border-line">
+                      <ul aria-label={`Shared with ${group.name}`} className="sep-top">
                         <ShelfEntries items={group.materials.map(shelf)} token={token} />
                       </ul>
                     ) : null}
@@ -200,24 +201,26 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
         ) : null}
 
         {homework?.homework ? (
-          <section className="rounded-panel border border-line bg-surface">
-            <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 py-2 sm:px-5">
-              <h2 className="text-lead font-bold">Homework</h2>
+          <section className="flex flex-col gap-2.5">
+            <div className="flex min-h-9 items-center justify-between gap-3">
+              <h2 className="text-lead font-[650]">Homework</h2>
               <span className="text-meta text-ink-2">
                 Set {fmtDayShort(dayKey(homework.startsAt, tz), today)}
               </span>
             </div>
-            <p dir="auto" className="p-4 text-left whitespace-pre-wrap sm:p-5">
+            <p dir="auto" className="card p-4 text-left whitespace-pre-wrap sm:p-5">
               {homework.homework}
             </p>
           </section>
         ) : null}
 
-        <section className="rounded-panel border border-line bg-surface">
-          <div className="flex min-h-14 items-center border-b border-line px-4 py-2 sm:px-5">
-            <h2 className="text-lead font-bold">Materials</h2>
+        <section className="flex flex-col gap-2.5">
+          <div className="flex min-h-9 items-center">
+            <h2 className="text-lead font-[650]">Materials</h2>
           </div>
-          <StudentMaterials token={token} tutorFirstName={tutorFirst} items={items} />
+          <div className="card overflow-clip">
+            <StudentMaterials token={token} tutorFirstName={tutorFirst} items={items} />
+          </div>
         </section>
 
         <footer className="px-1 pt-2 pb-10 text-meta text-ink-3">
@@ -241,10 +244,10 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
 function Loading() {
   return (
     <div role="status" aria-label="Loading">
-      <div className="bg-rail">
+      <div>
         <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
-          <div className="h-5 w-44 rounded-[6px] bg-rail-hover" />
-          <div className="mt-4 h-8 w-56 rounded-[6px] bg-rail-hover" />
+          <div className="h-5 w-44 rounded-[6px] bg-sunken" />
+          <div className="mt-4 h-8 w-56 rounded-[6px] bg-sunken" />
         </div>
       </div>
       <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">

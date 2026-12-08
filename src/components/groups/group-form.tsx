@@ -133,7 +133,7 @@ function GroupForm({
         ) : (
           <ul className="max-h-64 overflow-y-auto rounded-control border border-line">
             {defaults.students.map((s) => (
-              <li key={s.id} className="border-b border-line last:border-b-0">
+              <li key={s.id} className="sep">
                 <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-sunken">
                   <input
                     type="checkbox"

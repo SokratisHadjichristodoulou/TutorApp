@@ -204,7 +204,7 @@ export function StudentMaterials({
       </div>
 
       {items.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
+        <div className="sep flex flex-wrap items-center gap-3 px-4 py-3 [--sep-inset:0] sm:px-5">
           <div className="min-w-0 flex-1 basis-64">
             <Segmented
               name="materials-filter"
@@ -263,7 +263,7 @@ export function StudentMaterials({
       ) : (
         groups.map((group) => (
           <section key={group.month} aria-label={group.month}>
-            <h3 className="border-b border-line bg-ground px-4 py-1.5 text-meta font-semibold text-ink-2 sm:px-5">
+            <h3 className="sep bg-ground px-4 py-1.5 text-meta font-semibold text-ink-2 [--sep-inset:0] sm:px-5">
               {group.month}
             </h3>
             <ul>
@@ -297,13 +297,13 @@ export function ShelfEntries({ items, token }: { items: StudentMaterial[]; token
 function LessonBlock({ lesson, items, token }: { lesson: ShelfLesson; items: StudentMaterial[]; token: string }) {
   const newest = items.reduce<StudentMaterial | null>((a, b) => (!a || b.at > a.at ? b : a), null);
   return (
-    <li aria-label={`Lesson: ${lesson.title}`} className="border-b border-line bg-ground/60 last:border-b-0">
+    <li aria-label={`Lesson: ${lesson.title}`} className="sep bg-ground/60">
       <div className="flex items-start gap-3 px-4 pt-3.5 pb-2 sm:px-5">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-done-soft text-done">
           <FolderOpen className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 dir="auto" className="line-clamp-2 text-left font-bold break-words">
+          <h3 dir="auto" className="line-clamp-2 text-left font-semibold break-words">
             {lesson.title}
           </h3>
           <p className="text-ink-2 tabular-nums">
@@ -320,7 +320,7 @@ function LessonBlock({ lesson, items, token }: { lesson: ShelfLesson; items: Stu
       </div>
       <ul
         aria-label={`In ${lesson.title}`}
-        className="mr-3 mb-3 ml-4 rounded-control border border-line bg-surface sm:mr-5 sm:ml-[4.5rem]"
+        className="mr-3 mb-3 ml-4 rounded-[12px] bg-ground sm:mr-5 sm:ml-[4.5rem]"
       >
         {items.map((item) => (
           <MaterialRow key={item.id} item={item} token={token} nested />
@@ -351,7 +351,7 @@ export function MaterialRow({ item, token, nested }: { item: StudentMaterial; to
     .join(" · ");
 
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="sep">
       <div className={clsx("flex items-center gap-3", nested ? "py-2 pr-1.5 pl-3" : "px-4 py-3 sm:px-5")}>
         <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2">
           <Icon className="size-5" aria-hidden="true" />

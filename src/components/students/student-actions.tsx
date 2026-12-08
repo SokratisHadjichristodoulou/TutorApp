@@ -63,7 +63,7 @@ export function StudentMenu({
       <Menu>
         <MenuTrigger
           render={
-            <IconButton label={`More for ${student.name}`} className="border border-line-strong bg-surface">
+            <IconButton label={`More for ${student.name}`} className="bg-sunken hover:bg-sunken-2">
               <MoreHorizontal className="size-5" aria-hidden="true" />
             </IconButton>
           }

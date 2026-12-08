@@ -1,7 +1,7 @@
 /**
  * Each student keeps one colour everywhere they appear, like the dot on a library spine.
  * Values are OKLCH hue angles; lightness and chroma are fixed in CSS so every dot has equal weight.
- * Reds are left out on purpose: red ink means "money due" and nothing else.
+ * Reds are left out on purpose: red ink means something went wrong (money due, a missed lesson).
  */
 export const STUDENT_HUES = [62, 105, 195, 238, 290, 335] as const;
 

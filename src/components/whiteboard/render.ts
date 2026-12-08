@@ -95,7 +95,7 @@ export function drawScene(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   // The desk around the sheet.
-  ctx.fillStyle = "oklch(0.93 0.012 165)";
+  ctx.fillStyle = "oklch(0.95 0.006 165)";
   ctx.fillRect(0, 0, width, height);
 
   // The sheet, with a soft shadow, in screen pixels.
@@ -104,12 +104,16 @@ export function drawScene(
   const pw = page.w * c.z;
   const ph = page.h * c.z;
   ctx.save();
-  ctx.shadowColor = "rgba(20, 40, 32, 0.16)";
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 4;
+  ctx.shadowColor = "rgba(20, 40, 32, 0.14)";
+  ctx.shadowBlur = 32;
+  ctx.shadowOffsetY = 10;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(left, top, pw, ph);
   ctx.restore();
+  // A half-pixel edge, so the paper holds its shape where the shadow is faint.
+  ctx.strokeStyle = "rgba(20, 40, 32, 0.07)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left - 0.5, top - 0.5, pw + 1, ph + 1);
 
   // Nothing is drawn off the sheet: what shows is what goes into the PDF.
   ctx.save();
@@ -121,7 +125,7 @@ export function drawScene(
   // a grey wash. Round dots, 2px across at normal zoom, in one path so drawing them stays cheap.
   let gap = 24;
   while (gap * c.z < 14) gap *= 2;
-  ctx.fillStyle = "oklch(0.72 0.02 165)";
+  ctx.fillStyle = "oklch(0.8 0.012 165)";
   const radius = Math.max(0.75, Math.min(1.25, c.z));
   const startX = Math.max(gap, Math.floor(c.x / gap) * gap);
   const startY = Math.max(gap, Math.floor(c.y / gap) * gap);

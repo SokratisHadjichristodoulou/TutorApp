@@ -19,7 +19,9 @@ const sizes: Record<Size, string> = {
 
 const variants: Record<Variant, string> = {
   primary: "bg-primary text-on-primary hover:bg-primary-hover",
-  secondary: "border border-line-strong bg-surface text-ink hover:border-ink-3 hover:bg-sunken",
+  // A soft fill, no outline: secondary actions sit quietly next to the one green button.
+  secondary:
+    "bg-sunken text-ink hover:bg-sunken-2 contrast-more:ring-1 contrast-more:ring-line-strong contrast-more:ring-inset",
   ghost: "text-ink-2 hover:bg-sunken hover:text-ink",
   danger: "bg-due-solid text-white hover:bg-due",
   join: "bg-upcoming text-white hover:bg-[oklch(0.39_0.14_262)]",

@@ -19,7 +19,7 @@ import { LANGUAGES } from "@/lib/directory";
 import { courseFacts, whereWords } from "./facts";
 import { Portrait } from "./portrait";
 
-/** The search field on the green bar. The address holds the search, so it can be shared and Back works. */
+/** The search field at the head of /find. The address holds the search, so it can be shared and Back works. */
 export function SearchBox() {
   const params = useSearchParams();
   // Remounted when the address changes, so the field always shows the search on screen.
@@ -41,7 +41,7 @@ function SearchField({ search }: { search: TutorSearch }) {
         What do you want to learn?
       </label>
       <div className="relative min-w-0 flex-1">
-        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-ink-3" />
+        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-ink-2" />
         <input
           id="find-q"
           name="q"
@@ -52,10 +52,10 @@ function SearchField({ search }: { search: TutorSearch }) {
           autoComplete="off"
           enterKeyHint="search"
           placeholder="Maths, IB Physics, French conversation"
-          className={`${controlClass} h-12 border-transparent pl-10 focus-visible:ring-rail-ink/40`}
+          className={`${controlClass} h-14 rounded-[14px] border-transparent pl-11 text-lead shadow-card hover:border-transparent`}
         />
       </div>
-      <Button type="submit" variant="secondary" size="lg" className="border-transparent">
+      <Button type="submit" size="lg" className="h-14 rounded-[14px] px-6">
         Search
       </Button>
     </form>
@@ -72,7 +72,9 @@ function FilterFields({ search }: { search: TutorSearch }) {
   const router = useRouter();
   const [city, setCity] = useState(search.city);
   const go = (next: TutorSearch) => router.push(searchHref(next));
-  const tick = "flex min-h-11 cursor-pointer items-center gap-2.5 font-semibold select-none sm:min-h-10";
+  // Each filter is a soft chip: the box, its word and the fill are one target.
+  const tick =
+    "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control bg-sunken pr-3.5 pl-3 font-semibold select-none transition-[background-color] duration-150 ease-out hover:bg-sunken-2 has-[:checked]:bg-done-soft has-[:focus-visible]:transition-none sm:min-h-10";
 
   return (
     <form
@@ -81,14 +83,14 @@ function FilterFields({ search }: { search: TutorSearch }) {
         event.preventDefault();
         go({ ...search, city });
       }}
-      className="flex flex-wrap items-center gap-x-6 gap-y-2"
+      className="flex flex-wrap items-center gap-2"
     >
       <label className={tick}>
         <input
           type="checkbox"
           checked={search.online}
           onChange={(event) => go({ ...search, online: event.target.checked })}
-          className="size-5 shrink-0 cursor-pointer accent-primary"
+          className="size-[18px] shrink-0 cursor-pointer accent-primary"
         />
         Online
       </label>
@@ -97,7 +99,7 @@ function FilterFields({ search }: { search: TutorSearch }) {
           type="checkbox"
           checked={search.inPerson}
           onChange={(event) => go({ ...search, inPerson: event.target.checked })}
-          className="size-5 shrink-0 cursor-pointer accent-primary"
+          className="size-[18px] shrink-0 cursor-pointer accent-primary"
         />
         In person
       </label>
@@ -125,7 +127,12 @@ function FilterFields({ search }: { search: TutorSearch }) {
         <label htmlFor="find-lang" className="sr-only">
           Language of the lessons
         </label>
-        <Select id="find-lang" value={search.language} onChange={(event) => go({ ...search, language: event.target.value })}>
+        <Select
+          id="find-lang"
+          value={search.language}
+          onChange={(event) => go({ ...search, language: event.target.value })}
+          className="border-transparent !bg-sunken font-semibold hover:border-transparent hover:!bg-sunken-2"
+        >
           <option value="">Any language</option>
           {LANGUAGES.map((language) => (
             <option key={language} value={language}>
@@ -144,7 +151,7 @@ function TutorRow({ tutor }: { tutor: PublicTutor }) {
   const shown = courses.slice(0, 3);
   const rest = courses.length - shown.length;
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="sep [--sep-inset:4.75rem] sm:[--sep-inset-sm:5.25rem]">
       {/* A plain link: every /t/<name> is the same static page, opened as a document. */}
       <a
         href={`/t/${tutor.slug}`}
@@ -152,7 +159,7 @@ function TutorRow({ tutor }: { tutor: PublicTutor }) {
       >
         <Portrait name={tutor.name} photo={tutor.photo} />
         <span className="min-w-0 flex-1">
-          <span dir="auto" className="block text-left font-bold">
+          <span dir="auto" className="block text-left font-semibold">
             {tutor.name}
           </span>
           {tutor.headline ? (
@@ -221,7 +228,7 @@ export function Results({ search, first }: { search: TutorSearch; first: TutorRe
       ) : null}
 
       <section aria-labelledby="results-heading">
-        <h2 id="results-heading" aria-live="polite" className="mb-2 text-lead font-bold">
+        <h2 id="results-heading" aria-live="polite" className="mb-2 text-lead font-[650]">
           {found.tutors.length === 0
             ? searching || narrowed
               ? "No tutors found"
@@ -233,7 +240,7 @@ export function Results({ search, first }: { search: TutorSearch; first: TutorRe
                 : "Listed most recently"}
         </h2>
         {found.tutors.length === 0 ? (
-          <div className="rounded-panel border border-line bg-surface">
+          <div className="card">
             <EmptyState
               title={
                 searching
@@ -258,7 +265,7 @@ export function Results({ search, first }: { search: TutorSearch; first: TutorRe
             </EmptyState>
           </div>
         ) : (
-          <ul className="rounded-panel border border-line bg-surface">
+          <ul className="card overflow-clip py-1">
             {found.tutors.map((tutor) => (
               <TutorRow key={tutor.slug} tutor={tutor} />
             ))}

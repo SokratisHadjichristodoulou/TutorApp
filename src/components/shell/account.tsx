@@ -26,7 +26,7 @@ export function Account({ compact }: { compact?: boolean }) {
   if (tutor) return <AccountMenu name={tutor.name} email={tutor.email} compact={compact} />;
   return (
     <div className={compact ? "flex size-11 items-center justify-center" : "flex items-center gap-3 p-2"}>
-      <span className="size-9 rounded-full bg-rail-active" />
+      <span className="size-8 rounded-full bg-sunken-2" />
     </div>
   );
 }

@@ -30,7 +30,11 @@ export function Statement({ lines, readOnly }: { lines: StatementLine[]; readOnl
       {lines.map((line) => (
         <li
           key={`${line.type}-${line.id}`}
-          className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
+          className={clsx(
+            "sep flex items-center gap-3 px-4 py-2.5 sm:px-5",
+            // The hairline starts where the title does, past the date column.
+            longDates ? "sm:[--sep-inset-sm:8rem]" : "sm:[--sep-inset-sm:6.75rem]",
+          )}
         >
           {/* The date has its own column from 640px up. On a phone that column goes and the date
               sits under the title, so neither the title nor the amount is squeezed. */}

@@ -1445,7 +1445,7 @@ export function Whiteboard() {
           them lets the pen through to the board. */}
       <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2">
         <div className="pointer-events-auto relative z-10">
-          <div role="toolbar" aria-label="Tools" aria-orientation="horizontal" className="flex gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+          <div role="toolbar" aria-label="Tools" aria-orientation="horizontal" className="flex gap-1 glass rounded-[14px] p-1 shadow-pop [--glass-blur:12px]">
             {TOOLS.map((t) => (
               <ToolButton
                 key={t.tool}
@@ -1518,7 +1518,7 @@ export function Whiteboard() {
 
       {/* The board itself: which board, undo, zoom, and getting it out. */}
         <div className="pointer-events-auto flex flex-wrap items-start justify-end gap-2">
-          <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+          <div className="flex items-center gap-1 glass rounded-[14px] p-1 shadow-pop [--glass-blur:12px]">
             <Menu>
               <MenuTrigger className="flex h-11 max-w-[40vw] cursor-pointer items-center gap-1.5 rounded-control px-3 font-semibold hover:bg-sunken sm:h-9 sm:max-w-56">
                 <span className="truncate">{view.boardName}</span>
@@ -1550,14 +1550,14 @@ export function Whiteboard() {
                 </MenuItem>
               </MenuContent>
             </Menu>
-            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
+            <span aria-hidden="true" className="mx-1 h-5 w-px bg-ink/12" />
             <IconButton label="Undo (Ctrl+Z)" disabled={!view.canUndo} onClick={undo}>
               <Undo2 className="size-5" aria-hidden="true" />
             </IconButton>
             <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!view.canRedo} onClick={redo}>
               <Redo2 className="size-5" aria-hidden="true" />
             </IconButton>
-            <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-line sm:block" />
+            <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-ink/12 sm:block" />
             <div className="hidden items-center sm:flex">
               <IconButton label="Zoom out (-)" onClick={() => zoomBy(0.8)}>
                 <Minus className="size-4" aria-hidden="true" />
@@ -1575,7 +1575,7 @@ export function Whiteboard() {
               </IconButton>
             </div>
           </div>
-          <div className="flex items-center gap-1 rounded-panel border border-line bg-surface p-1 shadow-pop">
+          <div className="flex items-center gap-1 glass rounded-[14px] p-1 shadow-pop [--glass-blur:12px]">
             <IconButton label="Download as a PDF" disabled={total === 0 || exporting} onClick={() => void download()}>
               <Download className="size-5" aria-hidden="true" />
             </IconButton>
@@ -1599,7 +1599,7 @@ export function Whiteboard() {
         <div
           role="toolbar"
           aria-label="Pages"
-          className="pointer-events-auto flex items-center gap-0.5 rounded-panel border border-line bg-surface p-1 shadow-pop sm:gap-1"
+          className="pointer-events-auto flex items-center gap-0.5 glass rounded-[14px] p-1 shadow-pop [--glass-blur:12px] sm:gap-1"
         >
           <IconButton label="Previous page (Page Up)" disabled={view.page === 0} onClick={() => goToPage(view.page - 1)}>
             <ChevronLeft className="size-5" aria-hidden="true" />
@@ -1614,11 +1614,11 @@ export function Whiteboard() {
           <IconButton label="Next page (Page Down)" disabled={view.page === view.pages - 1} onClick={() => goToPage(view.page + 1)}>
             <ChevronRight className="size-5" aria-hidden="true" />
           </IconButton>
-          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
-          <ToolButton label="Portrait page (upright)" active={!view.landscape} onClick={() => setLandscape(false)}>
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-ink/12" />
+          <ToolButton label="Portrait page (upright)" active={!view.landscape} quiet onClick={() => setLandscape(false)}>
             <RectangleVertical className="size-5" aria-hidden="true" />
           </ToolButton>
-          <ToolButton label="Landscape page (sideways)" active={view.landscape} onClick={() => setLandscape(true)}>
+          <ToolButton label="Landscape page (sideways)" active={view.landscape} quiet onClick={() => setLandscape(true)}>
             <RectangleHorizontal className="size-5" aria-hidden="true" />
           </ToolButton>
           <IconButton
@@ -1628,7 +1628,7 @@ export function Whiteboard() {
           >
             <Trash className="size-5" aria-hidden="true" />
           </IconButton>
-          <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-line" />
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-ink/12" />
           <Button size="sm" variant="ghost" icon={<Plus className="size-4" aria-hidden="true" />} onClick={addPage}>
             <span className="max-sm:sr-only">Add page</span>
           </Button>
@@ -1688,11 +1688,14 @@ function ToolButton({
   label,
   active,
   expanded,
+  quiet,
   onClick,
   children,
 }: {
   label: string;
   active: boolean;
+  /** A setting rather than a tool (the page's orientation): chosen in a soft fill, not green. */
+  quiet?: boolean;
   /** For a tool with colours or sizes: whether they are showing. */
   expanded?: boolean;
   onClick: () => void;
@@ -1707,8 +1710,13 @@ function ToolButton({
       aria-expanded={expanded}
       onClick={onClick}
       className={clsx(
-        "inline-flex size-11 cursor-pointer items-center justify-center rounded-control transition-[scale,background-color,color] duration-150 ease-out active:scale-[0.95] sm:size-10",
-        active ? "bg-done-soft text-primary" : "text-ink-2 hover:bg-sunken hover:text-ink",
+        "inline-flex size-11 cursor-pointer items-center justify-center rounded-control transition-[scale] duration-150 ease-out active:scale-[0.95] sm:size-10",
+        // The tool in use is stamped solid green, so it reads at a glance over any drawing.
+        active
+          ? quiet
+            ? "bg-sunken-2 text-ink ring-1 ring-ink/15 ring-inset"
+            : "bg-primary text-on-primary"
+          : "text-ink-2 hover:bg-sunken hover:text-ink",
       )}
     >
       {children}
@@ -1724,7 +1732,7 @@ function Options({ children }: { children: ReactNode }) {
     <div
       role="group"
       aria-label="Colour and size"
-      className="absolute top-full left-0 mt-2 flex max-w-[calc(100vw-1.5rem)] origin-top-left flex-wrap items-center gap-x-3 gap-y-1 rounded-panel border border-line bg-surface p-1.5 shadow-pop transition-[opacity,scale] duration-150 ease-out starting:scale-95 starting:opacity-0"
+      className="absolute top-full left-0 mt-2 flex max-w-[calc(100vw-1.5rem)] origin-top-left flex-wrap items-center gap-x-3 gap-y-1 glass rounded-[14px] p-1.5 shadow-pop [--glass-blur:12px] transition-[opacity,scale] duration-150 ease-out starting:opacity-0 motion-safe:starting:scale-95"
     >
       {children}
     </div>
@@ -1818,8 +1826,8 @@ function Sizes({
           title={size.name}
           onClick={() => onChange(size.value)}
           className={clsx(
-            "flex size-9 cursor-pointer items-center justify-center rounded-control",
-            value === size.value ? "bg-done-soft text-primary" : "text-ink-2 hover:bg-sunken",
+            "flex size-9 cursor-pointer items-center justify-center rounded-control transition-[scale] duration-150 ease-out active:scale-[0.95]",
+            value === size.value ? "bg-sunken-2 text-ink ring-1 ring-ink/15 ring-inset" : "text-ink-2 hover:bg-sunken",
           )}
         >
           {dots ? (

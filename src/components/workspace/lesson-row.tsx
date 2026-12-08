@@ -82,7 +82,7 @@ export function LessonRow({
   return (
     <li
       className={clsx(
-        "flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:gap-4 sm:px-5",
+        "sep flex items-center gap-3 px-4 py-2.5 [--sep-inset:4.75rem] sm:gap-4 sm:px-5 sm:[--sep-inset-sm:5.25rem]",
         tone === "void" && "text-ink-3",
       )}
     >

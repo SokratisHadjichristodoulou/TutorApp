@@ -15,10 +15,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
       </a>
 
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-58 flex-col bg-rail text-rail-ink lg:flex">
-        <Link
-          href="/today"
-          className="mx-3 mt-5 mb-7 flex h-10 items-center rounded-control px-3 focus-visible:outline-rail-ink"
-        >
+        <Link href="/today" className="mx-3 mt-5 mb-6 flex h-10 items-center rounded-control px-2.5">
           <Wordmark className="text-lead" />
         </Link>
         <Suspense>
@@ -29,10 +26,11 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         </div>
       </aside>
 
-      <header className="sticky top-0 z-30 bg-rail pt-[env(safe-area-inset-top)] text-rail-ink lg:hidden">
+      {/* Frosted: the page scrolls under the bar, so it needs no border of its own. */}
+      <header className="glass sticky top-0 z-30 pt-[env(safe-area-inset-top)] text-ink shadow-[0_0.5px_0_oklch(0.23_0.025_165/0.08)] lg:hidden">
         {/* Held sideways, a phone's notch sits at one side: keep the bar's contents clear of it. */}
         <div className="flex h-14 items-center justify-between pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]">
-          <Link href="/today" className="rounded-control focus-visible:outline-rail-ink">
+          <Link href="/today" className="rounded-control">
             <Wordmark className="text-lead" />
           </Link>
           <Account compact />
@@ -41,7 +39,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
 
       <main
         id="main"
-        className="mx-auto w-full max-w-[72rem] pt-6 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(7rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] lg:px-10 lg:pt-10 lg:pb-16"
+        className="mx-auto w-full max-w-[72rem] pt-6 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(7rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] lg:px-14 lg:pt-12 lg:pb-16"
       >
         {children}
       </main>

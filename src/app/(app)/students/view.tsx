@@ -47,7 +47,7 @@ function StudentRow({
   currency: string;
 }) {
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="sep [--sep-inset:4.25rem] sm:[--sep-inset-sm:4.75rem]">
       <Link
         href={studentHref(student.id)}
         className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:gap-4 sm:px-5"
@@ -74,7 +74,7 @@ function StudentRow({
 
 function GroupRow({ group, names, next }: { group: GroupWithMembers; names: string[]; next?: string }) {
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="sep [--sep-inset:4.25rem] sm:[--sep-inset-sm:4.75rem]">
       <Link
         href={groupHref(group.id)}
         className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:gap-4 sm:px-5"
@@ -159,14 +159,14 @@ async function loadStudents(query: URLSearchParams) {
       />
 
       {active.length === 0 ? (
-        <div className="rounded-panel border border-line bg-surface">
+        <div className="card">
           <EmptyState title="Add the first student you teach">
             You'll get a page for them with their lessons, files and payments, a private link for
             the student and one for the parent.
           </EmptyState>
         </div>
       ) : (
-        <ul className="rounded-panel border border-line bg-surface">
+        <ul className="card overflow-clip py-1">
           {active.map((student) => (
             <StudentRow
               key={student.id}
@@ -181,14 +181,14 @@ async function loadStudents(query: URLSearchParams) {
 
       {active.length > 0 ? (
         <section aria-labelledby="groups-heading" className="mt-8">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 id="groups-heading" className="text-title font-bold">
+          <div className="mb-2.5 flex min-h-9 items-center justify-between gap-3">
+            <h2 id="groups-heading" className="text-lead font-[650]">
               Groups
             </h2>
             {groups.length > 0 ? <NewGroupButton defaults={groupDefaults} size="sm" /> : null}
           </div>
           {groups.length > 0 ? (
-            <ul className="rounded-panel border border-line bg-surface">
+            <ul className="card overflow-clip py-1">
               {groups.map((group) => (
                 <GroupRow
                   key={group.id}
@@ -199,7 +199,7 @@ async function loadStudents(query: URLSearchParams) {
               ))}
             </ul>
           ) : (
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-panel border border-dashed border-line-strong px-4 py-4 sm:px-5">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-panel bg-sunken/60 px-4 py-4 sm:px-5">
               <p className="min-w-0 flex-1 basis-64 text-ink-2">
                 Teach several students the same course? Put them in a group: you schedule each lesson
                 once, the meeting link reaches every student's page, and each one pays the same.
@@ -216,7 +216,7 @@ async function loadStudents(query: URLSearchParams) {
             <ChevronRight className="size-4 transition-[rotate] duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
             Archived ({archived.length})
           </summary>
-          <ul className="mt-2 rounded-panel border border-line bg-surface">
+          <ul className="mt-2 card">
             {archived.map((student) => (
               <StudentRow
                 key={student.id}

@@ -13,7 +13,7 @@ export default function AuthLayout({ children }: LayoutProps<"/auth">) {
       <aside className="hidden flex-col justify-between bg-rail p-12 text-rail-ink lg:flex">
         <Wordmark className="text-title" />
         <div>
-          <p className="max-w-[18ch] text-display font-bold tracking-[-0.015em]">
+          <p className="max-w-[18ch] text-display font-bold">
             Log the lesson once. The parent already knows.
           </p>
           <p className="mt-4 max-w-[44ch] text-lead text-rail-ink-2">
@@ -25,7 +25,7 @@ export default function AuthLayout({ children }: LayoutProps<"/auth">) {
               {sample.map((row) => (
                 <li
                   key={row.parts.day}
-                  className="flex items-center gap-3 border-b border-line p-3 last:border-b-0"
+                  className="sep flex items-center gap-3 p-3"
                 >
                   <DateStamp parts={row.parts} tone={row.tone} />
                   <span className="min-w-0 flex-1 truncate">{row.line}</span>

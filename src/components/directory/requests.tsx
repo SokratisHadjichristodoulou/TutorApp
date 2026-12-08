@@ -58,7 +58,7 @@ function studentStart(request: RequestItem): StudentStart {
 function RequestRow({ request, landed, onOpen }: { request: RequestItem; landed: boolean; onOpen: () => void }) {
   const struck = request.status === "declined" || request.status === "spam";
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li className="sep [--sep-inset:4.75rem] sm:[--sep-inset-sm:5.25rem]">
       <button
         type="button"
         onClick={onOpen}
@@ -156,16 +156,16 @@ export function RequestsBoard({
   return (
     <div className="flex max-w-3xl flex-col gap-8">
       {fresh.length > 0 ? (
-        <ul aria-label="New requests" className="rounded-panel border border-line bg-surface">
+        <ul aria-label="New requests" className="card overflow-clip py-1">
           {rows(fresh)}
         </ul>
       ) : null}
       {answered.length > 0 ? (
         <section aria-labelledby="answered-heading">
-          <h2 id="answered-heading" className="mb-2 text-title font-bold">
+          <h2 id="answered-heading" className="mb-2.5 text-lead font-[650]">
             Answered
           </h2>
-          <ul className="rounded-panel border border-line bg-surface">{rows(answered)}</ul>
+          <ul className="card overflow-clip py-1">{rows(answered)}</ul>
           <p className="mt-2 text-meta text-ink-3">
             Declined requests are deleted after 90 days and spam after 180. You can delete any of them sooner.
           </p>
@@ -183,14 +183,14 @@ export function RequestsBoard({
       >
         {request ? (
           <>
-            <dl className="rounded-control border border-line">
+            <dl className="rounded-[12px] bg-ground">
               {(
                 [
                   ["Course", request.courseTitle ?? "Not chosen"],
                   ["Lessons", forWords(request)],
                 ] as const
               ).map(([label, value]) => (
-                <div key={label} className="flex gap-4 border-b border-line px-3 py-2.5">
+                <div key={label} className="sep flex gap-4 px-3 py-2.5 [--sep-inset:0.75rem]">
                   <dt className="w-20 shrink-0 font-semibold text-ink-2">{label}</dt>
                   <dd dir="auto" className="min-w-0 flex-1 text-left">
                     {value}

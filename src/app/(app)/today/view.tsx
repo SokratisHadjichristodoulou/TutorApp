@@ -120,9 +120,9 @@ async function loadToday() {
           </Link>
         </Panel>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-8">
           {/* On a phone the four panels are one list, ordered by what needs doing first. */}
-          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-5">
+          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-8">
             <Panel title="Next lesson" className="order-1 min-w-0 lg:order-none">
               {next && nextLite ? (
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
@@ -130,7 +130,7 @@ async function loadToday() {
                     <DateStamp parts={stampParts(next.startsAt, tz)} tone="upcoming" />
                     <div className="min-w-0">
                       {/* The one lesson this panel is about: its name gets two lines before it is cut. */}
-                      <p className="flex items-baseline gap-2 text-title font-bold">
+                      <p className="flex items-baseline gap-2 text-title font-semibold">
                         {next.session ? (
                           <GroupMark hue={next.studentHue} className="self-center" />
                         ) : (
@@ -146,7 +146,7 @@ async function loadToday() {
                           {next.studentName}
                         </Link>
                       </p>
-                      <p className="mt-0.5 text-ink-2 tabular-nums">
+                      <p className="mt-0.5 text-ink tabular-nums">
                         {fmtDayRelative(dayKey(next.startsAt, tz), today)},{" "}
                         {fmtTimeRange(next.startsAt, next.minutes, tz)}
                         {next.session ? ` · ${next.session.members.length} students` : null}
@@ -167,7 +167,7 @@ async function loadToday() {
                         href={nextLite.meetingUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className={buttonClass({ variant: joinNow ? "join" : "secondary", size: "lg" })}
+                        className={buttonClass({ variant: joinNow ? "join" : "secondary" })}
                       >
                         <Video className="size-5" aria-hidden="true" />
                         Join lesson
@@ -216,7 +216,7 @@ async function loadToday() {
             </Panel>
           </div>
 
-          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-5">
+          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-8">
             <Panel
               title="To log"
               className="order-2 min-w-0 lg:order-none"
@@ -230,7 +230,7 @@ async function loadToday() {
                     return (
                       <li
                         key={lesson.id}
-                        className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
+                        className="sep flex items-center gap-3 px-4 py-2.5 [--sep-inset:4.75rem] sm:px-5 sm:[--sep-inset-sm:5rem]"
                       >
                         <ToLogStamp lessonId={lesson.id} parts={stampParts(lesson.startsAt, tz)} />
                         <div className="min-w-0 flex-1">
@@ -275,10 +275,10 @@ async function loadToday() {
               >
                 <ul>
                   {requests.slice(0, 3).map((request) => (
-                    <li key={request.id} className="border-b border-line">
+                    <li key={request.id} className="sep [--sep-inset:4.75rem] sm:[--sep-inset-sm:5rem]">
                       <Link
                         href="/requests"
-                        className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:px-5"
+                        className="flex items-center gap-3 px-4 py-2.5 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:px-5"
                       >
                         <DateStamp parts={stampParts(request.createdAt, tz)} tone="upcoming" />
                         <span className="min-w-0 flex-1">
@@ -309,7 +309,7 @@ async function loadToday() {
               flush
               action={
                 owedTotal > 0 ? (
-                  <span className="text-lead font-bold text-due tabular-nums">
+                  <span className="text-lead font-[650] text-due tabular-nums">
                     {formatMoney(owedTotal, tutor.currency)}
                   </span>
                 ) : null
@@ -323,7 +323,7 @@ async function loadToday() {
                     return (
                       <li
                         key={group.key}
-                        className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
+                        className="sep flex items-center gap-3 px-4 py-3 [--sep-inset:3.75rem] sm:px-5 sm:[--sep-inset-sm:4rem]"
                       >
                         <span className="flex shrink-0 -space-x-2">
                           {group.rows.slice(0, 2).map(({ student }) => (

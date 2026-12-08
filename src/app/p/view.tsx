@@ -76,29 +76,30 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
 
   return (
     <>
-      <header className="bg-rail pt-[env(safe-area-inset-top)] text-rail-ink">
-        <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
-          <p className="flex items-center gap-2 text-rail-ink-2">
-            <LogoMark className="size-5" />
+      <header className="pt-[env(safe-area-inset-top)] text-ink">
+        <div className="mx-auto max-w-2xl px-4 pt-2 sm:px-6 sm:pt-4">
+          {/* Whose page this is, as the page's top bar: the same place the wordmark has on /find. */}
+          <p className="flex min-h-14 items-center gap-2 font-semibold text-ink-2">
+            <LogoMark className="size-5 shrink-0 text-primary" />
             Lessons with {tutor.name}
           </p>
-          <h1 dir="auto" className="mt-3 text-left text-display font-bold tracking-[-0.015em]">
+          <h1 dir="auto" className="mt-6 text-left text-display font-bold sm:mt-8">
             {several ? namesShort : names[0]}
           </h1>
-          <p className="mt-0.5 text-rail-ink-2">Payments and lesson record</p>
+          <p className="mt-0.5 text-ink-2">Payments and lesson record</p>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
         {/* The first thing a parent comes for: is anything due, and how do I pay it. */}
-        <section className="rounded-panel border border-line bg-surface">
+        <section className="card">
           <div className="p-4 sm:p-5">
-            <h2 className="text-meta font-semibold text-ink-2">
+            <h2 className="font-semibold text-ink-2">
               {due > 0 ? "To pay" : "Balance"}
             </h2>
             {due > 0 ? (
               <>
-                <p className="mt-1 text-display font-bold tracking-[-0.015em] text-due tabular-nums">
+                <p className="mt-1 text-[2.75rem] leading-[3rem] font-bold tracking-[-0.035em] text-due tabular-nums">
                   {money(due)}
                 </p>
                 <p className="text-ink-2">
@@ -109,7 +110,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
               </>
             ) : credit > 0 ? (
               <>
-                <p className="mt-1 text-display font-bold tracking-[-0.015em] text-upcoming tabular-nums">
+                <p className="mt-1 text-[2.75rem] leading-[3rem] font-bold tracking-[-0.035em] text-upcoming tabular-nums">
                   {money(credit)}
                 </p>
                 <p className="text-ink-2">Paid in advance. It will be used for the next lessons.</p>
@@ -128,7 +129,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
             )}
 
             {due > 0 && tutor.paymentNote ? (
-              <div className="mt-4 rounded-control bg-ground px-3 py-2.5">
+              <div className="mt-5 rounded-[12px] bg-sunken/70 px-4 py-3">
                 <p className="text-meta font-semibold text-ink-2">How to pay</p>
                 <p dir="auto" className="mt-0.5 text-left whitespace-pre-wrap">
                   {tutor.paymentNote}
@@ -159,11 +160,11 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
           </div>
 
           {several ? (
-            <ul className="border-t border-line">
+            <ul className="sep-top">
               {children.map(({ student, ledger }) => (
                 <li
                   key={student.id}
-                  className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0 sm:px-5"
+                  className="sep flex items-center gap-3 px-4 py-2.5 sm:px-5"
                 >
                   <StudentDot hue={student.hue} />
                   <a href={`#child-${student.id}`} dir="auto" className="min-w-0 flex-1 truncate text-left font-semibold underline">
@@ -190,13 +191,13 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
             <section
               key={student.id}
               id={`child-${student.id}`}
-              className="scroll-mt-4 rounded-panel border border-line bg-surface"
+              className="scroll-mt-4 card"
             >
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+              <div className="sep flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-4 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <StudentAvatar name={student.name} hue={student.hue} />
                   <div className="min-w-0">
-                    <h2 dir="auto" className="truncate text-left text-lead font-bold">
+                    <h2 dir="auto" className="truncate text-left text-lead font-[650]">
                       {student.name}
                     </h2>
                     {student.subject || (student.billing === "month" && student.monthlyCents) ? (
@@ -214,13 +215,9 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                   </div>
                 </div>
                 {balance > 0 ? (
-                  <Stamped tone="due" className="text-[0.9375rem]">
-                    Due {money(balance)}
-                  </Stamped>
+                  <span className="font-semibold text-due tabular-nums">Due {money(balance)}</span>
                 ) : balance < 0 ? (
-                  <Stamped tone="upcoming" className="text-[0.9375rem]">
-                    Credit {money(-balance)}
-                  </Stamped>
+                  <span className="font-semibold text-upcoming tabular-nums">Credit {money(-balance)}</span>
                 ) : ledger.chargedCents > 0 ? (
                   <Stamped tone="done" className="text-[0.9375rem]">
                     Paid
@@ -229,7 +226,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
               </div>
 
               {ledger.lines.length > 0 ? (
-                <details className="group border-b border-line">
+                <details className="group sep">
                   <summary className={summaryRow}>
                     <span>
                       Payments and charges
@@ -245,7 +242,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                       aria-hidden="true"
                     />
                   </summary>
-                  <div className="border-t border-line">
+                  <div className="sep-top">
                     <Statement
                       readOnly
                       lines={statementLines(ledger, { timezone: tz, currency: tutor.currency, today })}
@@ -254,7 +251,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                 </details>
               ) : null}
 
-              <div className="border-b border-line px-4 py-3.5 sm:px-5">
+              <div className="sep px-4 py-3.5 sm:px-5">
                 <h3 className="text-meta font-semibold text-ink-2">Coming up</h3>
                 {upcoming.length > 0 ? (
                   <ul className="mt-1.5 flex flex-col gap-1">
@@ -286,7 +283,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
               </div>
 
               {last ? (
-                <div className="border-b border-line px-4 py-3.5 sm:px-5">
+                <div className="sep px-4 py-3.5 sm:px-5">
                   <h3 className="text-meta font-semibold text-ink-2">
                     Last lesson · {fmtDayShort(dayKey(last.startsAt, tz), today)}
                   </h3>
@@ -303,7 +300,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
               ) : null}
 
               {record.length > 0 ? (
-                <details className="group border-b border-line">
+                <details className="group sep">
                   <summary className={summaryRow}>
                     <span>
                       All lessons so far <span className="font-normal tabular-nums">· {record.length}</span>
@@ -313,14 +310,14 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                       aria-hidden="true"
                     />
                   </summary>
-                  <ul className="border-t border-line">
+                  <ul className="sep-top">
                     {record.slice(0, 60).map((lesson) => {
                       const tone = lessonTone(lesson.status, true);
                       const paid = ledger.lessonState.get(lesson.id);
                       return (
                         <li
                           key={lesson.id}
-                          className="flex gap-3 border-b border-line px-4 py-3.5 last:border-b-0 sm:gap-4 sm:px-5"
+                          className="sep flex gap-3 px-4 py-3.5 [--sep-inset:4.75rem] sm:[--sep-inset-sm:5.25rem] sm:gap-4 sm:px-5"
                         >
                           <DateStamp parts={stampParts(lesson.startsAt, tz)} tone={tone} />
                           <div className="min-w-0 flex-1">
@@ -363,7 +360,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                   </ul>
                 </details>
               ) : (
-                <p className="border-b border-line px-4 py-3.5 text-ink-2 sm:px-5">
+                <p className="sep px-4 py-3.5 text-ink-2 sm:px-5">
                   After each lesson, {tutorFirst} writes what was covered and any homework here.
                 </p>
               )}
@@ -382,9 +379,9 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
           );
         })}
 
-        <section className="rounded-panel border border-line bg-surface">
-          <div className="border-b border-line px-4 py-3.5 sm:px-5">
-            <h2 className="text-lead font-bold">Questions?</h2>
+        <section className="card">
+          <div className="sep px-4 py-3.5 sm:px-5">
+            <h2 className="text-lead font-[650]">Questions?</h2>
             <p className="text-ink-2">
               {tutor.phone
                 ? `Pick one and it opens a message to ${tutorFirst} in WhatsApp, ready to finish.`
@@ -393,7 +390,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
           </div>
           <ul>
             {questions.map(([label, text]) => (
-              <li key={label} className="border-b border-line">
+              <li key={label} className="sep">
                 <a
                   href={write(label, text)}
                   target="_blank"
@@ -448,10 +445,10 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
 function Loading() {
   return (
     <div role="status" aria-label="Loading">
-      <div className="bg-rail">
+      <div>
         <div className="mx-auto max-w-2xl px-4 pt-6 pb-7 sm:px-6">
-          <div className="h-5 w-44 rounded-[6px] bg-rail-hover" />
-          <div className="mt-4 h-8 w-56 rounded-[6px] bg-rail-hover" />
+          <div className="h-5 w-44 rounded-[6px] bg-sunken" />
+          <div className="mt-4 h-8 w-56 rounded-[6px] bg-sunken" />
         </div>
       </div>
       <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">

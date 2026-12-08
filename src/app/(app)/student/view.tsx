@@ -137,13 +137,13 @@ async function loadStudent(query: URLSearchParams) {
         Students
       </Link>
 
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+      <header className="mb-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
         {/* This is the one place a student's name is always shown in full, so it wraps and is
             never cut. The avatar sits at the top so it does not drift beside a three-line name. */}
         <div className="flex min-w-0 items-start gap-4">
           <StudentAvatar name={student.name} hue={student.hue} size="lg" />
           <div className="min-w-0">
-            <h1 dir="auto" className="text-left text-display font-bold tracking-[-0.015em]">
+            <h1 dir="auto" className="text-left text-display font-bold">
               {student.name}
             </h1>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
@@ -160,9 +160,9 @@ async function loadStudent(query: URLSearchParams) {
               ))}
               {student.archivedAt ? <Stamped tone="quiet">Archived</Stamped> : null}
               {balance > 0 ? (
-                <Stamped tone="due">Due {formatMoney(balance, tutor.currency)}</Stamped>
+                <span className="font-semibold text-due tabular-nums">Due {formatMoney(balance, tutor.currency)}</span>
               ) : balance < 0 ? (
-                <Stamped tone="upcoming">Credit {formatMoney(-balance, tutor.currency)}</Stamped>
+                <span className="font-semibold text-upcoming tabular-nums">Credit {formatMoney(-balance, tutor.currency)}</span>
               ) : ledger.chargedCents > 0 ? (
                 <PaidUpStamp studentId={student.id} />
               ) : null}
@@ -184,17 +184,17 @@ async function loadStudent(query: URLSearchParams) {
           the money. Neither needs an account. */}
       <section
         aria-label="Pages to share"
-        className="mb-7 rounded-panel border border-line bg-surface"
+        className="card mb-8 py-1"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-4 sm:px-5">
+        <div className="sep flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3.5 sm:px-5">
           <div className="min-w-0 max-w-[58ch]">
-            <h2 className="font-bold">Student page</h2>
+            <h2 className="font-semibold">Student page</h2>
             <p className="text-ink-2">
               For <span dir="auto">{studentFirst}</span>: the materials you share, the homework, and
               a button to send work back. No money is shown.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5 max-sm:[&>*]:px-3">
             <InviteStudentButton studentId={student.id} variant="secondary" />
             <CopyButton text={lite.studentUrl} done="Link copied">
               Copy link
@@ -206,9 +206,9 @@ async function loadStudent(query: URLSearchParams) {
           </div>
         </div>
         {lite.parentUrl ? (
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3.5 sm:px-5">
             <div className="min-w-0 max-w-[58ch]">
-              <h2 className="font-bold">Parent page</h2>
+              <h2 className="font-semibold">Parent page</h2>
               <p className="text-ink-2">
                 For {parentFirst ? <span dir="auto">{parentFirst}</span> : "the parent"}: what is
                 due, what was paid, and the lesson record
@@ -221,7 +221,7 @@ async function loadStudent(query: URLSearchParams) {
                 )}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5 max-sm:[&>*]:px-3">
               <InviteParentButton studentId={student.id} variant="secondary" />
               <CopyButton text={lite.parentUrl} done="Link copied">
                 Copy link
@@ -314,7 +314,7 @@ async function loadStudent(query: URLSearchParams) {
                 </div>
               }
             >
-              <p className="border-b border-line bg-ground px-4 py-2.5 text-ink-2 sm:px-5">
+              <p className="sep px-4 pt-2 pb-3 text-ink-2 sm:px-5">
                 {monthly ? (
                   <>
                     <span className="font-semibold text-ink">Monthly fee {formatMoney(student.monthlyCents!, tutor.currency)}</span>
@@ -340,7 +340,7 @@ async function loadStudent(query: URLSearchParams) {
                     : "Once you log a lesson, its price shows up here. Payments clear the oldest lessons first."}
                 </EmptyState>
               )}
-              <div className="border-t border-line px-4 py-3 sm:px-5">
+              <div className="relative px-2 pt-1 before:absolute before:top-0 before:right-0 before:left-4 before:h-px before:bg-line sm:px-3 sm:before:left-5">
                 <RecordPaymentButton
                   variant="ghost"
                   size="sm"
