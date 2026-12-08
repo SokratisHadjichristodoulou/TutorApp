@@ -19,6 +19,7 @@ import {
 import {
   aboutPivot,
   densify,
+  duplicate,
   erase,
   PAGE,
   hits,
@@ -655,6 +656,16 @@ test("whiteboard: a small board is one picture, a big one is cut into pages with
   const grid = pageRects([dot(0, 0), dot(2000, 0), dot(0, 1400), dot(2000, 1400)]);
   assert.equal(grid.length, 4);
   assert.ok(grid[0].minY === grid[1].minY && grid[1].minX > grid[0].minX && grid[2].minY > grid[0].minY);
+});
+
+test("whiteboard: a highlighter mark stays a highlight when it is rubbed out in part or copied", () => {
+  const mark = { ...makeStroke([0, 0, 50, 0, 100, 0, 150, 0, 200, 0], "#ffe94d", 20), kind: "stroke" as const, highlight: true };
+  const cut = erase([mark], { x: 100, y: 0 }, 15);
+  assert.equal(cut.length, 2, "cut in two");
+  for (const piece of cut) assert.equal(piece.kind === "stroke" && piece.highlight, true);
+  const [copy] = duplicate([mark], 10, 10);
+  assert.equal(copy.kind === "stroke" && copy.highlight, true);
+  assert.equal(itemAt([mark], { x: 120, y: 8 }, 0)?.id, mark.id, "hit across its full width");
 });
 
 test("whiteboard: a board from before pages keeps everything, each item on the page that holds it", () => {

@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Eraser,
+  Highlighter,
   ImagePlus,
   Minus,
   MousePointer2,
@@ -59,7 +60,7 @@ import {
 import { drawScene, exportPdf, measureText, preparePicture, type Pictures } from "./render";
 import { deleteBoard, listBoards, loadImage, saveBoard, saveImage, type Board as BoardDoc, type Camera } from "./store";
 
-type Tool = "select" | "pen" | "line" | "text" | "eraser";
+type Tool = "select" | "pen" | "highlighter" | "line" | "text" | "eraser";
 
 const INKS = [
   { name: "Black", value: "#1d2925" },
@@ -68,6 +69,19 @@ const INKS = [
   { name: "Green", value: "#1e8a4d" },
   { name: "Orange", value: "#e07812" },
   { name: "Purple", value: "#7b3fc5" },
+];
+/** Highlighter colours: light, so writing under them stays readable. */
+const HIGHLIGHTS = [
+  { name: "Yellow", value: "#ffe94d" },
+  { name: "Green", value: "#a8ee8c" },
+  { name: "Pink", value: "#ffaad6" },
+  { name: "Blue", value: "#a3d9ff" },
+  { name: "Orange", value: "#ffc47e" },
+];
+const HIGHLIGHT_SIZES = [
+  { name: "Thin", value: 12 },
+  { name: "Medium", value: 20 },
+  { name: "Wide", value: 32 },
 ];
 const PEN_SIZES = [
   { name: "Fine", value: 2 },
@@ -87,12 +101,18 @@ const ERASER_SIZES = [
 const TOOLS: { tool: Tool; label: string; key: string; icon: ReactNode }[] = [
   { tool: "select", label: "Select", key: "V", icon: <MousePointer2 className="size-5" aria-hidden="true" /> },
   { tool: "pen", label: "Pen", key: "P", icon: <Pencil className="size-5" aria-hidden="true" /> },
+  {
+    tool: "highlighter",
+    label: "Highlighter, hold Shift for a straight line",
+    key: "H",
+    icon: <Highlighter className="size-5" aria-hidden="true" />,
+  },
   { tool: "line", label: "Straight line", key: "L", icon: <Minus className="size-5 -rotate-45" aria-hidden="true" /> },
   { tool: "text", label: "Text", key: "T", icon: <Type className="size-5" aria-hidden="true" /> },
   { tool: "eraser", label: "Eraser", key: "E", icon: <Eraser className="size-5" aria-hidden="true" /> },
 ];
 /** The tools with colours or sizes to choose. */
-const HAS_OPTIONS = new Set<Tool>(["pen", "line", "text", "eraser"]);
+const HAS_OPTIONS = new Set<Tool>(["pen", "highlighter", "line", "text", "eraser"]);
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
@@ -102,7 +122,7 @@ const SELECTION = "oklch(0.44 0.14 262)";
 const CLIP_MARK = "tutorapp-whiteboard-items";
 
 type Gesture =
-  | { type: "draw"; id: number; points: number[] }
+  | { type: "draw"; id: number; points: number[]; highlight: boolean }
   | { type: "line"; id: number; from: Point; to: Point }
   | { type: "erase"; id: number; last: Point; before: Item[] }
   | { type: "move"; id: number; start: Point; before: Item[]; ids: Set<string>; moved: boolean }
@@ -127,6 +147,8 @@ type View = {
   landscape: boolean;
   selected: number;
   inkSelected: boolean;
+  /** Everything selected that can be recoloured is a highlighter mark. */
+  highlightSelected: boolean;
   canUndo: boolean;
   canRedo: boolean;
   camera: Camera;
@@ -208,6 +230,8 @@ export function Whiteboard() {
 
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState(INKS[0].value);
+  const [highlightColor, setHighlightColor] = useState(HIGHLIGHTS[0].value);
+  const [highlightSize, setHighlightSize] = useState(HIGHLIGHT_SIZES[1].value);
   // The colours and sizes open when a tool is pressed, and close once its writing starts.
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [penSize, setPenSize] = useState(PEN_SIZES[1].value);
@@ -220,11 +244,11 @@ export function Whiteboard() {
   const [font, setFont] = useState("sans-serif");
   const toolRef = useRef(tool);
   const editingRef = useRef(editing);
-  const settingsRef = useRef({ color, penSize, textSize, eraserSize });
+  const settingsRef = useRef({ color, penSize, textSize, eraserSize, highlightColor, highlightSize });
   useLayoutEffect(() => {
     toolRef.current = tool;
     editingRef.current = editing;
-    settingsRef.current = { color, penSize, textSize, eraserSize };
+    settingsRef.current = { color, penSize, textSize, eraserSize, highlightColor, highlightSize };
   });
 
   const snapshot = useCallback((): View => {
@@ -241,6 +265,8 @@ export function Whiteboard() {
       landscape: pages[index]?.landscape ?? true,
       selected: ids.size,
       inkSelected: toolRef.current === "select" && itemsRef.current.some((i) => ids.has(i.id) && i.kind !== "image"),
+      highlightSelected: itemsRef.current.some((i) => ids.has(i.id) && i.kind !== "image") &&
+        itemsRef.current.every((i) => !ids.has(i.id) || i.kind === "image" || (i.kind === "stroke" && i.highlight === true)),
       canUndo: pastRef.current.length > 0,
       canRedo: futureRef.current.length > 0,
       camera: cameraRef.current,
@@ -256,6 +282,7 @@ export function Whiteboard() {
     landscape: true,
     selected: 0,
     inkSelected: false,
+    highlightSelected: false,
     canUndo: false,
     canRedo: false,
     camera: { x: 0, y: 0, z: 1 },
@@ -319,14 +346,24 @@ export function Whiteboard() {
     ctx.setTransform(dpr * camera.z, 0, 0, dpr * camera.z, -camera.x * camera.z * dpr, -camera.y * camera.z * dpr);
     if (gesture?.type === "draw" || gesture?.type === "line") {
       const pts = gesture.type === "draw" ? gesture.points : [gesture.from.x, gesture.from.y, gesture.to.x, gesture.to.y];
-      ctx.strokeStyle = s.color;
-      ctx.fillStyle = s.color;
-      ctx.lineWidth = s.penSize / camera.z;
+      const highlight = gesture.type === "draw" && gesture.highlight;
+      const ink = highlight ? s.highlightColor : s.color;
+      const width = (highlight ? s.highlightSize : s.penSize) / camera.z;
+      const sheet = pageSize(pagesRef.current[pageRef.current]?.landscape ?? true);
+      ctx.save();
+      // Like the finished ink: only on the sheet, and a highlighter tints what is under it.
+      ctx.beginPath();
+      ctx.rect(0, 0, sheet.w, sheet.h);
+      ctx.clip();
+      if (highlight) ctx.globalCompositeOperation = "multiply";
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = ink;
+      ctx.lineWidth = width;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.beginPath();
       if (pts.length === 2) {
-        ctx.arc(pts[0], pts[1], s.penSize / camera.z / 2, 0, Math.PI * 2);
+        ctx.arc(pts[0], pts[1], width / 2, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.moveTo(pts[0], pts[1]);
@@ -336,6 +373,7 @@ export function Whiteboard() {
         ctx.lineTo(pts[pts.length - 2], pts[pts.length - 1]);
         ctx.stroke();
       }
+      ctx.restore();
     }
 
     // The selection, the box being dragged and the eraser, in screen pixels.
@@ -774,11 +812,17 @@ export function Whiteboard() {
     select([]);
   }, [commit, select]);
 
+  /** Recolours the selection: a pen colour goes to ink and text, a highlighter colour to highlights. */
   const recolorSelection = useCallback(
-    (value: string) => {
+    (value: string, highlight: boolean) => {
       const ids = new Set(selectedRef.current);
       if (ids.size === 0) return;
-      commit(itemsRef.current.map((i) => (ids.has(i.id) && i.kind !== "image" ? { ...i, color: value } : i)));
+      const isHighlight = (i: Item) => i.kind === "stroke" && i.highlight === true;
+      commit(
+        itemsRef.current.map((i) =>
+          ids.has(i.id) && i.kind !== "image" && isHighlight(i) === highlight ? { ...i, color: value } : i,
+        ),
+      );
     },
     [commit],
   );
@@ -1009,6 +1053,7 @@ export function Whiteboard() {
       const t = toolRef.current;
       if (spaceRef.current) return "grab";
       if (t === "pen" || t === "line") return penCursor(settingsRef.current.color);
+      if (t === "highlighter") return highlighterCursor(settingsRef.current.highlightColor);
       if (t === "eraser") return "none";
       if (t === "text") return "text";
       const h = handles();
@@ -1078,13 +1123,13 @@ export function Whiteboard() {
     // Writing starts on the sheet: off it, nothing would show or go into the PDF.
     const sheet = pageSize(pagesRef.current[pageRef.current]?.landscape ?? true);
     const onSheet = world.x >= 0 && world.y >= 0 && world.x <= sheet.w && world.y <= sheet.h;
-    if ((t === "pen" || t === "line" || t === "text") && !onSheet) {
+    if ((t === "pen" || t === "highlighter" || t === "line" || t === "text") && !onSheet) {
       gestureRef.current = null;
       return;
     }
 
-    if (t === "pen") {
-      gestureRef.current = { type: "draw", id, points: [world.x, world.y] };
+    if (t === "pen" || t === "highlighter") {
+      gestureRef.current = { type: "draw", id, points: [world.x, world.y], highlight: t === "highlighter" };
     } else if (t === "line") {
       gestureRef.current = { type: "line", id, from: world, to: world };
     } else if (t === "eraser") {
@@ -1177,6 +1222,10 @@ export function Whiteboard() {
       cameraRef.current = { ...c, x: c.x - (screen.x - g.last.x) / c.z, y: c.y - (screen.y - g.last.y) / c.z };
       g.last = screen;
       scheduleSave();
+    } else if (g.type === "draw" && g.highlight && e.shiftKey) {
+      // Shift held: a straight highlight from where it started, level along a line of text.
+      const end = snapLine({ x: g.points[0], y: g.points[1] }, world);
+      g.points = [g.points[0], g.points[1], end.x, end.y];
     } else if (g.type === "draw") {
       // Every sample the device reported since the last frame, not just the last one: smooth curves.
       const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
@@ -1237,6 +1286,9 @@ export function Whiteboard() {
 
     if (cancelled && "before" in g) {
       itemsRef.current = g.before;
+    } else if (g.type === "draw" && !cancelled && g.highlight) {
+      const mark = makeStroke(g.points, settings.highlightColor, settings.highlightSize / z);
+      commit([...itemsRef.current, { ...mark, kind: "stroke", highlight: true }]);
     } else if (g.type === "draw" && !cancelled) {
       commit([...itemsRef.current, makeStroke(g.points, settings.color, settings.penSize / z)]);
     } else if (g.type === "line" && !cancelled) {
@@ -1266,7 +1318,7 @@ export function Whiteboard() {
   const [deleting, setDeleting] = useState(false);
   const [sending, setSending] = useState(false);
 
-  const { camera, count, total, selected, inkSelected } = view;
+  const { camera, count, total, selected, inkSelected, highlightSelected } = view;
 
   const [deletingPage, setDeletingPage] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -1418,16 +1470,28 @@ export function Whiteboard() {
           </div>
 
           <Options>
-            {(optionsOpen && (tool === "pen" || tool === "line" || tool === "text")) || inkSelected ? (
+            {(optionsOpen && tool === "highlighter") || (inkSelected && highlightSelected) ? (
+              <Swatches
+                label="Highlighter colour"
+                inks={HIGHLIGHTS}
+                value={highlightColor}
+                onChange={(value) => {
+                  setHighlightColor(value);
+                  if (toolRef.current === "select") recolorSelection(value, true);
+                }}
+              />
+            ) : (optionsOpen && (tool === "pen" || tool === "line" || tool === "text")) || inkSelected ? (
               <Swatches
                 value={color}
                 onChange={(value) => {
                   setColor(value);
-                  if (toolRef.current === "select") recolorSelection(value);
+                  if (toolRef.current === "select") recolorSelection(value, false);
                 }}
               />
             ) : null}
-            {!optionsOpen ? null : tool === "pen" || tool === "line" ? (
+            {!optionsOpen ? null : tool === "highlighter" ? (
+              <Sizes label="Highlighter width" sizes={HIGHLIGHT_SIZES} value={highlightSize} onChange={setHighlightSize} bars />
+            ) : tool === "pen" || tool === "line" ? (
               <Sizes label="Thickness" sizes={PEN_SIZES} value={penSize} onChange={setPenSize} dots />
             ) : tool === "text" ? (
               <Sizes label="Text size" sizes={TEXT_SIZES} value={textSize} onChange={setTextSize} letters />
@@ -1678,10 +1742,32 @@ function penCursor(ink: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 22, crosshair`;
 }
 
-function Swatches({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+/** A small highlighter for the pointer, its chisel tip filled with the colour it marks in. */
+function highlighterCursor(mark: string): string {
+  const body = "M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4";
+  const tip = "M9 11l-6 6v3h9l3-3z";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="${body}" stroke="#fff" stroke-width="4"/><path d="${tip}" stroke="#fff" stroke-width="4"/>` +
+    `<path d="${tip}" fill="${mark}" stroke="#1d2925" stroke-width="1.75"/>` +
+    `<path d="${body}" stroke="#1d2925" stroke-width="1.75"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 20, crosshair`;
+}
+
+function Swatches({
+  value,
+  onChange,
+  inks = INKS,
+  label = "Colour",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  inks?: { name: string; value: string }[];
+  label?: string;
+}) {
   return (
-    <div role="radiogroup" aria-label="Colour" className="grid grid-cols-6 gap-1">
-      {INKS.map((ink) => (
+    <div role="radiogroup" aria-label={label} className="grid grid-cols-6 gap-1">
+      {inks.map((ink) => (
         <button
           key={ink.value}
           type="button"
@@ -1709,6 +1795,7 @@ function Sizes({
   onChange,
   dots,
   letters,
+  bars,
 }: {
   label: string;
   sizes: { name: string; value: number }[];
@@ -1716,6 +1803,8 @@ function Sizes({
   onChange: (value: number) => void;
   dots?: boolean;
   letters?: boolean;
+  /** Short flat bars, for the highlighter's widths. */
+  bars?: boolean;
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex gap-1">
@@ -1739,6 +1828,8 @@ function Sizes({
             <span className="font-semibold" style={{ fontSize: 11 + i * 4 }}>
               A
             </span>
+          ) : bars ? (
+            <span className="w-5 rounded-[2px] bg-current opacity-60" style={{ height: 3 + i * 4 }} />
           ) : null}
         </button>
       ))}

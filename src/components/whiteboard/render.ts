@@ -40,6 +40,8 @@ export function drawItem(ctx: CanvasRenderingContext2D, item: Item, pictures: Pi
   if (item.kind === "stroke" || item.kind === "line") {
     ctx.strokeStyle = item.color;
     ctx.fillStyle = item.color;
+    // A highlighter tints what is under it, like ink on paper: dark writing stays dark and readable.
+    if (item.kind === "stroke" && item.highlight) ctx.globalCompositeOperation = "multiply";
     if (item.points.length === 2) {
       ctx.beginPath();
       ctx.arc(item.points[0], item.points[1], item.width / 2, 0, Math.PI * 2);

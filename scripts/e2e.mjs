@@ -656,6 +656,49 @@ await step("whiteboard: colours open from the pen, close while writing, and the 
   await options.waitFor({ state: "detached", timeout: 2000 });
 });
 
+await step("whiteboard: the highlighter marks over writing without hiding it", async () => {
+  await page.keyboard.press("0");
+  await page.getByRole("button", { name: /^Highlighter/ }).click();
+  const options = page.getByRole("group", { name: "Colour and size" });
+  await options.getByRole("radiogroup", { name: "Highlighter colour" }).getByRole("radio", { name: "Green" }).click();
+  await options.getByRole("radio", { name: "Wide" }).click();
+  await page.mouse.move(...onBoard(290, 250));
+  const cursor = await page.locator("[data-whiteboard] canvas").evaluate((c) => c.style.cursor);
+  if (!cursor.includes(encodeURIComponent("#a8ee8c"))) throw new Error("the pointer is not the green highlighter");
+  const before = await boardCount();
+  // Shift held: one straight mark along the start of the first page's writing.
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  await page.mouse.move(...onBoard(470, 262), { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  if ((await boardCount()) !== before + 1) throw new Error("the highlight was not drawn");
+  await page.waitForTimeout(800);
+  const mark = (await savedItems()).at(-1);
+  if (!mark?.highlight || mark.color !== "#a8ee8c" || mark.points.length !== 4)
+    throw new Error(`saved ${JSON.stringify({ highlight: mark?.highlight, color: mark?.color, points: mark?.points.length })}`);
+  // On blank paper it shows green; over the pen's ink, the ink stays dark.
+  const pixels = (x, y) =>
+    page.locator("[data-whiteboard] canvas").evaluate(
+      (c, [x, y]) => {
+        const dpr = c.width / c.getBoundingClientRect().width;
+        const d = c.getContext("2d").getImageData(Math.round(x * dpr) - 2, Math.round(y * dpr) - 2, 5, 5).data;
+        const all = [];
+        for (let i = 0; i < d.length; i += 4) all.push([d[i], d[i + 1], d[i + 2]]);
+        const darkest = all.reduce((a, b) => (a[0] + a[1] + a[2] <= b[0] + b[1] + b[2] ? a : b));
+        const middle = all[12];
+        return { darkest, middle };
+      },
+      [x, y],
+    );
+  const paper = await pixels(440, 255);
+  const [r, g, b] = paper.middle;
+  if (!(g > 200 && g - r > 40 && g - b > 60)) throw new Error(`blank paper under the highlight is ${paper.middle}`);
+  const ink = await pixels(300, 250);
+  if (ink.darkest[0] + ink.darkest[1] + ink.darkest[2] > 240) throw new Error(`the ink under the highlight faded to ${ink.darkest}`);
+  return `paper ${paper.middle.join(",")}, ink ${ink.darkest.join(",")}`;
+});
+
 await step("whiteboard: add a page, turn it upright, and the PDF has every page", async () => {
   const pages = page.getByRole("toolbar", { name: "Pages" });
   const onFirst = await boardCount();
