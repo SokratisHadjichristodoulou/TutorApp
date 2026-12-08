@@ -12,7 +12,7 @@ import { requestPasswordReset, setNewPassword, signIn, signUp } from "@/lib/acti
 function CheckEmail({ email, children }: { email: string; children: React.ReactNode }) {
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">Check your email</h1>
+      <h1 className="text-display font-bold">Check your email</h1>
       <p className="mt-2 text-ink-2">
         We sent a link to <span className="font-semibold break-all text-ink">{email}</span>.{" "}
         {children}
@@ -48,7 +48,7 @@ export function SignInForm() {
 
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">Sign in</h1>
+      <h1 className="text-display font-bold">Sign in</h1>
       <p className="mt-1 text-ink-2">Pick up where you left off.</p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
@@ -104,7 +104,7 @@ export function SignUpForm() {
 
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">Create your account</h1>
+      <h1 className="text-display font-bold">Create your account</h1>
       <p className="mt-1 text-ink-2">Free while you set up. Families never need an account.</p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
@@ -157,7 +157,7 @@ export function ForgotPasswordForm() {
 
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">Reset your password</h1>
+      <h1 className="text-display font-bold">Reset your password</h1>
       <p className="mt-1 text-ink-2">We'll email you a link to set a new one.</p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
@@ -197,7 +197,7 @@ export function NewPasswordForm() {
 
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">Choose a new password</h1>
+      <h1 className="text-display font-bold">Choose a new password</h1>
       <p className="mt-1 text-ink-2">You'll use it the next time you sign in.</p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />

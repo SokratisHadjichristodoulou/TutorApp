@@ -20,9 +20,9 @@ async function loadResults(query: URLSearchParams) {
 
 function ResultsSkeleton() {
   return (
-    <div role="status" aria-label="Searching" className="rounded-panel border border-line bg-surface">
+    <div role="status" aria-label="Searching" className="card">
       {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="flex items-start gap-4 border-b border-line px-5 py-4 last:border-b-0">
+        <div key={i} className="sep flex items-start gap-4 px-5 py-4">
           <Skeleton className="size-12 shrink-0" />
           <div className="flex-1">
             <Skeleton className="h-4 w-40 max-w-full" />
@@ -39,8 +39,8 @@ export default function FindView() {
   return (
     <>
       <PublicHeader>
-        <h1 className="mt-4 text-display font-bold tracking-[-0.015em]">Find a tutor</h1>
-        <p className="mt-1 text-rail-ink-2">Search by subject, level or course.</p>
+        <h1 className="mt-6 text-display font-bold sm:mt-8">Find a tutor</h1>
+        <p className="mt-1 text-lead text-ink-2">Search by subject, level or course.</p>
         <Suspense>
           <SearchBox />
         </Suspense>

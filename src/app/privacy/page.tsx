@@ -41,26 +41,24 @@ export default function PrivacyPage() {
   return (
     <>
       <PublicHeader>
-        <h1 className="mt-4 text-display font-bold tracking-[-0.015em]">Privacy</h1>
-        <p className="mt-1 text-rail-ink-2">What is public here, and what happens to what you send.</p>
+        <h1 className="mt-6 text-display font-bold sm:mt-8">Privacy</h1>
+        <p className="mt-1 text-ink-2">What is public here, and what happens to what you send.</p>
       </PublicHeader>
       <PublicMain>
         {sections.map((section) => (
-          <section key={section.title} className="rounded-panel border border-line bg-surface">
-            <h2 className="flex min-h-14 items-center border-b border-line px-4 py-2 text-lead font-bold sm:px-5">
-              {section.title}
-            </h2>
-            <ul>
+          <section key={section.title} className="flex flex-col gap-2.5">
+            <h2 className="flex min-h-9 items-center text-lead font-[650]">{section.title}</h2>
+            <ul className="card py-1">
               {section.points.map((point) => (
-                <li key={point} className="max-w-[72ch] border-b border-line px-4 py-3 last:border-b-0 sm:px-5">
+                <li key={point} className="sep max-w-[72ch] px-4 py-3 sm:px-5">
                   {point}
                 </li>
               ))}
             </ul>
           </section>
         ))}
-        <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
-          <h2 className="text-lead font-bold">Questions, or to have your details removed</h2>
+        <section className="card px-4 py-4 sm:px-5">
+          <h2 className="text-lead font-[650]">Questions, or to have your details removed</h2>
           <p className="mt-1 max-w-[72ch] text-ink-2">
             {PRIVACY_CONTACT_EMAIL ? (
               <>

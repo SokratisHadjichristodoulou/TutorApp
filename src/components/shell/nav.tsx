@@ -22,11 +22,11 @@ function isCurrent(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** The green rail on wide screens. */
+/** The light sidebar on wide screens. */
 export function RailNav() {
   const pathname = usePathname();
   return (
-    <nav aria-label="Main" className="flex flex-col gap-1 px-3">
+    <nav aria-label="Main" className="flex flex-col gap-0.5 px-3">
       {destinations.map(({ href, label, icon: Icon }) => {
         const current = isCurrent(pathname, href);
         return (
@@ -35,10 +35,10 @@ export function RailNav() {
             href={href}
             aria-current={current ? "page" : undefined}
             className={clsx(
-              "flex h-10 items-center gap-3 rounded-control px-3 font-semibold select-none [-webkit-touch-callout:none] focus-visible:outline-rail-ink",
+              "flex h-9 items-center gap-3 rounded-control px-2.5 select-none [-webkit-touch-callout:none]",
               current
-                ? "bg-rail-active text-rail-ink"
-                : "text-rail-ink-2 hover:bg-rail-hover hover:text-rail-ink",
+                ? "bg-rail-active font-semibold text-rail-ink shadow-raised [&>svg]:text-primary"
+                : "font-medium text-rail-ink-2 transition-[background-color,color,box-shadow] duration-150 ease-out hover:bg-rail-hover hover:text-rail-ink",
             )}
           >
             <Icon className="size-[18px]" aria-hidden="true" />
@@ -56,7 +56,7 @@ export function TabBar() {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="glass fixed inset-x-0 bottom-0 z-30 pb-[env(safe-area-inset-bottom)] shadow-[0_-0.5px_0_oklch(0.23_0.025_165/0.12)] lg:hidden"
     >
       <ul className="mx-auto grid max-w-lg grid-cols-5">
         {destinations.map(({ href, label, icon: Icon }) => {
@@ -68,17 +68,12 @@ export function TabBar() {
                 aria-current={current ? "page" : undefined}
                 className={clsx(
                   // A long press on a tab must not select its label or open the link preview.
-                  "flex h-16 flex-col items-center justify-center gap-1 text-meta font-semibold select-none [-webkit-touch-callout:none] transition-[scale] duration-150 ease-out active:scale-[0.96]",
-                  current ? "text-primary" : "text-ink-3",
+                  "flex h-16 flex-col items-center justify-center gap-1 text-meta select-none [-webkit-touch-callout:none] transition-[scale] duration-150 ease-out active:scale-[0.96]",
+                  current ? "font-semibold text-primary" : "font-medium text-ink-2",
                 )}
               >
-                <span
-                  className={clsx(
-                    "flex h-7 w-14 items-center justify-center rounded-full",
-                    current && "bg-done-soft",
-                  )}
-                >
-                  <Icon className="size-5" aria-hidden="true" />
+                <span className="flex h-7 w-14 items-center justify-center">
+                  <Icon className="size-[22px]" strokeWidth={current ? 2 : 1.75} aria-hidden="true" />
                 </span>
                 {label}
               </Link>
@@ -104,17 +99,17 @@ export function AccountMenu({
       <MenuTrigger
         aria-label={compact ? `Account: ${name}` : undefined}
         className={clsx(
-          "flex cursor-pointer items-center gap-3 rounded-control text-left transition-[background-color,scale] duration-150 ease-out hover:bg-rail-hover focus-visible:outline-rail-ink active:scale-[0.98] data-[popup-open]:bg-rail-hover",
+          "flex cursor-pointer items-center gap-2.5 rounded-control text-left transition-[background-color,scale] duration-150 ease-out hover:bg-rail-hover active:scale-[0.98] data-[popup-open]:bg-rail-hover",
           compact ? "size-11 justify-center" : "w-full p-2",
         )}
       >
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-rail-active text-meta font-bold text-rail-ink">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-done-soft text-meta font-bold text-primary">
           {initials(name)}
         </span>
         {compact ? null : (
           <span className="min-w-0">
             <span dir="auto" className="block truncate text-left font-semibold text-rail-ink">{name}</span>
-            <span className="block truncate text-meta text-rail-ink-2">{email}</span>
+            <span className="block truncate text-meta text-ink-3">{email}</span>
           </span>
         )}
       </MenuTrigger>

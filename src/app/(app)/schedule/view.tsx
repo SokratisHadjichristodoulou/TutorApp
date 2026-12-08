@@ -166,8 +166,8 @@ async function loadSchedule(query: URLSearchParams) {
       <div className="flex flex-col gap-5 md:hidden">
         {days.map((d) => (
           <section key={d.day} aria-label={d.label}>
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className={d.isToday ? "font-bold text-primary" : "font-bold"}>
+            <div className="mb-2.5 flex items-center justify-between">
+              <h2 className={d.isToday ? "text-lead font-[650] text-primary" : "text-lead font-[650]"}>
                 {d.isToday ? `Today, ${fmtDayLong(d.day, today).split(" ").slice(1).join(" ")}` : fmtDayRelative(d.day, today) === "Tomorrow" ? `Tomorrow, ${fmtDayLong(d.day, today).split(" ").slice(1).join(" ")}` : d.label}
               </h2>
               <NewLessonButton variant="ghost" size="sm" prefill={{ day: d.day }}>
@@ -175,13 +175,13 @@ async function loadSchedule(query: URLSearchParams) {
               </NewLessonButton>
             </div>
             {d.lessons.length > 0 ? (
-              <ul className="rounded-panel border border-line bg-surface">
+              <ul className="card overflow-clip py-1">
                 {d.lessons.map((lesson) => (
                   <LessonRow key={lesson.id} lesson={lesson} nowMs={nowMs} />
                 ))}
               </ul>
             ) : (
-              <p className="rounded-panel border border-dashed border-line-strong px-4 py-3 text-ink-3">
+              <p className="rounded-panel bg-sunken/60 px-4 py-3 text-ink-2">
                 No lessons
               </p>
             )}

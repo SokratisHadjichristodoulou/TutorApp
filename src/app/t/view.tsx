@@ -59,11 +59,9 @@ async function loadTutorPage(query: URLSearchParams, pathname: string) {
 function TutorPageSkeleton() {
   return (
     <div role="status" aria-label="Loading">
-      <div className="bg-rail">
-        <div className="mx-auto flex max-w-2xl items-center gap-4 px-4 pt-20 pb-7 sm:px-6">
-          <div className="size-20 rounded-control bg-rail-active" />
-          <div className="h-8 w-48 rounded-control bg-rail-active" />
-        </div>
+      <div className="mx-auto flex max-w-2xl items-center gap-4 px-4 pt-24 pb-2 sm:px-6">
+        <Skeleton className="size-20 rounded-control" />
+        <Skeleton className="h-8 w-48 rounded-control" />
       </div>
       <div className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
         <Skeleton className="h-20 w-full" />
