@@ -247,11 +247,12 @@ export function MaterialsPanel({
       }}
       onDrop={onDrop}
       className={clsx(
-        "rounded-panel border bg-surface transition-[border-color] duration-150 ease-out",
-        dragging ? "border-focus ring-[3px] ring-focus/25" : "border-line",
+        // A card like the rest; while a file is dragged over it, it lights up in the focus blue.
+        "card overflow-clip transition-[box-shadow] duration-150 ease-out",
+        dragging && "!shadow-[0_0_0_2px_var(--color-focus),0_0_0_5px_oklch(0.55_0.17_262/0.2)]",
       )}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
+      <div className="sep flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
         <Button icon={<Upload className="size-4" aria-hidden="true" />} onClick={() => input.current?.click()}>
           Upload files
         </Button>
@@ -320,7 +321,7 @@ export function MaterialsPanel({
       {uploading.length > 0 ? (
         <ul aria-label="Uploading">
           {uploading.map((u) => (
-            <li key={u.key} className="flex items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
+            <li key={u.key} className="sep flex items-center gap-3 px-4 py-3 sm:px-5">
               <KindIcon item={{ kind: "file", mimeType: null }} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{u.name}</p>
@@ -434,7 +435,7 @@ function LessonBlock({
         if (dropped.length > 0) void upload(dropped, lesson);
       }}
       className={clsx(
-        "border-b border-line transition-[background-color] duration-150 ease-out last:border-b-0",
+        "sep transition-[background-color] duration-150 ease-out",
         dragging ? "bg-upcoming-soft" : "bg-ground/60",
       )}
     >
@@ -462,7 +463,7 @@ function LessonBlock({
           <FolderOpen className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 dir="auto" className="truncate text-left font-bold">
+          <h3 dir="auto" className="truncate text-left font-semibold">
             {lesson.title}
           </h3>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
@@ -532,7 +533,7 @@ function LessonBlock({
       </div>
 
       {items.length > 0 ? (
-        <ul aria-label={`In ${lesson.title}`} className="mr-3 mb-3 ml-4 rounded-control border border-line bg-surface sm:mr-5 sm:ml-[6.875rem]">
+        <ul aria-label={`In ${lesson.title}`} className="mr-3 mb-3 ml-4 rounded-[12px] bg-ground sm:mr-5 sm:ml-[6.875rem]">
           {items.map((item) => (
             <MaterialRow key={item.id} item={item} owner={owner} lessons={lessons} nested />
           ))}
@@ -604,7 +605,7 @@ function MaterialRow({
   return (
     <li
       className={clsx(
-        "border-b border-line transition-[background-color] duration-150 ease-out last:border-b-0",
+        "sep transition-[background-color] duration-150 ease-out",
         ticked && "bg-upcoming-soft/60",
       )}
     >
@@ -945,7 +946,7 @@ function LessonDialog({
             {files.length > 0 ? (
               <ul aria-label="Files to upload" className="rounded-control border border-line">
                 {files.map((file) => (
-                  <li key={`${file.name}:${file.size}`} className="flex items-center gap-3 border-b border-line py-1.5 pr-1.5 pl-3 last:border-b-0">
+                  <li key={`${file.name}:${file.size}`} className="sep flex items-center gap-3 py-1.5 pr-1.5 pl-3">
                     <FileText className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{file.name}</span>
                     <span className="text-meta text-ink-3 tabular-nums">{readableSize(file.size)}</span>

@@ -48,7 +48,7 @@ export function WeekGrid({
   }
 
   return (
-    <div className="overflow-hidden rounded-panel border border-line bg-surface">
+    <div className="card overflow-hidden">
       <div className="grid grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] border-b border-line">
         <div />
         {days.map((d) => (
@@ -112,8 +112,8 @@ export function WeekGrid({
                 className="pointer-events-none absolute inset-x-0 z-10 flex items-center"
                 style={{ top: ((nowMin - startHour * 60) / 60) * HOUR_PX }}
               >
-                <span className="-ml-1 size-2 rounded-full bg-due-solid" />
-                <span className="h-px flex-1 bg-due-solid" />
+                <span className="-ml-1 size-2 rounded-full bg-upcoming" />
+                <span className="h-px flex-1 bg-upcoming" />
               </div>
             ) : null}
 

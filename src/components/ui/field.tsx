@@ -92,7 +92,7 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="group/segmented flex rounded-control bg-sunken p-1">
+    <div role="radiogroup" aria-label={label} className="group/segmented flex rounded-[12px] bg-sunken p-[3px] contrast-more:ring-1 contrast-more:ring-line-strong contrast-more:ring-inset">
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -101,7 +101,7 @@ export function Segmented<T extends string>({
             className={clsx(
               // flex-auto: a longer label ("Student missed it") takes the room it needs before
               // any label has to wrap; with flex-1 it wrapped at 390px while its neighbours had space.
-              "flex h-9 flex-auto cursor-pointer items-center justify-center rounded-[6px] px-2 text-center text-meta font-semibold text-balance select-none pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1 transition-[background-color,color] duration-150 ease-out group-has-[:focus-visible]/segmented:transition-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus sm:h-8",
+              "flex h-9 flex-auto cursor-pointer items-center justify-center rounded-[9px] px-2 text-center text-meta font-semibold text-balance select-none pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1 transition-[background-color,color,box-shadow] duration-150 ease-out group-has-[:focus-visible]/segmented:transition-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus sm:h-8",
               selected ? "bg-surface text-ink shadow-raised" : "text-ink-2 hover:text-ink",
             )}
           >

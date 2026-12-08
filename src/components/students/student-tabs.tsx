@@ -34,23 +34,22 @@ export function StudentTabs({
         window.history.replaceState(null, "", url);
       }}
     >
-      {/* Nothing in the tab row animates while it is driven from the keyboard. */}
-      <Tabs.List className="group/tabs relative -mx-4 mb-5 flex gap-1 overflow-x-auto border-b border-line px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
+      {/* A segmented control: the white chip slides to the tab in use. Nothing in it animates while
+          it is driven from the keyboard. */}
+      <Tabs.List className="group/tabs relative mb-5 flex w-full gap-0.5 overflow-x-auto rounded-[12px] bg-sunken p-[3px] [scrollbar-width:none] contrast-more:ring-1 contrast-more:ring-line-strong contrast-more:ring-inset sm:inline-flex sm:w-auto">
+        <Tabs.Indicator className="absolute top-[3px] bottom-[3px] left-0 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-[9px] bg-surface shadow-raised transition-[translate,width] duration-200 ease-out group-has-[:focus-visible]/tabs:transition-none motion-reduce:transition-none" />
         {labels.map(([value, label]) => (
           <Tabs.Tab
             key={value}
             value={value}
-            className="flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-t-control px-3 font-semibold text-ink-2 transition-[color] duration-150 ease-out group-has-[:focus-visible]/tabs:transition-none hover:text-ink data-[active]:text-ink"
+            className="relative z-10 flex h-11 shrink-0 flex-auto cursor-pointer items-center justify-center gap-1.5 rounded-[9px] px-2 font-semibold whitespace-nowrap text-ink-2 transition-[color] duration-200 ease-out group-has-[:focus-visible]/tabs:transition-none hover:text-ink data-[active]:text-ink sm:h-9 sm:flex-none sm:px-4"
           >
             {label}
             {counts?.[value] ? (
-              <span className="rounded-full bg-sunken px-1.5 text-meta font-semibold text-ink-2 tabular-nums">
-                {counts[value]}
-              </span>
+              <span className="font-medium text-ink-3 tabular-nums">{counts[value]}</span>
             ) : null}
           </Tabs.Tab>
         ))}
-        <Tabs.Indicator className="absolute bottom-0 left-0 h-0.5 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-full bg-primary transition-[translate] duration-180 ease-out group-has-[:focus-visible]/tabs:transition-none motion-reduce:transition-none" />
       </Tabs.List>
       {labels.map(([value]) => (
         <Tabs.Panel key={value} value={value} className="outline-none" keepMounted>

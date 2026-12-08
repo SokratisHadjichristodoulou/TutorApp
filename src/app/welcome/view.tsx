@@ -12,7 +12,7 @@ async function loadSetup() {
   if (tutor.onboardedAt) return redirect("/today");
   return (
     <>
-      <h1 className="text-display font-bold tracking-[-0.015em]">
+      <h1 className="text-display font-bold">
         Welcome, {tutor.name.split(" ")[0]}. A few basics first.
       </h1>
       <p className="mt-2 max-w-[56ch] text-lead text-ink-2">

@@ -51,7 +51,7 @@ export function PublishStatus({
 
   if (!profile) {
     return (
-      <section className="rounded-panel border border-line bg-surface">
+      <section className="card">
         <EmptyState title="Nothing about you is public">
           Fill in the form below and add the courses you teach. Students can then find you by
           subject, read your page and write to you. You decide when it goes public, and you can
@@ -82,7 +82,7 @@ export function PublishStatus({
   return (
     <section
       aria-label="Whether your profile is public"
-      className="flex flex-wrap items-center gap-x-5 gap-y-4 rounded-panel border border-line bg-surface px-4 py-4 sm:px-5"
+      className="flex flex-wrap items-center gap-x-5 gap-y-4 card px-4 py-4 sm:px-5"
     >
       <div className="min-w-0 flex-1 basis-72">
         {listed ? (
@@ -564,7 +564,7 @@ function CourseRow({
     });
 
   return (
-    <li className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5">
+    <li className="sep flex items-center gap-3 px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1">
         <p dir="auto" className={course.hidden ? "text-left font-semibold text-ink-3" : "text-left font-semibold"}>
           {course.title}

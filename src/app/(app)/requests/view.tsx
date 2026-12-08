@@ -61,7 +61,7 @@ async function loadRequests() {
       />
 
       {requests.length === 0 ? (
-        <div className="rounded-panel border border-line bg-surface">
+        <div className="card">
           <EmptyState
             title="No requests yet"
             action={

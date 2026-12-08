@@ -17,7 +17,7 @@ export function Portrait({
   /** The file's key in the public profile-photos bucket. */
   photo: string | null;
   size?: "md" | "lg";
-  /** "rail": on the green bar at the head of a public page. */
+  /** "rail": at the head of a public page, a step stronger than in a list. */
   tone?: "ground" | "rail";
   className?: string;
 }) {
@@ -38,7 +38,7 @@ export function Portrait({
       className={clsx(
         box,
         "inline-flex items-center justify-center font-bold",
-        tone === "rail" ? "bg-rail-active text-rail-ink" : "bg-sunken text-ink-2",
+        tone === "rail" ? "bg-sunken-2 text-ink-2" : "bg-sunken text-ink-2",
       )}
     >
       {initials(name)}

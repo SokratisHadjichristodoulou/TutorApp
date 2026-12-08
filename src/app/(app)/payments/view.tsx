@@ -81,7 +81,7 @@ async function loadPayments() {
             flush
             action={
               total > 0 ? (
-                <span className="text-lead font-bold text-due tabular-nums">
+                <span className="text-lead font-[650] text-due tabular-nums">
                   {formatMoney(total, tutor.currency)}
                 </span>
               ) : null
@@ -93,11 +93,11 @@ async function loadPayments() {
                   const shared = group.rows.length > 1;
                   const remindable = group.rows.filter(({ student }) => active.has(student.id));
                   return (
-                    <li key={group.key} className="border-b border-line last:border-b-0">
+                    <li key={group.key} className="sep [--sep-inset:4.25rem] sm:[--sep-inset-sm:4.5rem]">
                       {shared ? (
                         // Brothers and sisters: one total and one reminder for the parent, then
                         // each child's own amount below.
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-ground px-4 py-2.5 sm:px-5">
+                        <div className="sep flex flex-wrap items-center gap-x-3 gap-y-2 bg-ground px-4 py-2.5 sm:px-5">
                           <p className="min-w-0 flex-1 basis-40">
                             <span dir="auto" className="block truncate font-semibold">
                               {(group.parentId && parentName.get(group.parentId)) ||
@@ -105,7 +105,7 @@ async function loadPayments() {
                             </span>
                             <span className="text-ink-2">{group.rows.length} children on one bill</span>
                           </p>
-                          <span className="font-bold text-due tabular-nums">
+                          <span className="font-semibold text-due tabular-nums">
                             {formatMoney(group.balanceCents, tutor.currency)}
                           </span>
                           {remindable.length > 0 ? (
@@ -125,7 +125,7 @@ async function loadPayments() {
                         return (
                           <div
                             key={student.id}
-                            className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-4 py-3 first:border-t-0 sm:px-5"
+                            className="sep flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 [--sep-inset:4.25rem] sm:px-5 sm:[--sep-inset-sm:4.5rem]"
                           >
                             <StudentAvatar name={student.name} hue={student.hue} />
                             <div className="min-w-0 flex-1 basis-40">
@@ -143,7 +143,7 @@ async function loadPayments() {
                                 {since ? `, oldest from ${since}` : ""}
                               </p>
                             </div>
-                            <span className={shared ? "font-semibold tabular-nums" : "font-bold text-due tabular-nums"}>
+                            <span className={shared ? "font-semibold tabular-nums" : "font-semibold text-due tabular-nums"}>
                               {formatMoney(ledger.balanceCents, tutor.currency)}
                             </span>
                             {active.has(student.id) ? (
@@ -185,7 +185,7 @@ async function loadPayments() {
                 {credit.map(({ student, ledger }) => (
                   <li
                     key={student.id}
-                    className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 sm:px-5"
+                    className="sep flex items-center gap-3 px-4 py-3 [--sep-inset:4.25rem] sm:px-5 sm:[--sep-inset-sm:4.5rem]"
                   >
                     <StudentAvatar name={student.name} hue={student.hue} />
                     <Link
@@ -194,7 +194,7 @@ async function loadPayments() {
                     >
                       {student.name}
                     </Link>
-                    <span className="font-bold text-upcoming tabular-nums">
+                    <span className="font-semibold text-upcoming tabular-nums">
                       {formatMoney(-ledger!.balanceCents, tutor.currency)} credit
                     </span>
                   </li>

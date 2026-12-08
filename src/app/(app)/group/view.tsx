@@ -76,7 +76,7 @@ async function loadGroup(query: URLSearchParams) {
         <div className="flex min-w-0 items-start gap-4">
           <GroupAvatar hue={group.hue} size="lg" />
           <div className="min-w-0">
-            <h1 dir="auto" className="text-left text-display font-bold tracking-[-0.015em]">
+            <h1 dir="auto" className="text-left text-display font-bold">
               {group.name}
             </h1>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
@@ -99,10 +99,10 @@ async function loadGroup(query: URLSearchParams) {
       </header>
 
       {/* The link is set once, here, and every student's page shows it: nobody needs it sent. */}
-      <section aria-label="Meeting link" className="mb-7 rounded-panel border border-line bg-surface">
+      <section aria-label="Meeting link" className="mb-7 card">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5">
           <div className="min-w-0 max-w-[60ch]">
-            <h2 className="font-bold">Meeting link</h2>
+            <h2 className="font-semibold">Meeting link</h2>
             <p className="text-ink-2">
               {meetingUrl ? (
                 <>
@@ -156,7 +156,7 @@ async function loadGroup(query: URLSearchParams) {
           </Panel>
           {/* Shared once, here; every student in the group finds it on their own page. */}
           <section aria-labelledby="group-materials-heading" className="flex flex-col gap-2">
-            <h2 id="group-materials-heading" className="text-lead font-bold">
+            <h2 id="group-materials-heading" className="text-lead font-[650]">
               Materials
             </h2>
             <MaterialsPanel owner={{ groupId: group.id }} items={materials} lessons={materialLessons} />
@@ -176,7 +176,7 @@ async function loadGroup(query: URLSearchParams) {
           {members.length > 0 ? (
             <ul>
               {members.map((student) => (
-                <li key={student.id} className="border-b border-line last:border-b-0">
+                <li key={student.id} className="sep [--sep-inset:3.75rem] sm:[--sep-inset-sm:4rem]">
                   <Link
                     href={studentHref(student.id)}
                     className="flex items-center gap-3 px-4 py-3 transition-[background-color] duration-150 ease-out hover:bg-sunken active:bg-sunken sm:px-5"

@@ -12,7 +12,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={className}>
       <span className="inline-flex items-center gap-2.5 font-bold tracking-[-0.01em]">
-        <LogoMark className="size-6" />
+        <LogoMark className="size-6 text-primary" />
         TutorApp
       </span>
     </span>
