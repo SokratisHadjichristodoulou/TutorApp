@@ -14,8 +14,11 @@ export type Box = { minX: number; minY: number; maxX: number; maxY: number };
 
 type Common = Xform & { id: string; color: string };
 
-/** Freehand ink. `points` is a flat list (x0, y0, x1, y1, ...) in local coordinates. */
-export type Stroke = Common & { kind: "stroke"; width: number; points: number[] };
+/**
+ * Freehand ink. `points` is a flat list (x0, y0, x1, y1, ...) in local coordinates. A highlighter
+ * mark is a stroke with `highlight` set: it is drawn so what is under it shows through.
+ */
+export type Stroke = Common & { kind: "stroke"; width: number; points: number[]; highlight?: boolean };
 /** A straight line from (points[0], points[1]) to (points[2], points[3]), local coordinates. */
 export type Line = Common & { kind: "line"; width: number; points: number[] };
 /** Text, centred on its origin. `w` and `h` are measured when the text is written. */

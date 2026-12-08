@@ -41,7 +41,8 @@ each parent, and a public page a tutor can choose to publish so new students fin
   in that tutor's Requests and on Today. "Add as student" opens the usual form with the student,
   the parent and the lesson length filled in; Decline and Spam clear it. The app writes the reply
   for WhatsApp or email and sends nothing itself.
-- **Whiteboard** (`/whiteboard`): pen, straight lines, text, an eraser that cuts through ink, and
+- **Whiteboard** (`/whiteboard`): pen, a highlighter that tints writing without hiding it (Shift
+  for a straight mark), straight lines, text, an eraser that cuts through ink, and
   pictures pasted, dropped or chosen from a file. A board is a set of pages, one in view at a time:
   add a page when you want one, and turn each upright (portrait) or sideways (landscape). The tools
   run along the top; pressing a tool opens its colours and sizes, which close as soon as you write.
