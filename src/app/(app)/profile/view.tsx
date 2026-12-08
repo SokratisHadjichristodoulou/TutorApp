@@ -1,13 +1,12 @@
 "use client";
 
-import { AddCourseButton, CourseList, ProfileForm, PublishStatus } from "@/components/directory/profile-editor";
+import { CoursesPanel, ProfileForm, PublishStatus } from "@/components/directory/profile-editor";
 import { zoneWords } from "@/components/directory/facts";
 import Link from "@/components/link";
 import { Loaded } from "@/components/shell/loaded";
 import { buttonClass } from "@/components/ui/button";
 import { PageHeader, PageSkeleton, Panel } from "@/components/ui/layout";
 import { myCourses, myProfile, newEnquiries } from "@/lib/data/directory";
-import { MAX_COURSES } from "@/lib/directory";
 import { requireReadyTutor } from "@/lib/session";
 import { appOrigin } from "@/lib/urls";
 
@@ -52,17 +51,7 @@ async function loadProfile() {
           />
         </Panel>
 
-        <Panel
-          title="Courses"
-          flush
-          action={
-            profile && courses.length > 0 && courses.length < MAX_COURSES ? (
-              <AddCourseButton currency={tutor.currency} size="sm" />
-            ) : null
-          }
-        >
-          <CourseList courses={courses} currency={tutor.currency} ready={profile !== null} />
-        </Panel>
+        <CoursesPanel courses={courses} currency={tutor.currency} ready={profile !== null} />
       </div>
     </>
   );

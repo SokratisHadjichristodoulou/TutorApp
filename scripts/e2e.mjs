@@ -1167,14 +1167,31 @@ await step("directory: add courses, and hide one", async () => {
   await dialog.locator("#co-minutes").selectOption("90");
   await dialog.locator("#co-price").fill("40");
   await dialog.locator("#co-description").fill("Yeast, malt and patience.");
+  // The page re-reads the list a moment after "Course added". Hold that read back, and open
+  // "Add a course" again in between, from the empty list's own button: the dialog must stay
+  // open when the list arrives and that button goes. (It used to vanish, half filled in.)
+  const slowList = async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  };
+  const listRead = (url) => url.pathname.endsWith("/rest/v1/tutor_courses") && url.searchParams.has("order");
+  await page.route(listRead, slowList);
+  const reloaded = page.waitForResponse((response) => listRead(new URL(response.url())), { timeout: 15000 });
   await dialog.getByRole("button", { name: "Add course" }).click();
   await toast("Course added");
   await page.getByRole("button", { name: "Add a course" }).first().click();
   dialog = page.getByRole("dialog", { name: "Add a course" });
+  await dialog.waitFor();
+  // The list arrives behind the open dialog (which hides the page from screen readers, so look
+  // for the row itself rather than its buttons).
+  await reloaded;
+  await page.locator("li", { hasText: COURSE }).first().waitFor({ timeout: 15000 });
+  await page.unroute(listRead, slowList);
+  if (!(await dialog.isVisible())) throw new Error("the Add a course dialog closed when the list reloaded");
   await dialog.locator("#co-title").fill("Unfinished draft course");
   await dialog.locator("#co-subject").fill("Draftology");
   await dialog.getByRole("button", { name: "Add course" }).click();
-  await toast("Course added");
+  await dialog.waitFor({ state: "detached", timeout: 15000 });
   await page.getByRole("button", { name: "More for Unfinished draft course" }).click();
   await page.getByRole("menuitem", { name: "Hide from my page" }).click();
   await toast("Hidden from your page");

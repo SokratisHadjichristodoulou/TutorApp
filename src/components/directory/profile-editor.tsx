@@ -7,7 +7,7 @@ import { putWithProgress } from "@/components/upload";
 import { Button, IconButton, buttonClass } from "@/components/ui/button";
 import { ConfirmDialog, Dialog, DialogActions, FormError } from "@/components/ui/dialog";
 import { Field, Input, Segmented, Select, Textarea } from "@/components/ui/field";
-import { EmptyState } from "@/components/ui/layout";
+import { EmptyState, Panel } from "@/components/ui/layout";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Stamped } from "@/components/ui/stamps";
 import { CopyButton } from "@/components/workspace/buttons";
@@ -500,21 +500,42 @@ function CourseForm({ course, currency, onClose }: { course?: TutorCourse; curre
   );
 }
 
-export function AddCourseButton({ currency, disabled, size }: { currency: string; disabled?: boolean; size?: "sm" | "md" }) {
-  const [open, setOpen] = useState(false);
+function AddCourseButton({ onClick, size }: { onClick: () => void; size?: "sm" | "md" }) {
   return (
-    <>
-      <Button
-        size={size}
-        variant="secondary"
-        disabled={disabled}
-        icon={<Plus className="size-4" aria-hidden="true" />}
-        onClick={() => setOpen(true)}
-      >
-        Add a course
-      </Button>
-      <CourseDialog open={open} onOpenChange={setOpen} currency={currency} />
-    </>
+    <Button size={size} variant="secondary" icon={<Plus className="size-4" aria-hidden="true" />} onClick={onClick}>
+      Add a course
+    </Button>
+  );
+}
+
+/**
+ * The Courses panel. Its one "Add a course" dialog belongs to the panel, not to the button that
+ * opened it: the first course replaces the empty list (and the button in it) as soon as the list
+ * reloads, and a dialog owned by that button would vanish with it, half filled in.
+ */
+export function CoursesPanel({
+  courses,
+  currency,
+  ready,
+}: {
+  courses: TutorCourse[];
+  currency: string;
+  /** The profile exists, so courses have something to belong to. */
+  ready: boolean;
+}) {
+  const [adding, setAdding] = useState(false);
+  const add = () => setAdding(true);
+  return (
+    <Panel
+      title="Courses"
+      flush
+      action={
+        ready && courses.length > 0 && courses.length < MAX_COURSES ? <AddCourseButton size="sm" onClick={add} /> : null
+      }
+    >
+      <CourseList courses={courses} currency={currency} ready={ready} onAdd={add} />
+      <CourseDialog open={adding} onOpenChange={setAdding} currency={currency} />
+    </Panel>
   );
 }
 
@@ -618,22 +639,20 @@ function CourseRow({
   );
 }
 
-export function CourseList({
+function CourseList({
   courses,
   currency,
   ready,
+  onAdd,
 }: {
   courses: TutorCourse[];
   currency: string;
-  /** The profile exists, so courses have something to belong to. */
   ready: boolean;
+  onAdd: () => void;
 }) {
   if (courses.length === 0) {
     return (
-      <EmptyState
-        title="No courses yet"
-        action={ready ? <AddCourseButton currency={currency} /> : undefined}
-      >
+      <EmptyState title="No courses yet" action={ready ? <AddCourseButton onClick={onAdd} /> : undefined}>
         {ready
           ? "A course is what students search for: “GCSE Maths”, “IB Physics HL”, “French conversation for adults”. Add each one you teach."
           : "Save your profile above first. Then list each course you teach here."}
