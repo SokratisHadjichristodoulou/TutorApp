@@ -1,3 +1,4 @@
+import { readKind, type AccountKind } from "@/lib/accounts";
 import { toTutor, type Tutor } from "@/lib/db/schema";
 import { isSupabaseConfigured } from "@/lib/env";
 import { onRefresh, redirect } from "@/lib/live";
@@ -22,10 +23,26 @@ export async function accessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
+type User = NonNullable<Awaited<ReturnType<typeof getUser>>>;
+
+/**
+ * The kind of account: tutor, parent or student, as chosen at sign-up. The database keeps it
+ * (accounts); what the user's own details say counts only if that row is missing.
+ */
+async function kindOf(user: User): Promise<AccountKind> {
+  const { data } = await createClient().from("accounts").select("kind").eq("user_id", user.id).maybeSingle();
+  return readKind(data?.kind ?? user.user_metadata?.kind);
+}
+
+/** Not a tutor: a parent's or a student's account, which has no tutor profile. */
+const NOT_A_TUTOR = "not a tutor" as const;
+
 /** The tutor's profile, or null when nobody is signed in. */
-async function loadTutor(): Promise<Tutor | null> {
+async function loadTutor(): Promise<Tutor | null | typeof NOT_A_TUTOR> {
   const user = await getUser();
   if (!user) return null;
+  // A parent or student never gets a tutor profile (the database refuses one too).
+  if ((await kindOf(user)) !== "tutor") return NOT_A_TUTOR;
 
   const supabase = createClient();
   const { data: existing } = await supabase.from("tutors").select("*").eq("user_id", user.id).maybeSingle();
@@ -51,21 +68,46 @@ async function loadTutor(): Promise<Tutor | null> {
 }
 
 // One read serves everything a page loads at once; any change (refresh) reads it again.
-let current: Promise<Tutor | null> | null = null;
+let current: Promise<Tutor | null | typeof NOT_A_TUTOR> | null = null;
 onRefresh(() => {
   current = null;
 });
 
-/** The signed-in tutor's profile, created on first use. Goes to sign-in when signed out. */
+/**
+ * The signed-in tutor's profile, created on first use. Goes to sign-in when signed out, and a
+ * parent or student to their own home: tutor pages are for tutors.
+ */
 export async function requireTutor(): Promise<Tutor> {
   const mine = (current ??= loadTutor());
   const tutor = await mine.catch((error: unknown) => {
     if (current === mine) current = null;
     throw error;
   });
+  if (tutor === NOT_A_TUTOR) return redirect("/home");
   if (tutor) return tutor;
   if (current === mine) current = null;
   return redirect("/auth/sign-in");
+}
+
+/** The signed-in user's kind of account, or null when nobody is signed in. */
+export async function accountKind(): Promise<AccountKind | null> {
+  const user = await getUser();
+  return user ? kindOf(user) : null;
+}
+
+export type Member = { name: string; email: string; kind: "parent" | "student" };
+
+/**
+ * The signed-in parent or student, for their home. Goes to sign-in when signed out, and a tutor
+ * to Today.
+ */
+export async function requireMember(): Promise<Member> {
+  const user = await getUser();
+  if (!user) return redirect("/auth/sign-in");
+  const kind = await kindOf(user);
+  if (kind === "tutor") return redirect("/today");
+  const metaName = typeof user.user_metadata?.name === "string" ? user.user_metadata.name.trim() : "";
+  return { name: metaName || user.email?.split("@")[0] || "You", email: user.email ?? "", kind };
 }
 
 /** Same as requireTutor, but sends a brand-new tutor through first-run setup. */

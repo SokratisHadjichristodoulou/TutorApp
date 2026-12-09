@@ -6,6 +6,8 @@ import { useState, useTransition, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
+import clsx from "clsx";
+import { ACCOUNT_KINDS, readKind, type AccountKind } from "@/lib/accounts";
 import { requestPasswordReset, setNewPassword, signIn, signUp } from "@/lib/actions/auth";
 
 /** Shown after we send an email with a link in it. */
@@ -77,10 +79,44 @@ export function SignInForm() {
   );
 }
 
+/** Tutor, parent or student: three large choices, each saying what the account is for. */
+function KindChoice({ value, onChange }: { value: AccountKind; onChange: (kind: AccountKind) => void }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1.5 text-meta font-semibold text-ink">Who is this account for?</legend>
+      {ACCOUNT_KINDS.map((option) => (
+        <label
+          key={option.kind}
+          className={clsx(
+            "flex cursor-pointer items-start gap-3 rounded-control border px-3.5 py-3 transition-[border-color,background-color] duration-150 ease-out has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
+            value === option.kind ? "border-primary bg-done-soft" : "border-line-strong hover:bg-sunken",
+          )}
+        >
+          <input
+            type="radio"
+            name="kind"
+            value={option.kind}
+            checked={value === option.kind}
+            onChange={() => onChange(option.kind)}
+            className="mt-1 size-4 shrink-0 cursor-pointer accent-primary"
+          />
+          <span className="min-w-0">
+            <span className="block font-semibold">{option.label}</span>
+            <span className="block text-meta text-ink-2">{option.hint}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function SignUpForm() {
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  // /auth/sign-up?as=parent starts on the parent's choice.
+  const asked = useSearchParams().get("as");
+  const [kind, setKind] = useState<AccountKind>(() => readKind(asked));
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,17 +135,28 @@ export function SignUpForm() {
   }
 
   if (sentTo) {
-    return <CheckEmail email={sentTo}>Open it to confirm your address and finish setting up.</CheckEmail>;
+    return (
+      <CheckEmail email={sentTo}>
+        {kind === "tutor"
+          ? "Open it to confirm your address and finish setting up."
+          : "Open it to confirm your address and sign in."}
+      </CheckEmail>
+    );
   }
 
   return (
     <>
       <h1 className="text-display font-bold">Create your account</h1>
-      <p className="mt-1 text-ink-2">Free while you set up. Families never need an account.</p>
+      <p className="mt-1 text-ink-2">
+        {kind === "tutor"
+          ? "Free while you set up. Families never need an account."
+          : "Optional: the links your tutors send keep working without one."}
+      </p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
-        <Field label="Your name" htmlFor="name" hint="Families will see this name.">
-          <Input id="name" name="name" autoComplete="name" required maxLength={80} autoFocus />
+        <KindChoice value={kind} onChange={setKind} />
+        <Field label="Your name" htmlFor="name" hint={kind === "tutor" ? "Families will see this name." : undefined}>
+          <Input id="name" name="name" autoComplete="name" required maxLength={80} />
         </Field>
         <Field label="Email" htmlFor="email">
           <Input id="email" name="email" type="email" autoComplete="email" inputMode="email" required />

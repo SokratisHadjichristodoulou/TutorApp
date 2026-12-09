@@ -12,6 +12,15 @@ type Table<Row, Required extends keyof Row = never> = {
   Relationships: [];
 };
 
+/** What kind of account a signed-in user has. Set at sign-up; existing users are tutors. */
+export type AccountKind = "tutor" | "parent" | "student";
+
+export type AccountRow = {
+  user_id: string;
+  kind: AccountKind;
+  created_at: string;
+};
+
 export type TutorRow = {
   user_id: string;
   name: string;
@@ -211,6 +220,7 @@ export type EnquiryRow = {
 export type Database = {
   public: {
     Tables: {
+      accounts: Table<AccountRow, "user_id" | "kind">;
       tutors: Table<TutorRow, "user_id" | "name" | "email" | "calendar_token">;
       parents: Table<ParentRow, "tutor_id" | "portal_token">;
       students: Table<StudentRow, "tutor_id" | "name" | "student_token">;

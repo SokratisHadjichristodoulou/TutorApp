@@ -29,6 +29,11 @@ each parent, and a public page a tutor can choose to publish so new students fin
   either page.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
   calendars.
+- **Accounts for parents and students** (optional): sign-up asks "I'm a tutor", "I'm a parent"
+  or "I'm a student", and the database keeps the kind (`accounts`; everyone who signed up before
+  is a tutor). Parents and students land on their own Home (`/home`) and never on tutor pages; only
+  a tutor account can become a tutor, so they reach no tutor's records. The private links work as
+  before, with or without an account.
 - **Public profile** (`/profile`): a tutor can list the courses they teach ("GCSE Maths", "IB
   Physics HL", "French conversation for adults") on a page of their own, `/t/<name>`, with a
   photo, a headline, a few words about them, the languages they teach in, and whether they teach
@@ -121,10 +126,10 @@ Or without the CLI: open **SQL Editor** in the dashboard and run each file in or
 They create the tables, the row level security rules and the private `materials` storage bucket
 (25 MB per file).
 
-Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`
-and `20261125000100_tutor_directory.sql` only add tables, columns and functions, so the version
-before them keeps working with them. To run one file: `node scripts/supabase-admin.mjs migrate
-tutor_directory`.
+Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`,
+`20261125000100_tutor_directory.sql` and `20261209000100_account_kinds.sql` only add tables,
+columns and functions, so the version before them keeps working with them. To run one file:
+`node scripts/supabase-admin.mjs migrate tutor_directory`.
 
 ### Approving tutors
 
