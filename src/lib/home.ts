@@ -1,4 +1,4 @@
-import type { HomeParentPage } from "@/lib/data/portal";
+import { nextLessonLink, type HomeParentPage, type HomeStudentPage } from "@/lib/data/portal";
 import { buildLedger } from "@/lib/ledger";
 
 /**
@@ -124,4 +124,63 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
   tutors.sort((a, b) => Number(b.dueCents > 0) - Number(a.dueCents > 0) || a.tutorName.localeCompare(b.tutorName));
   const children = [...byChild.values()].sort((a, b) => a.name.localeCompare(b.name));
   return { tutors, coming: coming.slice(0, comingLimit), children };
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* A student's home                                                                               */
+/* ---------------------------------------------------------------------------------------------- */
+
+/** A tutor's next lesson on a student's home, with where to join it. */
+export type StudentHomeLesson = {
+  id: string;
+  token: string;
+  tutorName: string;
+  subject: string | null;
+  groupName: string | null;
+  startsAt: Date;
+  minutes: number;
+  link: string | null;
+};
+
+export type StudentHomework = { token: string; tutorName: string; text: string; setAt: Date };
+
+export type StudentHomeSummary = {
+  /** Each tutor's next lesson, soonest first. */
+  coming: StudentHomeLesson[];
+  /** Each tutor's latest homework, newest first. */
+  homework: StudentHomework[];
+  /** The pages themselves, by tutor and then course: where the materials and groups are. */
+  pages: HomeStudentPage[];
+};
+
+/**
+ * A student's home, from every student page they added: the next lesson with each tutor and the
+ * latest homework from each, side by side. The pages hold no money, so neither does this.
+ */
+export function summarizeStudentHome(pages: HomeStudentPage[]): StudentHomeSummary {
+  const coming: StudentHomeLesson[] = [];
+  const homework: StudentHomework[] = [];
+  for (const page of pages) {
+    const next = page.nextLesson;
+    if (next) {
+      coming.push({
+        id: next.id,
+        token: page.token,
+        tutorName: page.tutor.name,
+        subject: page.student.subject,
+        groupName: next.groupName,
+        startsAt: next.startsAt,
+        minutes: next.minutes,
+        link: nextLessonLink(page),
+      });
+    }
+    const set = page.homeworkLesson;
+    if (set?.homework) homework.push({ token: page.token, tutorName: page.tutor.name, text: set.homework, setAt: set.startsAt });
+  }
+  coming.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  homework.sort((a, b) => b.setAt.getTime() - a.setAt.getTime());
+  const sorted = [...pages].sort(
+    (a, b) => a.tutor.name.localeCompare(b.tutor.name) || (a.student.subject ?? "").localeCompare(b.student.subject ?? ""),
+  );
+  return { coming, homework, pages: sorted };
 }

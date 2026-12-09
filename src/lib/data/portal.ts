@@ -146,6 +146,16 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
   };
 }
 
+/**
+ * Where the next lesson is joined. A group lesson's link is the group's (or the tutor's): never the
+ * student's own one-to-one link.
+ */
+export function nextLessonLink(page: Pick<StudentPage, "nextLesson" | "student" | "tutor">): string | null {
+  const next = page.nextLesson;
+  if (!next) return null;
+  return next.meetingUrl ?? (next.groupName ? null : page.student.meetingUrl) ?? page.tutor.meetingUrl;
+}
+
 export type ParentLesson = Pick<
   Lesson,
   "id" | "studentId" | "startsAt" | "minutes" | "status" | "topic" | "summary" | "homework" | "priceCents" | "charged"
@@ -237,17 +247,22 @@ export type ParentHome = {
   lapsed: number;
 };
 
-/**
- * Everything a parent's account gathered: one page per tutor, read by the Worker in one go with
- * the account's own session. Null for an account that is not a parent's.
- */
-export async function parentHome(): Promise<ParentHome | null> {
+/** What /api/home answers for the signed-in account. Null when signed out or a tutor's. */
+async function readHome(): Promise<Row | null> {
   const token = await accessToken();
   if (!token) return null;
   const response = await fetch("/api/home", { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Could not load your home (${response.status})`);
-  const home = (await response.json()) as {
+  return (await response.json()) as Row;
+}
+
+/**
+ * Everything a parent's account gathered: one page per tutor, read by the Worker in one go with
+ * the account's own session. Null for an account that is not a parent's.
+ */
+export async function parentHome(): Promise<ParentHome | null> {
+  const home = (await readHome()) as {
     kind?: string;
     links?: { parent_id: string; tutor_id: string; token: string }[];
     lapsed?: unknown[];
@@ -255,8 +270,8 @@ export async function parentHome(): Promise<ParentHome | null> {
     students?: Row[];
     lessons?: Row[];
     transactions?: Row[];
-  };
-  if (home.kind !== "parent") return null;
+  } | null;
+  if (home?.kind !== "parent") return null;
   const pages: HomeParentPage[] = [];
   for (const link of home.links ?? []) {
     const tutor = (home.tutors ?? []).find((t) => String(t.user_id) === link.tutor_id);
@@ -268,4 +283,36 @@ export async function parentHome(): Promise<ParentHome | null> {
     pages.push({ ...toParentPage(link.parent_id, tutor, students, lessons, transactions), token: link.token });
   }
   return { pages, lapsed: (home.lapsed ?? []).length };
+}
+
+/** A student page on a student's account: the page as its link shows it, and the link. */
+export type HomeStudentPage = StudentPage & { token: string; studentId: string };
+
+export type StudentHome = {
+  pages: HomeStudentPage[];
+  /** Pages whose link the tutor has since replaced: added again from the new link. */
+  lapsed: number;
+};
+
+/**
+ * Everything a student's account gathered. The Worker lists the links; each page is then read as
+ * the link itself reads it, so a student's home never holds more than their pages do: no money.
+ * Null for an account that is not a student's.
+ */
+export async function studentHome(): Promise<StudentHome | null> {
+  const home = (await readHome()) as {
+    kind?: string;
+    links?: { student_id: string; token: string }[];
+    lapsed?: unknown[];
+  } | null;
+  if (home?.kind !== "student") return null;
+  const read = await Promise.all(
+    (home.links ?? []).map(async (link) => {
+      const page = await studentPageByToken(link.token);
+      return page ? { ...page, token: link.token, studentId: link.student_id } : null;
+    }),
+  );
+  const pages = read.filter((page): page is HomeStudentPage => page !== null);
+  // A page gone between the two reads counts as lapsed too: its link no longer opens it.
+  return { pages, lapsed: (home.lapsed ?? []).length + read.length - pages.length };
 }

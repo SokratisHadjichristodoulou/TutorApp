@@ -1645,6 +1645,91 @@ await step("accounts: a student signs up, lands on Home, and is kept out too", a
   return `${how}, account kind ${await offTutorPages()}`;
 });
 
+const studentShelf = () => mpage.getByRole("region", { name: /with Maria Rossi$/ });
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+await step("accounts: a student page offers a student account to someone signed out", async () => {
+  await spage.goto(studentPageUrl);
+  const invite = spage.getByRole("link", { name: "A free student account" });
+  await invite.waitFor({ timeout: 15000 });
+  if (!(await invite.getAttribute("href")).endsWith("/auth/sign-up?as=student")) throw new Error(await invite.getAttribute("href"));
+  if ((await spage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("signed out, yet offered Add to my account");
+});
+
+await step("accounts: a student adds a tutor's page, and Home shows the lesson to join, the homework and the materials", async () => {
+  await mpage.goto(`${base}/home`);
+  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
+  await mpage.goto(studentPageUrl);
+  const add = mpage.getByRole("button", { name: "Add to my account" });
+  await add.waitFor({ timeout: 15000 });
+  // What the page itself shows, to find again on Home.
+  const hasNext = (await mpage.getByRole("region", { name: "Next lesson" }).count()) > 0;
+  const hasHomework = (await mpage.getByRole("heading", { name: "Homework" }).count()) > 0;
+  await add.click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "Maria's page is on your account" }).waitFor({ timeout: 15000 });
+  await mpage.reload();
+  await mpage.getByText("On your account.").waitFor({ timeout: 15000 });
+
+  await mpage.getByRole("link", { name: "Open your home page" }).click();
+  await mpage.waitForURL("**/home", { timeout: 15000 });
+  const shelf = studentShelf();
+  await shelf.waitFor({ timeout: 15000 });
+  const file = shelf.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first();
+  await file.waitFor({ timeout: 15000 });
+  // Files open through the page's own link, as they do on the page.
+  const href = await file.getAttribute("href");
+  if (!href.startsWith(`/s/${studentPageUrl.split("/s/")[1]}/files/`)) throw new Error(`file link ${href}`);
+  const coming = mpage.getByRole("region", { name: "Coming up" });
+  await coming.waitFor();
+  if (hasNext) await coming.getByText("with Maria Rossi").first().waitFor();
+  if (hasHomework) await mpage.getByRole("region", { name: "Homework" }).getByText("From Maria").waitFor();
+  const text = await mpage.locator("body").innerText();
+  if (/€|How to pay|outstanding|\bDue\b|\bPaid\b/i.test(text)) throw new Error("money is visible on the student's home");
+  if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the student's home");
+  return [hasNext ? "next lesson" : "no lesson booked", hasHomework ? "homework" : "no homework", "materials"].join(", ");
+});
+
+await step("accounts: a student sends work from Home, and it reaches the tutor", async () => {
+  const shelf = studentShelf();
+  await shelf.locator('input[type="file"]').setInputFiles({ name: "sent-from-home.png", mimeType: "image/png", buffer: PIXEL });
+  await mpage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).waitFor({ timeout: 20000 });
+  await shelf.getByRole("link", { name: "sent-from-home.png", exact: true }).first().waitFor({ timeout: 15000 });
+  await page.goto(`${studentUrl}&tab=materials`);
+  await page.getByRole("link", { name: "sent-from-home.png", exact: true }).first().waitFor({ timeout: 15000 });
+});
+
+await step("accounts: when the tutor replaces the student's link, the page lapses until the new one is added", async () => {
+  await page.goto(studentUrl);
+  await page.getByRole("button", { name: "More for Alex Jansen", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New link for the student" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Make a new link" }).click();
+  await toast("New link ready");
+  await page.waitForFunction((old) => [...document.querySelectorAll("a")].some((a) => a.href.includes("/s/") && !a.href.endsWith(old)), studentPageUrl.split("/s/")[1]);
+  const fresh = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(0).getAttribute("href");
+  if (fresh === studentPageUrl) throw new Error("the student's link did not change");
+
+  await mpage.goto(`${base}/home`);
+  await mpage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
+  if ((await studentShelf().count()) > 0) throw new Error("the replaced link still shows the tutor's page");
+  await mpage.goto(fresh);
+  await mpage.getByRole("button", { name: "Add to my account" }).click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "on your account" }).waitFor({ timeout: 15000 });
+  await mpage.goto(`${base}/home`);
+  await studentShelf().waitFor({ timeout: 15000 });
+  if ((await mpage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after adding the new link");
+  studentPageUrl = fresh;
+});
+
+await step("accounts: a student can take a tutor's page off their account", async () => {
+  await mpage.getByRole("button", { name: "More for Maria Rossi" }).click();
+  await mpage.getByRole("menuitem", { name: "Remove from my account" }).click();
+  await mpage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).waitFor({ timeout: 15000 });
+  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
+  await mpage.goto(studentPageUrl);
+  await mpage.getByRole("button", { name: "Add to my account" }).waitFor({ timeout: 15000 });
+});
+
 await step("accounts: a tutor going to Home is sent to Today", async () => {
   await page.goto(`${base}/home`);
   await page.waitForURL("**/today", { timeout: 15000 });

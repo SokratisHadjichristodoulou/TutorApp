@@ -36,8 +36,12 @@ each parent, and a public page a tutor can choose to publish so new students fin
   before, with or without an account. On a parent page, a signed-in parent can choose **Add to my
   account** (holding the link is the proof; `parent_links`); their Home then shows every tutor
   they added: what each is owed and how to pay, the lessons coming up, and each child's homework
-  and last lesson. When a tutor replaces a parent's link, the page drops off that account until
-  the new link is added. A parent can remove a tutor's page from their account.
+  and last lesson. A student does the same on their student page (`student_links`); their Home
+  shows each tutor's next lesson with Join, the latest homework from each, and each tutor's groups
+  and materials, where they also send work in. Never money: each page is read through its own
+  link, as the link itself reads it. When a tutor replaces a link (or archives the student), the
+  page drops off that account until the new link is added. A parent or student can remove a
+  tutor's page from their account.
 - **Public profile** (`/profile`): a tutor can list the courses they teach ("GCSE Maths", "IB
   Physics HL", "French conversation for adults") on a page of their own, `/t/<name>`, with a
   photo, a headline, a few words about them, the languages they teach in, and whether they teach
@@ -131,8 +135,8 @@ They create the tables, the row level security rules and the private `materials`
 (25 MB per file).
 
 Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`,
-`20261125000100_tutor_directory.sql`, `20261209000100_account_kinds.sql` and
-`20261209000200_parent_links.sql` only add tables,
+`20261125000100_tutor_directory.sql`, `20261209000100_account_kinds.sql`,
+`20261209000200_parent_links.sql` and `20261209000300_student_links.sql` only add tables,
 columns and functions, so the version before them keeps working with them. To run one file:
 `node scripts/supabase-admin.mjs migrate tutor_directory`.
 
