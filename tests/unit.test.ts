@@ -39,6 +39,7 @@ import {
 import { A4, buildPdf } from "@/components/whiteboard/pdf";
 import { upgradeBoard } from "@/components/whiteboard/store";
 import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
+import { ACCOUNT_KINDS, homeOf, readKind } from "@/lib/accounts";
 import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
 import {
@@ -1005,4 +1006,15 @@ test("directory: the public pages ask the database's two public functions, with 
   assert.deepEqual(nowhere.calls, []);
   const unlisted = await withRecordedCalls(null, () => tutorPage("nobody-here"));
   assert.equal(unlisted.result, null);
+});
+
+test("accounts: a parent or student starts on Home, a tutor on Today, and anything unknown is a tutor", () => {
+  assert.deepEqual(ACCOUNT_KINDS.map((k) => k.kind), ["tutor", "parent", "student"]);
+  assert.equal(readKind("parent"), "parent");
+  assert.equal(readKind("student"), "student");
+  // Accounts made before the choice existed, and anything odd sent by hand, are tutors.
+  for (const odd of [undefined, null, "", "tutor", "admin", "Parent", 1]) assert.equal(readKind(odd), "tutor");
+  assert.equal(homeOf("tutor"), "/today");
+  assert.equal(homeOf("parent"), "/home");
+  assert.equal(homeOf("student"), "/home");
 });
