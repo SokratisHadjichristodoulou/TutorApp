@@ -1,22 +1,45 @@
 "use client";
 
-import { LogOut, Search } from "lucide-react";
+import { ChevronRight, LogOut, MoreHorizontal, Search, Trash2 } from "lucide-react";
+import { useState, useTransition, type ReactNode } from "react";
+import { toast } from "sonner";
 import Link from "@/components/link";
 import { Wordmark } from "@/components/logo";
 import { Loaded } from "@/components/shell/loaded";
-import { Button, buttonClass } from "@/components/ui/button";
+import { Button, IconButton, buttonClass } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/layout";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
+import { DateStamp, Stamped } from "@/components/ui/stamps";
+import { StudentDot } from "@/components/ui/student";
+import { removeParentPage } from "@/lib/actions/accounts";
 import { signOut } from "@/lib/actions/settings";
-import { requireMember } from "@/lib/session";
-import { firstName } from "@/lib/share";
+import { parentHome } from "@/lib/data/portal";
+import { summarizeHome, type HomeSummary, type HomeTutor } from "@/lib/home";
+import { formatMoney } from "@/lib/money";
+import { requireMember, type Member } from "@/lib/session";
+import { firstName, firstNames, owedFor } from "@/lib/share";
+import { dayKey, fmtDayShort, fmtTimeRange, stampParts } from "@/lib/time";
 
 /**
- * Home for a parent's or a student's account. Their records still live with each tutor and are
- * reached through the private link each tutor sends; this page is where those links will come
- * together. It reads nothing of any tutor's records.
+ * Home for a parent's or a student's account. A parent sees every tutor's page they added
+ * ("Add to my account" on the page a tutor sent): what each tutor is owed, the lessons coming up
+ * and each child's homework. The records stay with each tutor; this page reads them through the
+ * Worker with the account's own session, for the pages it added and nothing else.
  */
 async function loadHome() {
   const member = await requireMember();
+  if (member.kind !== "parent") return <MemberFrame member={member}>{StudentSoon}</MemberFrame>;
+  const home = await parentHome();
+  const summary = summarizeHome(home?.pages ?? [], new Date());
+  return (
+    <MemberFrame member={member}>
+      <ParentHome summary={summary} lapsed={home?.lapsed ?? 0} />
+    </MemberFrame>
+  );
+}
+
+function MemberFrame({ member, children }: { member: Member; children: ReactNode }) {
   const parent = member.kind === "parent";
   return (
     <>
@@ -40,18 +63,7 @@ async function loadHome() {
             {parent ? "Your children's lessons, from every tutor, in one place." : "Your lessons, from every tutor, in one place."}
           </p>
         </div>
-
-        <section aria-labelledby="links-heading" className="card px-5 py-5">
-          <h2 id="links-heading" className="text-lead font-bold">
-            Your tutors&apos; pages
-          </h2>
-          <p className="mt-1 max-w-[60ch] text-ink-2">
-            {parent
-              ? "Each tutor sends you a private link to your children's lessons, homework and what you owe. Soon you can add those links here and see every tutor on this page. Until then, keep using the links: they work as before."
-              : "Each tutor sends you a private link to your lessons, homework and materials. Soon you can add those links here and see every tutor on this page. Until then, keep using the links: they work as before."}
-          </p>
-        </section>
-
+        {children}
         <section aria-labelledby="find-heading" className="card flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-5">
           <div className="min-w-0 max-w-[46ch]">
             <h2 id="find-heading" className="text-lead font-bold">
@@ -66,6 +78,221 @@ async function loadHome() {
         </section>
       </main>
     </>
+  );
+}
+
+const StudentSoon = (
+  <section aria-labelledby="links-heading" className="card px-5 py-5">
+    <h2 id="links-heading" className="text-lead font-bold">
+      Your tutors&apos; pages
+    </h2>
+    <p className="mt-1 max-w-[60ch] text-ink-2">
+      Each tutor sends you a private link to your lessons, homework and materials. Soon you can add those links here and
+      see every tutor on this page. Until then, keep using the links: they work as before.
+    </p>
+  </section>
+);
+
+/** Times on the home page are the viewer's own: the tutors may be in different time zones. */
+const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number }) {
+  const tz = here();
+  const today = dayKey(new Date(), tz);
+  const { tutors, coming, children } = summary;
+
+  return (
+    <>
+      {lapsed > 0 ? (
+        <p role="status" className="rounded-panel border border-warn-line bg-warn-soft px-4 py-3 text-warn">
+          {lapsed === 1 ? "One tutor has" : `${lapsed} tutors have`} sent you a new link since you added their page. Open the
+          new link and choose Add to my account again.
+        </p>
+      ) : null}
+
+      {tutors.length === 0 ? (
+        <section aria-labelledby="start-heading" className="card px-5 py-5">
+          <h2 id="start-heading" className="text-lead font-bold">
+            Add your first tutor
+          </h2>
+          <p className="mt-1 max-w-[60ch] text-ink-2">
+            Each tutor sends you a private link to your children&apos;s page. Open it while you are signed in and choose{" "}
+            <span className="font-semibold text-ink">Add to my account</span>. Every tutor you add shows here, side by side.
+          </p>
+        </section>
+      ) : (
+        <>
+          <section aria-labelledby="pay-heading" className="card">
+            <h2 id="pay-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
+              To pay
+            </h2>
+            <ul>
+              {tutors.map((tutor) => (
+                <TutorRow key={tutor.parentId} tutor={tutor} />
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="coming-heading" className="card">
+            <h2 id="coming-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
+              Coming up
+            </h2>
+            {coming.length === 0 ? (
+              <p className="px-4 pb-4 text-ink-2 sm:px-5">No lessons booked yet.</p>
+            ) : (
+              <ul>
+                {coming.map((lesson) => (
+                  <li key={lesson.id} className="sep flex items-center gap-3 px-4 py-3 sm:px-5">
+                    <DateStamp parts={stampParts(lesson.startsAt, tz)} tone="upcoming" />
+                    <div className="min-w-0 flex-1">
+                      <p dir="auto" className="truncate text-left font-semibold">
+                        {lesson.child}
+                        <span className="font-normal text-ink-2">
+                          {" "}
+                          with {lesson.tutorName}
+                          {lesson.groupName ? ` · ${lesson.groupName}` : lesson.subject ? ` · ${lesson.subject}` : ""}
+                        </span>
+                      </p>
+                      <p className="text-ink-2 tabular-nums">
+                        {fmtDayShort(dayKey(lesson.startsAt, tz), today)}, {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
+                        {lesson.topic ? ` · ${lesson.topic}` : ""}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {children.map((child) => (
+            <section key={child.name} aria-label={child.name} className="card">
+              <h2 dir="auto" className="flex items-center gap-2.5 px-4 pt-4 pb-1 text-left text-lead font-bold sm:px-5">
+                <StudentDot hue={child.hue} />
+                {child.name}
+              </h2>
+              <ul>
+                {child.tutors.map((entry) => (
+                  <li key={entry.token} className="sep px-4 py-3 sm:px-5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <p dir="auto" className="min-w-0 text-left font-semibold">
+                        {entry.subject ?? "Lessons"} <span className="font-normal text-ink-2">with {entry.tutorName}</span>
+                      </p>
+                      <a href={`/p/${entry.token}`} className="inline-flex shrink-0 items-center gap-0.5 text-meta font-semibold text-primary">
+                        Record
+                        <ChevronRight className="size-4" aria-hidden="true" />
+                      </a>
+                    </div>
+                    {entry.homework ? (
+                      <p dir="auto" className="mt-1 text-left whitespace-pre-wrap">
+                        <span className="text-meta font-semibold text-ink-2">
+                          Homework, {fmtDayShort(dayKey(entry.homework.setAt, tz), today)}:{" "}
+                        </span>
+                        {entry.homework.text}
+                      </p>
+                    ) : null}
+                    <p className="mt-1 text-meta text-ink-2 tabular-nums">
+                      {[
+                        entry.last
+                          ? `Last lesson ${fmtDayShort(dayKey(entry.last.at, tz), today)}${entry.last.topic ? `: ${entry.last.topic}` : ""}`
+                          : "No lessons yet",
+                        entry.next ? `next ${fmtDayShort(dayKey(entry.next, tz), today)}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+/** One tutor: what they are owed, how to pay, the full page, and taking it off the account. */
+function TutorRow({ tutor }: { tutor: HomeTutor }) {
+  const [removing, setRemoving] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const money = (cents: number) => formatMoney(cents, tutor.currency);
+  const owed = owedFor(tutor.unpaidLessons, tutor.unpaidMonths);
+  const tutorFirst = firstName(tutor.tutorName) || tutor.tutorName;
+
+  return (
+    <li aria-label={tutor.tutorName} className="sep px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p dir="auto" className="truncate text-left font-semibold">
+            {tutor.tutorName}
+          </p>
+          <p dir="auto" className="truncate text-left text-ink-2">
+            {firstNames(tutor.childNames)}
+          </p>
+        </div>
+        <div className="shrink-0 text-right">
+          {tutor.dueCents > 0 ? (
+            <>
+              <p className="font-bold text-due tabular-nums">{money(tutor.dueCents)}</p>
+              {owed ? <p className="text-meta text-ink-2">{owed} unpaid</p> : null}
+            </>
+          ) : tutor.creditCents > 0 ? (
+            <p className="text-upcoming tabular-nums">{money(tutor.creditCents)} credit</p>
+          ) : tutor.everCharged ? (
+            <Stamped tone="done">All paid</Stamped>
+          ) : (
+            <p className="text-ink-2">Nothing yet</p>
+          )}
+        </div>
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton label={`More for ${tutor.tutorName}`}>
+                <MoreHorizontal className="size-5" aria-hidden="true" />
+              </IconButton>
+            }
+          />
+          <MenuContent>
+            <MenuItem danger onClick={() => setRemoving(true)}>
+              <Trash2 aria-hidden="true" />
+              Remove from my account
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </div>
+      {tutor.dueCents > 0 && tutor.paymentNote ? (
+        <div className="mt-2 rounded-[12px] bg-sunken/70 px-3.5 py-2.5">
+          <p className="text-meta font-semibold text-ink-2">How to pay {tutorFirst}</p>
+          <p dir="auto" className="text-left whitespace-pre-wrap">
+            {tutor.paymentNote}
+          </p>
+        </div>
+      ) : null}
+      <a href={`/p/${tutor.token}`} className="mt-2 inline-flex items-center gap-0.5 font-semibold text-primary">
+        Statement and messages
+        <ChevronRight className="size-4" aria-hidden="true" />
+      </a>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title={`Remove ${tutor.tutorName}?`}
+        confirmLabel="Remove"
+        pending={pending}
+        onConfirm={() =>
+          startTransition(async () => {
+            const result = await removeParentPage(tutor.parentId);
+            if (!result.ok) return void toast.error(result.error);
+            setRemoving(false);
+            toast.success(`${tutor.tutorName} is off your account`);
+          })
+        }
+      >
+        <p>
+          {tutorFirst}&apos;s page leaves your home page. The link {tutorFirst} sent still opens it, and you can add it
+          again from there.
+        </p>
+      </ConfirmDialog>
+    </li>
   );
 }
 

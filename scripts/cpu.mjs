@@ -116,6 +116,16 @@ const { data: listed } = await admin
   .eq("published", true)
   .not("approved_at", "is", null)
   .maybeSingle();
+// The test parent's account, when it exists (the e2e signs it up): its Home reads every tutor's
+// page it added, in one request to the Worker.
+const parentSession = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+  method: "POST",
+  headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, "content-type": "application/json" },
+  body: JSON.stringify({ email: process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com", password: process.env.DEV_TEST_PASSWORD }),
+})
+  .then((r) => r.json())
+  .then((session) => session.access_token ?? null, () => null);
+
 const enquiry = (extra) =>
   JSON.stringify({ name: "CPU test", email: "cpu-test@example.com", forWhom: "me", message: "A request sent by scripts/cpu.mjs to measure the Worker.", took: 9000, ...extra });
 
@@ -134,6 +144,7 @@ if (paths.length === 0) {
     // The Worker.
     `/api/s/${student.student_token}`,
     `/api/p/${parent.portal_token}`,
+    ...(parentSession ? ["PARENT /api/home"] : []),
     `/cal/${student.student_token}.ics`,
     `/cal/${parent.portal_token}.ics`,
     ...(file ? [`/files/${file.id}`, `/s/${file.students.student_token}/files/${file.id}`] : []),
@@ -156,12 +167,17 @@ const show = (path) =>
     .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, "<id>");
 const publicLink = (path) => /^\/(api\/)?(s|p|cal|t)\//.test(path) || path === "/find";
 const get = async (target) => {
-  const [, method = "GET", path, body] = /^(?:(POST) )?(\S+)(?: (.*))?$/.exec(target);
+  // "PARENT /api/home": as the test parent's account, not the tutor's.
+  const asParent = target.startsWith("PARENT ");
+  const [, method = "GET", path, body] = /^(?:(POST) )?(\S+)(?: (.*))?$/.exec(target.replace(/^PARENT /, ""));
   const response = await fetch(`${base}${path}`, {
     method,
     redirect: "manual",
     // A browser names the page a form was sent from; a visitor's request is refused without it.
-    headers: { ...(publicLink(path) ? {} : { cookie }), ...(body ? { "content-type": "application/json", origin: base } : {}) },
+    headers: {
+      ...(asParent ? { authorization: `Bearer ${parentSession}` } : publicLink(path) ? {} : { cookie }),
+      ...(body ? { "content-type": "application/json", origin: base } : {}),
+    },
     body,
   });
   const bytes = (await response.arrayBuffer()).byteLength;

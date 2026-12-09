@@ -1,4 +1,5 @@
 import type { Lesson, Material, Student, Transaction, Tutor } from "@/lib/db/schema";
+import { accessToken } from "@/lib/session";
 import { isToken } from "@/lib/tokens";
 
 /**
@@ -154,6 +155,8 @@ export type ParentLesson = Pick<
 };
 
 export type ParentPage = {
+  /** The tutor's record of this parent (not a secret): how an account knows it added this page. */
+  parentId: string;
   tutor: Pick<Tutor, "name" | "email" | "phone" | "timezone" | "currency" | "paymentNote">;
   children: {
     student: Pick<Student, "id" | "name" | "subject" | "hue" | "studentToken" | "billing" | "monthlyCents">;
@@ -168,8 +171,12 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
   const page = await read(`/api/p/${token}`);
   const tutor = page?.tutors[0];
   if (!page || !tutor || page.students.length === 0) return null;
+  return toParentPage(String((page as Row).parent_id ?? ""), tutor, page.students, page.lessons, page.transactions);
+}
 
-  const lessons: ParentLesson[] = page.lessons.map((l) => ({
+/** One parent's page, from the rows the Worker answers with (/api/p/<link> or /api/home). */
+function toParentPage(parentId: string, tutor: Row, students: Row[], lessonRows: Row[], transactionRows: Row[]): ParentPage {
+  const lessons: ParentLesson[] = lessonRows.map((l) => ({
     id: String(l.id),
     studentId: String(l.student_id),
     startsAt: new Date(String(l.starts_at)),
@@ -182,7 +189,7 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
     charged: l.charged === true,
     groupName: groupName(l),
   }));
-  const transactions: Transaction[] = page.transactions.map((t) => ({
+  const transactions: Transaction[] = transactionRows.map((t) => ({
     id: String(t.id),
     tutorId: "",
     studentId: String(t.student_id),
@@ -196,6 +203,7 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
   }));
 
   return {
+    parentId,
     tutor: {
       name: String(tutor.name),
       email: String(tutor.email),
@@ -204,7 +212,7 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
       currency: String(tutor.currency),
       paymentNote: text(tutor.payment_note),
     },
-    children: page.students.map((s) => ({
+    children: students.map((s) => ({
       student: {
         id: String(s.id),
         name: String(s.name),
@@ -218,4 +226,46 @@ export async function parentPageByToken(token: string): Promise<ParentPage | nul
       transactions: transactions.filter((t) => t.studentId === s.id),
     })),
   };
+}
+
+/** A parent page on a parent's account, with the link that opens it in full. */
+export type HomeParentPage = ParentPage & { token: string };
+
+export type ParentHome = {
+  pages: HomeParentPage[];
+  /** Pages whose link the tutor has since replaced: added again from the new link. */
+  lapsed: number;
+};
+
+/**
+ * Everything a parent's account gathered: one page per tutor, read by the Worker in one go with
+ * the account's own session. Null for an account that is not a parent's.
+ */
+export async function parentHome(): Promise<ParentHome | null> {
+  const token = await accessToken();
+  if (!token) return null;
+  const response = await fetch("/api/home", { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Could not load your home (${response.status})`);
+  const home = (await response.json()) as {
+    kind?: string;
+    links?: { parent_id: string; tutor_id: string; token: string }[];
+    lapsed?: unknown[];
+    tutors?: Row[];
+    students?: Row[];
+    lessons?: Row[];
+    transactions?: Row[];
+  };
+  if (home.kind !== "parent") return null;
+  const pages: HomeParentPage[] = [];
+  for (const link of home.links ?? []) {
+    const tutor = (home.tutors ?? []).find((t) => String(t.user_id) === link.tutor_id);
+    const students = (home.students ?? []).filter((s) => String(s.parent_id) === link.parent_id);
+    if (!tutor || students.length === 0) continue;
+    const ids = new Set(students.map((s) => String(s.id)));
+    const lessons = (home.lessons ?? []).filter((l) => ids.has(String(l.student_id)));
+    const transactions = (home.transactions ?? []).filter((t) => ids.has(String(t.student_id)));
+    pages.push({ ...toParentPage(link.parent_id, tutor, students, lessons, transactions), token: link.token });
+  }
+  return { pages, lapsed: (home.lapsed ?? []).length };
 }
