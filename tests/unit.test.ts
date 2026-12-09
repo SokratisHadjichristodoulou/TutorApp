@@ -46,6 +46,7 @@ import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
 import {
   ENQUIRY_FIELDS,
+  MEMBER_REQUESTS,
   PARENT_HOME,
   PARENT_PAGE,
   STUDENT_HOME,
@@ -289,7 +290,13 @@ const PARENT_ID = "33333333-3333-4333-8333-333333333333";
  */
 async function withFakeSupabase<T>(
   run: () => Promise<T>,
-  options: { user?: { id: string; kind: string }; linkToken?: string; archived?: boolean } = {},
+  options: {
+    user?: { id: string; kind: string };
+    linkToken?: string;
+    archived?: boolean;
+    requestStatus?: string;
+    unlisted?: boolean;
+  } = {},
 ): Promise<{ result: T; asked: string[]; sent: string[] }> {
   const asked: string[] = [];
   const sent: string[] = [];
@@ -314,6 +321,8 @@ async function withFakeSupabase<T>(
     group_members: { group_id: GROUP_ID, student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: GROUP_ID, name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
     materials: { id: "m1", kind: "file", title: "Worksheet", storage_key: "t/x/s/y/z/w.pdf", file_name: "w.pdf", from_family: false, shared: true, created_at: "2026-11-10T10:00:00Z", set_id: "set1", material_sets: { id: "set1", title: "Lesson 3", description: "Fractions", tutor_id: TUTOR_ID, student_id: STUDENT_ID } },
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
+    enquiries: { id: "e1", tutor_id: TUTOR_ID, account_id: ACCOUNT_ID, account_kind: options.user?.kind, course_title: "GCSE Maths", from_name: "Sofie Jansen", email: "sofie@example.com", phone: "+357 99 123456", message: "PRIVATE: my son struggles with algebra", sender_key: "k".repeat(32), for_whom: "child", student_name: "Sam", status: options.requestStatus ?? "new", student_id: null, created_at: "2026-12-08T10:00:00Z", answered_at: null },
+    tutor_profiles: { tutor_id: TUTOR_ID, display_name: "Maria R.", slug: "maria-rossi", headline: "Maths", published: !options.unlisted, approved_at: "2026-11-01T00:00:00Z", photo_key: null },
   };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1072,7 +1081,7 @@ test("worker: a parent's account home reads only the pages it added, and never f
   }
   for (const select of Object.values(PARENT_HOME)) assert.doesNotMatch(select, /storage|file|notes|url/);
   // However many tutors: the same few reads (the free plan allows 50 a request).
-  assert.ok(asked.length <= 8, `${asked.length} requests`);
+  assert.ok(asked.length <= 10, `${asked.length} requests`);
 });
 
 test("worker: a page whose link the tutor has replaced lapses, and nothing of it is read", async () => {
@@ -1157,7 +1166,8 @@ test("worker: a student's home lists the pages it added, and lapses one whose li
 
   const live = await home();
   const body = await live.result.text();
-  assert.equal(body, JSON.stringify({ kind: "student", links: [{ student_id: STUDENT_ID, token: STUDENT_TOKEN }], lapsed: [] }));
+  const sent = [{ id: "e1", tutor: "Maria R.", slug: "maria-rossi", course: "GCSE Maths", child: "Sam", sent_at: "2026-12-08T10:00:00Z", answer: "waiting" }];
+  assert.equal(body, JSON.stringify({ kind: "student", links: [{ student_id: STUDENT_ID, token: STUDENT_TOKEN }], lapsed: [], requests: sent }));
   assert.ok(live.asked.some((q) => q.includes(`student_links?account_id=eq.${ACCOUNT_ID}`)), "only this account's own pages");
   // The home itself reads no lessons, files or money: each page is read through its own link.
   assert.ok(!live.asked.some((q) => /\/(lessons|materials|transactions|tutors)\?/.test(q)), live.asked.join("\n"));
@@ -1167,7 +1177,7 @@ test("worker: a student's home lists the pages it added, and lapses one whose li
     const lapsed = await home(options);
     assert.equal(
       await lapsed.result.text(),
-      JSON.stringify({ kind: "student", links: [], lapsed: [{ student_id: STUDENT_ID }] }),
+      JSON.stringify({ kind: "student", links: [], lapsed: [{ student_id: STUDENT_ID }], requests: sent }),
       JSON.stringify(options),
     );
   }
@@ -1270,4 +1280,89 @@ test("student home: each tutor's next lesson soonest first, with the right Join 
   assert.deepEqual(home.pages.map((p) => p.tutor.name), ["Ana Silva", "Ben Ortiz", "Maria Rossi"]);
   assert.doesNotMatch(JSON.stringify(home), /cents|currency|payment/);
   assert.deepEqual(summarizeStudentHome([]), { coming: [], homework: [], pages: [] });
+});
+
+test("worker: an account's home lists the requests it sent, and never the message, the contact details or a spam mark", async () => {
+  for (const kind of ["parent", "student"]) {
+    const answers: Record<string, string> = { new: "waiting", spam: "waiting", accepted: "added", declined: "declined" };
+    for (const [status, answer] of Object.entries(answers)) {
+      const { result, asked } = await withFakeSupabase(() => handle(signedIn("/api/home"), env), {
+        user: { id: ACCOUNT_ID, kind },
+        requestStatus: status,
+      });
+      const body = await result.text();
+      const requests = (JSON.parse(body) as { requests: Record<string, unknown>[] }).requests;
+      assert.deepEqual(requests, [
+        { id: "e1", tutor: "Maria R.", slug: "maria-rossi", course: "GCSE Maths", child: "Sam", sent_at: "2026-12-08T10:00:00Z", answer },
+      ], `${kind} ${status}`);
+      assert.ok(asked.some((q) => q.includes(`enquiries?account_id=eq.${ACCOUNT_ID}`)), "only this account's own requests");
+      assert.doesNotMatch(body, /spam|PRIVATE|algebra|sofie@|\+357|sender_key|kkkk/);
+    }
+  }
+  // A tutor who has since unpublished keeps their name on the list, but not a link to the page.
+  const unlisted = await withFakeSupabase(() => handle(signedIn("/api/home"), env), { user: { id: ACCOUNT_ID, kind: "student" }, unlisted: true });
+  assert.equal((JSON.parse(await unlisted.result.text()) as { requests: { slug: unknown }[] }).requests[0].slug, null);
+  for (const select of Object.values(MEMBER_REQUESTS)) assert.doesNotMatch(select, /message|email|phone|sender|account/);
+});
+
+/** The Worker sending a request, with Supabase answering as a signed-in account of `kind`. */
+async function sendAs(kind: string | null, body: Record<string, unknown>) {
+  const calls: { url: string; body: string }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, body: typeof init?.body === "string" ? init.body : "" });
+    if (url.endsWith("/auth/v1/user"))
+      return kind
+        ? new Response(JSON.stringify({ id: ACCOUNT_ID, email: "sofie@example.com", user_metadata: { name: "Sofie Jansen" } }))
+        : new Response("{}", { status: 401 });
+    if (url.includes("/rest/v1/accounts?")) return new Response(JSON.stringify([{ kind }]));
+    return new Response(JSON.stringify("sent"));
+  }) as typeof fetch;
+  try {
+    const result = await post("/api/t/maria-georgiou/enquiries", body, {
+      origin: "https://app.example",
+      "cf-connecting-ip": "203.0.113.7",
+      authorization: "Bearer session",
+    });
+    const stored = calls.find((call) => call.url.endsWith("/rpc/record_enquiry"));
+    return { result: await result.json(), sent: stored ? (JSON.parse(stored.body) as Record<string, unknown>) : null };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("worker: a request sent from a parent's or student's account carries it, with the account's own name and email", async () => {
+  // Nothing filled in but the message, sent in one tap: the account is who it is from.
+  const bare = { name: "", email: "", phone: "", forWhom: "me", studentName: "Sam", message: "Hello Maria, I'd like lessons for my child.", courseId: "", website: "", took: 0 };
+  const parent = await sendAs("parent", { ...bare, name: "Someone Else", email: "else@example.com" });
+  assert.deepEqual(parent.result, { ok: true, data: null });
+  assert.equal(parent.sent?.p_name, "Sofie Jansen");
+  assert.equal(parent.sent?.p_email, "sofie@example.com");
+  assert.equal(parent.sent?.p_for, "child");
+  assert.equal(parent.sent?.p_student, "Sam");
+  assert.equal(parent.sent?.p_account, ACCOUNT_ID);
+  assert.equal(parent.sent?.p_account_kind, "parent");
+  assert.deepEqual(Object.keys(parent.sent ?? {}).sort(), [...ENQUIRY_FIELDS].sort());
+
+  const student = await sendAs("student", { ...bare, forWhom: "child" });
+  assert.equal(student.sent?.p_for, "me");
+  assert.equal(student.sent?.p_student, null);
+  assert.equal(student.sent?.p_account_kind, "student");
+
+  // The hidden field still gives a program away, account or not: nothing is stored.
+  const program = await sendAs("parent", { ...bare, website: "https://spam.example" });
+  assert.deepEqual(program.result, { ok: true, data: null });
+  assert.equal(program.sent, null);
+
+  // A tutor's session, or one that has expired, writes like any visitor: the form, no account.
+  for (const kind of ["tutor", null]) {
+    const visitor = await sendAs(kind, { ...request, took: 9000 });
+    assert.equal(visitor.sent?.p_name, "Anna Petrou");
+    assert.equal(visitor.sent?.p_account, null);
+    assert.equal(visitor.sent?.p_account_kind, null);
+    // ... and is still held to the time a person takes.
+    const hasty = await sendAs(kind, { ...request, took: 0 });
+    assert.equal(hasty.sent, null);
+  }
 });

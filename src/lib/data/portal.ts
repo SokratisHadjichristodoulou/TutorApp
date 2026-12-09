@@ -241,10 +241,46 @@ function toParentPage(parentId: string, tutor: Row, students: Row[], lessonRows:
 /** A parent page on a parent's account, with the link that opens it in full. */
 export type HomeParentPage = ParentPage & { token: string };
 
+/** A request the account sent from a tutor's page, as its home lists it. */
+export type MemberRequest = {
+  id: string;
+  /** The tutor's public name. */
+  tutor: string;
+  /** Their page, while it is still listed. */
+  slug: string | null;
+  course: string | null;
+  /** A parent's request: the child's first name, if they gave it. */
+  child: string | null;
+  sentAt: Date;
+  /** What the tutor did: added them as a student, declined, or nothing yet. */
+  answer: "added" | "declined" | "waiting";
+};
+
+function toRequests(rows: unknown): MemberRequest[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: Row) => {
+    if (typeof row.id !== "string") return [];
+    const answer = row.answer === "added" || row.answer === "declined" ? row.answer : "waiting";
+    return [
+      {
+        id: row.id,
+        tutor: text(row.tutor) ?? "A tutor",
+        slug: text(row.slug),
+        course: text(row.course),
+        child: text(row.child),
+        sentAt: new Date(String(row.sent_at)),
+        answer,
+      },
+    ];
+  });
+}
+
 export type ParentHome = {
   pages: HomeParentPage[];
   /** Pages whose link the tutor has since replaced: added again from the new link. */
   lapsed: number;
+  /** The requests sent from tutors' pages, newest first. */
+  requests: MemberRequest[];
 };
 
 /** What /api/home answers for the signed-in account. Null when signed out or a tutor's. */
@@ -270,6 +306,7 @@ export async function parentHome(): Promise<ParentHome | null> {
     students?: Row[];
     lessons?: Row[];
     transactions?: Row[];
+    requests?: unknown;
   } | null;
   if (home?.kind !== "parent") return null;
   const pages: HomeParentPage[] = [];
@@ -282,7 +319,7 @@ export async function parentHome(): Promise<ParentHome | null> {
     const transactions = (home.transactions ?? []).filter((t) => ids.has(String(t.student_id)));
     pages.push({ ...toParentPage(link.parent_id, tutor, students, lessons, transactions), token: link.token });
   }
-  return { pages, lapsed: (home.lapsed ?? []).length };
+  return { pages, lapsed: (home.lapsed ?? []).length, requests: toRequests(home.requests) };
 }
 
 /** A student page on a student's account: the page as its link shows it, and the link. */
@@ -292,6 +329,8 @@ export type StudentHome = {
   pages: HomeStudentPage[];
   /** Pages whose link the tutor has since replaced: added again from the new link. */
   lapsed: number;
+  /** The requests sent from tutors' pages, newest first. */
+  requests: MemberRequest[];
 };
 
 /**
@@ -304,6 +343,7 @@ export async function studentHome(): Promise<StudentHome | null> {
     kind?: string;
     links?: { student_id: string; token: string }[];
     lapsed?: unknown[];
+    requests?: unknown;
   } | null;
   if (home?.kind !== "student") return null;
   const read = await Promise.all(
@@ -314,5 +354,9 @@ export async function studentHome(): Promise<StudentHome | null> {
   );
   const pages = read.filter((page): page is HomeStudentPage => page !== null);
   // A page gone between the two reads counts as lapsed too: its link no longer opens it.
-  return { pages, lapsed: (home.lapsed ?? []).length + read.length - pages.length };
+  return {
+    pages,
+    lapsed: (home.lapsed ?? []).length + read.length - pages.length,
+    requests: toRequests(home.requests),
+  };
 }
