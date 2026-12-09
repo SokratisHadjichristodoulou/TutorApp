@@ -2,6 +2,7 @@
 
 import { CalendarPlus, ChevronRight, FolderOpen, Mail, MessageCircle, Phone } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { AccountInvite, AddToAccount } from "@/components/portal/add-to-account";
 import { Loaded } from "@/components/shell/loaded";
 import { NotHere } from "@/components/shell/not-here";
 import { Statement } from "@/components/students/statement";
@@ -91,6 +92,8 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
+        {/* Only for a signed-in parent: keep this page on their account. */}
+        <AddToAccount token={token} parentId={page.parentId} tutorFirst={tutorFirst} />
         {/* The first thing a parent comes for: is anything due, and how do I pay it. */}
         <section className="card">
           <div className="p-4 sm:p-5">
@@ -431,11 +434,12 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
           Add {several ? "all the lessons" : "the lessons"} to your calendar
         </a>
 
-        <footer className="px-1 pb-10 text-meta text-ink-3">
+        <footer className="flex flex-col gap-2 px-1 pb-10 text-meta text-ink-3">
           <p>
             Times are shown in {zoneCity(tz)} time. This page is private to you: anyone with the
             link can open it, so share it only with people who should see it.
           </p>
+          <AccountInvite />
         </footer>
       </main>
     </>

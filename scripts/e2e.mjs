@@ -1564,11 +1564,84 @@ await step("accounts: a parent is kept off tutor pages and gets nothing of any t
   `account kind ${await offTutorPages()}`,
 );
 
+const tutorRow = () => mpage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" });
+await step("accounts: a parent page offers a parent account to someone signed out", async () => {
+  await spage.goto(parentPageUrl);
+  await spage.getByText("Have more than one tutor?").waitFor({ timeout: 15000 });
+  if ((await spage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("signed out, yet offered Add to my account");
+});
+
+await step("accounts: a parent adds a tutor's page, and Home shows what is owed, the lessons and the children", async () => {
+  await mpage.goto(`${base}/home`);
+  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
+  await mpage.goto(parentPageUrl);
+  const add = mpage.getByRole("button", { name: "Add to my account" });
+  await add.waitFor({ timeout: 15000 });
+  // What the parent page itself says is due, to compare with Home.
+  const balance = mpage.locator("section.card", { has: mpage.getByRole("heading", { name: /^(To pay|Balance)$/ }) }).first();
+  const due = (await balance.innerText()).match(/€[\d,.]+/)?.[0] ?? "nothing";
+  await add.click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "Maria's page is on your account" }).waitFor({ timeout: 15000 });
+  await mpage.getByText("On your account.").waitFor();
+  await mpage.reload();
+  await mpage.getByText("On your account.").waitFor({ timeout: 15000 });
+
+  await mpage.getByRole("link", { name: "Open your home page" }).click();
+  await mpage.waitForURL("**/home", { timeout: 15000 });
+  const row = tutorRow();
+  await row.waitFor({ timeout: 15000 });
+  const owed = await row.innerText();
+  if (due !== "nothing" && !owed.includes(due)) throw new Error(`Home says ${owed.replace(/\s+/g, " ")}, the page says ${due}`);
+  for (const name of ["Alex Jansen", "Emma Jansen"]) await mpage.getByRole("region", { name }).getByText("with Maria Rossi").first().waitFor();
+  await mpage.getByRole("region", { name: "Coming up" }).waitFor();
+  return `${due} due, on both`;
+});
+
+await step("accounts: when the tutor replaces the link, the page lapses until the new one is added", async () => {
+  await page.goto(studentUrl);
+  await page.getByRole("button", { name: "More for Alex Jansen", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New link for the parent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Make a new link" }).click();
+  await toast("New link ready");
+  const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
+  await page.waitForFunction((old) => [...document.querySelectorAll("a")].some((a) => a.href.includes("/p/") && !a.href.endsWith(old)), parentPageUrl.split("/p/")[1]);
+  const fresh = await links.nth(1).getAttribute("href");
+  if (fresh === parentPageUrl) throw new Error("the parent's link did not change");
+
+  await mpage.goto(`${base}/home`);
+  await mpage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
+  if ((await tutorRow().count()) > 0) throw new Error("the replaced link still shows the tutor's page");
+  await mpage.goto(fresh);
+  await mpage.getByRole("button", { name: "Add to my account" }).click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "on your account" }).waitFor({ timeout: 15000 });
+  await mpage.goto(`${base}/home`);
+  await tutorRow().waitFor({ timeout: 15000 });
+  if ((await mpage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after adding the new link");
+  parentPageUrl = fresh;
+});
+
+await step("accounts: a parent can take a tutor's page off their account", async () => {
+  await tutorRow().getByRole("button", { name: "More for Maria Rossi" }).click();
+  await mpage.getByRole("menuitem", { name: "Remove from my account" }).click();
+  await mpage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await mpage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).waitFor({ timeout: 15000 });
+  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
+  // The page itself still opens from its link, and offers to be added again.
+  await mpage.goto(parentPageUrl);
+  await mpage.getByRole("button", { name: "Add to my account" }).waitFor({ timeout: 15000 });
+});
+
 await step("accounts: a student signs up, lands on Home, and is kept out too", async () => {
+  await mpage.goto(`${base}/home`);
   await mpage.getByRole("button", { name: "Sign out" }).click();
   await mpage.waitForURL("**/auth/sign-in", { timeout: 15000 });
   const how = await memberSignIn("student", "Alex Jansen", STUDENT_EMAIL);
   await mpage.getByText("Your lessons, from every tutor, in one place.").waitFor();
+  // A parent page is a parent's to add, not a student's.
+  await mpage.goto(parentPageUrl);
+  await mpage.getByRole("heading", { name: /Alex/ }).first().waitFor({ timeout: 15000 });
+  await mpage.waitForTimeout(1500);
+  if ((await mpage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("a student was offered a parent page");
   return `${how}, account kind ${await offTutorPages()}`;
 });
 
