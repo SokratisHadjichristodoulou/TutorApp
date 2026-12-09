@@ -1,9 +1,16 @@
-/** A date stamp with a tick: the lesson is logged. */
+/**
+ * Two rings that share a space: a tutor and a student, one to one. The space they share is left
+ * open. Chosen by the owner on 9 Dec 2026 (idea F1 on the design canvas). One colour only: in
+ * two inks, two overlapping discs would read like a card network's logo.
+ */
 export function LogoMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 28 28" fill="none" aria-hidden="true" className={className}>
-      <rect x="2.25" y="2.25" width="23.5" height="23.5" rx="5.5" stroke="currentColor" strokeWidth="2.5" />
-      <path d="M8.5 14.6l3.7 3.7 7.5-8.3" stroke="currentColor" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="6 6 52 52" aria-hidden="true" className={className}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M7 32a17 17 0 1 0 34 0a17 17 0 1 0-34 0ZM23 32a17 17 0 1 0 34 0a17 17 0 1 0-34 0Z"
+      />
     </svg>
   );
 }
@@ -12,7 +19,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={className}>
       <span className="inline-flex items-center gap-2.5 font-bold tracking-[-0.01em]">
-        <LogoMark className="size-6 text-primary" />
+        <LogoMark className="size-7 text-primary" />
         TutorApp
       </span>
     </span>

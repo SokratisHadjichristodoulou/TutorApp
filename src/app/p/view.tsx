@@ -80,7 +80,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
         <div className="mx-auto max-w-2xl px-4 pt-2 sm:px-6 sm:pt-4">
           {/* Whose page this is, as the page's top bar: the same place the wordmark has on /find. */}
           <p className="flex min-h-14 items-center gap-2 font-semibold text-ink-2">
-            <LogoMark className="size-5 shrink-0 text-primary" />
+            <LogoMark className="size-6 shrink-0 text-primary" />
             Lessons with {tutor.name}
           </p>
           <h1 dir="auto" className="mt-6 text-left text-display font-bold sm:mt-8">

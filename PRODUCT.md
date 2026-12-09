@@ -88,7 +88,9 @@ extra effort.
 
 ## Brand Commitments
 
-Working name "TutorApp" (the repository name). No logo, palette or voice has been set by the owner.
+Working name "TutorApp" (the repository name). Logo: two even rings sharing a space, tutor and
+student, chosen by the owner on 9 Dec 2026 (see DESIGN.md). No palette or voice has been set by the
+owner.
 
 ## Evidence on Hand
 
