@@ -40,10 +40,13 @@ import { A4, buildPdf } from "@/components/whiteboard/pdf";
 import { upgradeBoard } from "@/components/whiteboard/store";
 import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
 import { ACCOUNT_KINDS, homeOf, readKind } from "@/lib/accounts";
+import { summarizeHome } from "@/lib/home";
+import type { HomeParentPage } from "@/lib/data/portal";
 import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
 import {
   ENQUIRY_FIELDS,
+  PARENT_HOME,
   PARENT_PAGE,
   STUDENT_PAGE,
   accessToken,
@@ -275,11 +278,30 @@ const TUTOR_ID = "22222222-2222-4222-8222-222222222222";
 const GROUP_ID = "44444444-4444-4444-8444-444444444444";
 
 /** A stand-in for Supabase that answers every read with rows carrying every column. */
-async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; asked: string[] }> {
+const ACCOUNT_ID = "55555555-5555-4555-8555-555555555555";
+const PARENT_ID = "33333333-3333-4333-8333-333333333333";
+
+/**
+ * Supabase, faked: every table answers one row, with only the columns asked for. `user` signs a
+ * request in (any bearer token) as that account; `linkToken` is the link a parent's account added
+ * the parent page with. `sent` keeps the body of every write.
+ */
+async function withFakeSupabase<T>(
+  run: () => Promise<T>,
+  options: { user?: { id: string; kind: string }; linkToken?: string } = {},
+): Promise<{ result: T; asked: string[]; sent: string[] }> {
   const asked: string[] = [];
+  const sent: string[] = [];
   const everything = {
+    accounts: { user_id: options.user?.id, kind: options.user?.kind },
+    parent_links: {
+      account_id: ACCOUNT_ID,
+      parent_id: PARENT_ID,
+      token: options.linkToken ?? PARENT_TOKEN,
+      parents: { id: PARENT_ID, tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
+    },
     students: { id: STUDENT_ID, tutor_id: TUTOR_ID, parent_id: "pp", name: "Alex Jansen", subject: "Maths", hue: 1, rate_cents: 4500, notes: "PRIVATE", meeting_url: null, student_token: STUDENT_TOKEN, archived_at: null },
-    parents: { id: "33333333-3333-4333-8333-333333333333", tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
+    parents: { id: PARENT_ID, tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
     tutors: { user_id: TUTOR_ID, name: "Maria Rossi", email: "m@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", rate_cents: 4500, payment_note: "IBAN", meeting_url: null, calendar_token: "c".repeat(32) },
     lessons: { id: "l1", student_id: STUDENT_ID, starts_at: "2026-11-16T17:00:00Z", minutes: 60, status: "completed", topic: "Quadratics", summary: "Went well", homework: "Ex. 4", private_notes: "PRIVATE", price_cents: 4500, charged: true, meeting_url: null, updated_at: "2026-11-16T18:00:00Z", group_id: "g1", group_session_id: "gs1", groups: { name: "GCSE Maths", price_cents: 4500, meeting_url: "https://meet.example/PRIVATE" } },
     group_members: { group_id: GROUP_ID, student_id: STUDENT_ID, tutor_id: TUTOR_ID, groups: { id: GROUP_ID, name: "GCSE Maths", subject: "Maths", meeting_url: "https://meet.example/group", price_cents: 4500, hue: 3, tutor_id: TUTOR_ID } },
@@ -287,9 +309,13 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
   };
   const real = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     asked.push(url.pathname + url.search);
+    if (init?.method && init.method !== "GET" && init.method !== "HEAD") sent.push(`${init.method} ${url.pathname} ${String(init.body ?? "")}`);
+    if (url.pathname.endsWith("/auth/v1/user")) {
+      return options.user ? new Response(JSON.stringify({ id: options.user.id })) : new Response("{}", { status: 401 });
+    }
     const table = url.pathname.split("/").pop() as keyof typeof everything;
     // Like the real API: only the columns that were asked for come back, and of an embedded
     // table like groups(name) only its columns that were asked for.
@@ -307,7 +333,7 @@ async function withFakeSupabase<T>(run: () => Promise<T>): Promise<{ result: T; 
     return new Response(JSON.stringify([row]), { headers: { "content-range": "0-0/1" } });
   }) as typeof fetch;
   try {
-    return { result: await run(), asked };
+    return { result: await run(), asked, sent };
   } finally {
     globalThis.fetch = real;
   }
@@ -1017,4 +1043,117 @@ test("accounts: a parent or student starts on Home, a tutor on Today, and anythi
   assert.equal(homeOf("tutor"), "/today");
   assert.equal(homeOf("parent"), "/home");
   assert.equal(homeOf("student"), "/home");
+});
+
+const signedIn = (path: string, init: RequestInit = {}) =>
+  new Request(`https://app.example${path}`, { ...init, headers: { Authorization: "Bearer x", ...init.headers } });
+
+test("worker: a parent's account home reads only the pages it added, and never files or private notes", async () => {
+  const { result, asked } = await withFakeSupabase(() => handle(signedIn("/api/home"), env), {
+    user: { id: ACCOUNT_ID, kind: "parent" },
+  });
+  const body = await result.text();
+  assert.equal(result.status, 200);
+  assert.match(body, /"kind":"parent"/);
+  assert.match(body, new RegExp(`"links":\\[\\{"parent_id":"${PARENT_ID}","tutor_id":"${TUTOR_ID}","token":"${PARENT_TOKEN}"\\}\\]`));
+  assert.match(body, /"price_cents":4500/);
+  assert.match(body, /"payment_note":"IBAN"/);
+  assert.ok(asked.some((q) => q.includes(`parent_links?account_id=eq.${ACCOUNT_ID}`)), "only this account's own pages");
+  for (const text of [...asked, body]) {
+    assert.doesNotMatch(text, /materials|storage|file_name|private_notes|PRIVATE|Worksheet/);
+    assert.doesNotMatch(text, /[(,=]notes\b/);
+  }
+  for (const select of Object.values(PARENT_HOME)) assert.doesNotMatch(select, /storage|file|notes|url/);
+  // However many tutors: the same few reads (the free plan allows 50 a request).
+  assert.ok(asked.length <= 8, `${asked.length} requests`);
+});
+
+test("worker: a page whose link the tutor has replaced lapses, and nothing of it is read", async () => {
+  const { result, asked } = await withFakeSupabase(() => handle(signedIn("/api/home"), env), {
+    user: { id: ACCOUNT_ID, kind: "parent" },
+    linkToken: "o".repeat(32),
+  });
+  const body = await result.text();
+  assert.match(body, /"links":\[\]/);
+  assert.match(body, new RegExp(`"lapsed":\\[\\{"parent_id":"${PARENT_ID}"\\}\\]`));
+  assert.ok(!asked.some((q) => /\/(students|lessons|transactions|tutors)\?/.test(q)), asked.join("\n"));
+});
+
+test("worker: only a parent's account adds a parent page, kept with the link it was added by", async () => {
+  const claim = (user?: { id: string; kind: string }) =>
+    withFakeSupabase(() => handle(signedIn(`/api/p/${PARENT_TOKEN}/claim`, { method: "POST", body: "{}" }), env), { user });
+
+  const nobody = await claim();
+  assert.equal(nobody.result.status, 401);
+  assert.deepEqual(nobody.sent, []);
+
+  for (const kind of ["student", "tutor"]) {
+    const other = await claim({ id: ACCOUNT_ID, kind });
+    assert.deepEqual(await other.result.json(), { ok: false, error: "Only a parent's account can add this page." });
+    assert.deepEqual(other.sent, [], `${kind} wrote nothing`);
+  }
+
+  const parent = await claim({ id: ACCOUNT_ID, kind: "parent" });
+  assert.deepEqual(await parent.result.json(), { ok: true, data: null });
+  assert.equal(parent.sent.length, 1);
+  assert.match(parent.sent[0], /^POST \/rest\/v1\/parent_links /);
+  assert.deepEqual(JSON.parse(parent.sent[0].split(" ").slice(2).join(" ")), { account_id: ACCOUNT_ID, parent_id: PARENT_ID, token: PARENT_TOKEN });
+
+  // A tutor's account has no home here, and a student's has no parent pages.
+  const tutor = await withFakeSupabase(() => handle(signedIn("/api/home"), env), { user: { id: ACCOUNT_ID, kind: "tutor" } });
+  assert.equal(tutor.result.status, 404);
+  const student = await withFakeSupabase(() => handle(signedIn("/api/home"), env), { user: { id: ACCOUNT_ID, kind: "student" } });
+  assert.equal(await student.result.text(), `{"kind":"student"}`);
+});
+
+test("home: each tutor's balance, the next lessons from all of them, and each child once across tutors", () => {
+  const at = (iso: string) => new Date(iso);
+  const lesson = (id: string, studentId: string, iso: string, status: "completed" | "scheduled", extra: Partial<HomeParentPage["children"][number]["lessons"][number]> = {}) => ({
+    id, studentId, startsAt: at(iso), minutes: 60, status, topic: null, summary: null, homework: null,
+    priceCents: 4500, charged: status === "completed", groupName: null, ...extra,
+  });
+  const child = (id: string, name: string, lessons: ReturnType<typeof lesson>[], paid = 0) => ({
+    student: { id, name, subject: "Maths", hue: 1, studentToken: "s".repeat(32), billing: "lesson" as const, monthlyCents: null },
+    lessons,
+    transactions: paid
+      ? [{ id: `t-${id}`, tutorId: "", studentId: id, kind: "payment" as const, amountCents: paid, occurredOn: "2026-12-01", method: null, note: null, period: null, createdAt: at("2026-12-01T10:00:00Z") }]
+      : [],
+  });
+  const page = (token: string, tutor: string, children: ReturnType<typeof child>[]): HomeParentPage => ({
+    token, parentId: `p-${token}`, children,
+    tutor: { name: tutor, email: "t@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", paymentNote: "IBAN" },
+  });
+  const now = at("2026-12-09T12:00:00Z");
+  const pages = [
+    page("b".repeat(32), "Ben Ortiz", [
+      child("s3", "alex  JANSEN", [
+        lesson("l5", "s3", "2026-12-10T16:00:00Z", "scheduled"),
+        lesson("l4", "s3", "2026-12-02T16:00:00Z", "completed", { homework: "Essay plan", topic: "Poetry" }),
+      ], 9000),
+    ]),
+    page("a".repeat(32), "Maria Rossi", [
+      child("s1", "Alex Jansen", [
+        lesson("l3", "s1", "2026-12-12T17:00:00Z", "scheduled"),
+        lesson("l2", "s1", "2026-12-05T17:00:00Z", "completed", { homework: "Ex. 4", topic: "Quadratics" }),
+        lesson("l1", "s1", "2026-11-28T17:00:00Z", "completed", { homework: "Ex. 1" }),
+      ]),
+      child("s2", "Emma Jansen", [lesson("l6", "s2", "2026-12-09T11:30:00Z", "scheduled")]),
+    ]),
+  ];
+  const home = summarizeHome(pages, now);
+
+  // Maria is owed two lessons; Ben was paid ahead; whoever is owed comes first.
+  assert.deepEqual(home.tutors.map((t) => [t.tutorName, t.dueCents, t.creditCents, t.unpaidLessons]), [
+    ["Maria Rossi", 9000, 0, 2],
+    ["Ben Ortiz", 0, 4500, 0],
+  ]);
+  // Emma's lesson started 30 minutes ago and is still on: it counts as coming up.
+  assert.deepEqual(home.coming.map((l) => l.id), ["l6", "l5", "l3"]);
+  // Alex once, with both tutors, and the latest homework from each.
+  assert.deepEqual(home.children.map((c) => [c.name, c.tutors.map((t) => [t.tutorName, t.homework?.text])]), [
+    ["alex JANSEN", [["Ben Ortiz", "Essay plan"], ["Maria Rossi", "Ex. 4"]]],
+    ["Emma Jansen", [["Maria Rossi", undefined]]],
+  ]);
+  assert.equal(summarizeHome(pages, now, 2).coming.length, 2);
+  assert.deepEqual(summarizeHome([], now), { tutors: [], coming: [], children: [] });
 });

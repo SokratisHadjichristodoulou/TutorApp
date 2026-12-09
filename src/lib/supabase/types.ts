@@ -21,6 +21,14 @@ export type AccountRow = {
   created_at: string;
 };
 
+/** A parent page a parent's account added ("Add to my account"), with the link it was added by. */
+export type ParentLinkRow = {
+  account_id: string;
+  parent_id: string;
+  token: string;
+  created_at: string;
+};
+
 export type TutorRow = {
   user_id: string;
   name: string;
@@ -221,6 +229,7 @@ export type Database = {
   public: {
     Tables: {
       accounts: Table<AccountRow, "user_id" | "kind">;
+      parent_links: Table<ParentLinkRow, "account_id" | "parent_id" | "token">;
       tutors: Table<TutorRow, "user_id" | "name" | "email" | "calendar_token">;
       parents: Table<ParentRow, "tutor_id" | "portal_token">;
       students: Table<StudentRow, "tutor_id" | "name" | "student_token">;
