@@ -1,4 +1,4 @@
-import { homeOf, readKind } from "@/lib/accounts";
+import { homeOf, inviteNext, readKind } from "@/lib/accounts";
 import { isSupabaseConfigured } from "@/lib/env";
 import { redirect } from "@/lib/live";
 import { accountKind, forgetTutor } from "@/lib/session";
@@ -41,24 +41,28 @@ export async function signIn(form: FormData): Promise<ActionResult> {
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) return fail(explain(error, "We couldn't sign you in. Try again."));
   forgetTutor();
-  // Each kind of account starts on its own page: Today for a tutor, Home for a parent or student.
-  return redirect(homeOf((await accountKind()) ?? "tutor"));
+  // Back to the invite that sent them here, where it is added to their account. Otherwise each
+  // kind of account starts on its own page: Today for a tutor, Home for a parent or student.
+  const invite = inviteNext(form.get("next"));
+  return redirect(invite?.path ?? homeOf((await accountKind()) ?? "tutor"));
 }
 
 /** Creates the account. When the project asks new users to confirm their email, says so. */
 export async function signUp(form: FormData): Promise<ActionResult<{ confirmEmail: boolean }>> {
   if (!isSupabaseConfigured()) return fail(NOT_CONFIGURED);
   const name = String(form.get("name") ?? "").trim().slice(0, 80);
+  // Signing up from a tutor's invite: the invite says which kind of account, and is where they go next.
+  const invite = inviteNext(form.get("next"));
   // Kept by the database from the user's details as the account is made (accounts).
-  const kind = readKind(form.get("kind"));
+  const kind = invite?.kind ?? readKind(form.get("kind"));
   const email = readEmail(form);
   const password = String(form.get("password") ?? "");
   if (!name) return fail("Enter your name.");
   if (!email) return fail("That email address doesn't look right.");
   if (password.length < 8) return fail("Choose a password with at least 8 characters.");
 
-  // A new tutor sets up first; a parent or student goes straight to their home.
-  const firstPage = kind === "tutor" ? "/welcome" : "/home";
+  // A new tutor sets up first; a parent or student goes to the invite they came from, or home.
+  const firstPage = invite?.path ?? (kind === "tutor" ? "/welcome" : "/home");
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email,

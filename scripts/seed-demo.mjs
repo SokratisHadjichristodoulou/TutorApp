@@ -4,7 +4,8 @@
 //   node scripts/seed-demo.mjs remove   delete the test tutor's students (and everything under them)
 //   node scripts/seed-demo.mjs purge    delete the test tutor's account entirely, and the test
 //                                       parent and student accounts (DEV_TEST_PARENT_EMAIL,
-//                                       DEV_TEST_STUDENT_EMAIL; demo.parent@ / demo.student@example.com)
+//                                       DEV_TEST_STUDENT_EMAIL, DEV_TEST_STUDENT2_EMAIL;
+//                                       demo.parent@ / demo.student@ / demo.student2@example.com)
 //   node scripts/seed-demo.mjs approve  approve the test tutor's public profile, as the site owner would
 //   node scripts/seed-demo.mjs list     publish and approve it, for screenshots and scripts/cpu.mjs
 //   node scripts/seed-demo.mjs unlist   take the test tutor's public profile out of the search again
@@ -49,7 +50,11 @@ if (command === "purge") {
   }
   // The test parent and student accounts the e2e signs up (they own nothing of any tutor's).
   const members = must(await admin.auth.admin.listUsers({ perPage: 1000 })).users.filter((u) =>
-    [process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com", process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com"].includes(u.email),
+    [
+      process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com",
+      process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com",
+      process.env.DEV_TEST_STUDENT2_EMAIL ?? "demo.student2@example.com",
+    ].includes(u.email),
   );
   for (const user of members) must(await admin.auth.admin.deleteUser(user.id));
   console.log(`purged ${users.length} account(s) for ${email}, and ${members.length} test parent and student account(s)`);

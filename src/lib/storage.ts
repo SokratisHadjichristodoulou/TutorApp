@@ -33,12 +33,12 @@ export const startTutorUpload = (input: UploadFile & MaterialOwner) =>
 export const finishTutorUpload = (input: MaterialOwner & { key: string; fileName: string; setId?: string }) =>
   post<null>("/api/uploads/finish", input, true);
 
-/** A student's upload. No account: the secret in their link is the permission. */
+/** A student's upload, from the student account that holds this link. */
 export const startLinkUpload = (token: string, input: UploadFile) =>
-  post<UploadTicket>(`/api/s/${token}/uploads`, input, false);
+  post<UploadTicket>(`/api/s/${token}/uploads`, input, true);
 
 export const finishLinkUpload = (token: string, input: { key: string; fileName: string }) =>
-  post<null>(`/api/s/${token}/uploads/finish`, input, false);
+  post<null>(`/api/s/${token}/uploads/finish`, input, true);
 
 /**
  * The tutor's public photo. The same three steps as any upload, into a public bucket: the Worker

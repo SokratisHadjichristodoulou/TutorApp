@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/field";
 import clsx from "clsx";
-import { ACCOUNT_KINDS, readKind, type AccountKind } from "@/lib/accounts";
+import { ACCOUNT_KINDS, inviteNext, readKind, type AccountKind } from "@/lib/accounts";
 import { requestPasswordReset, setNewPassword, signIn, signUp } from "@/lib/actions/auth";
 
 /** Shown after we send an email with a link in it. */
@@ -31,8 +31,16 @@ function CheckEmail({ email, children }: { email: string; children: React.ReactN
   );
 }
 
+/** The address of the other auth form, carrying a tutor's invite along. */
+function withInvite(path: string, invite: { path: string; kind: string } | null): string {
+  return invite ? `${path}?as=${invite.kind}&next=${encodeURIComponent(invite.path)}` : path;
+}
+
 export function SignInForm() {
-  const linkFailed = useSearchParams().get("error") === "link";
+  const params = useSearchParams();
+  const linkFailed = params.get("error") === "link";
+  // Came from a tutor's invite: it is added to the account once signed in.
+  const invite = inviteNext(params.get("next"));
   const [error, setError] = useState<string | null>(
     linkFailed ? "That link has expired or was already used. Sign in, or ask for a new one." : null,
   );
@@ -51,9 +59,14 @@ export function SignInForm() {
   return (
     <>
       <h1 className="text-display font-bold">Sign in</h1>
-      <p className="mt-1 text-ink-2">Pick up where you left off.</p>
+      <p className="mt-1 text-ink-2">
+        {invite
+          ? `With the ${invite.kind} account you already use: this tutor joins your others on your home page.`
+          : "Pick up where you left off."}
+      </p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
+        {invite ? <input type="hidden" name="next" value={invite.path} /> : null}
         <Field label="Email" htmlFor="email">
           <Input id="email" name="email" type="email" autoComplete="email" inputMode="email" required autoFocus />
         </Field>
@@ -71,7 +84,7 @@ export function SignInForm() {
       </p>
       <p className="mt-8 text-center text-ink-2">
         New here?{" "}
-        <Link href="/auth/sign-up" className="font-semibold text-primary underline">
+        <Link href={withInvite("/auth/sign-up", invite)} className="font-semibold text-primary underline">
           Create an account
         </Link>
       </p>
@@ -114,9 +127,12 @@ export function SignUpForm() {
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  // /auth/sign-up?as=parent starts on the parent's choice.
-  const asked = useSearchParams().get("as");
-  const [kind, setKind] = useState<AccountKind>(() => readKind(asked));
+  const params = useSearchParams();
+  // From a tutor's invite, the invite decides: a student link makes a student account, a parent
+  // link a parent's. Otherwise /auth/sign-up?as=parent starts on the parent's choice.
+  const invite = inviteNext(params.get("next"));
+  const [chosen, setKind] = useState<AccountKind>(() => readKind(params.get("as")));
+  const kind = invite?.kind ?? chosen;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,15 +162,26 @@ export function SignUpForm() {
 
   return (
     <>
-      <h1 className="text-display font-bold">Create your account</h1>
+      <h1 className="text-display font-bold">{invite ? `Create your ${invite.kind} account` : "Create your account"}</h1>
       <p className="mt-1 text-ink-2">
-        {kind === "tutor"
-          ? "Free while you set up. Families never need an account."
-          : "Optional: the links your tutors send keep working without one."}
+        {invite
+          ? invite.kind === "student"
+            ? "Your tutor invited you. Your lessons, homework and materials from every tutor, in one place."
+            : "Your tutor invited you. Your children's lessons and payments from every tutor, in one place."
+          : kind === "tutor"
+            ? "Free while you set up."
+            : "Free. Your tutors' invites all gather on one home page."}
       </p>
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-4">
         <FormError message={error} />
-        <KindChoice value={kind} onChange={setKind} />
+        {invite ? (
+          <>
+            <input type="hidden" name="kind" value={invite.kind} />
+            <input type="hidden" name="next" value={invite.path} />
+          </>
+        ) : (
+          <KindChoice value={kind} onChange={setKind} />
+        )}
         <Field label="Your name" htmlFor="name" hint={kind === "tutor" ? "Families will see this name." : undefined}>
           <Input id="name" name="name" autoComplete="name" required maxLength={80} />
         </Field>
@@ -170,7 +197,7 @@ export function SignUpForm() {
       </form>
       <p className="mt-8 text-center text-ink-2">
         Already have an account?{" "}
-        <Link href="/auth/sign-in" className="font-semibold text-primary underline">
+        <Link href={withInvite("/auth/sign-in", invite)} className="font-semibold text-primary underline">
           Sign in
         </Link>
       </p>

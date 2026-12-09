@@ -1,12 +1,13 @@
 "use client";
 
-import { CalendarPlus, ChevronRight, FolderOpen, Mail, MessageCircle, Phone } from "lucide-react";
+import { CalendarPlus, Check, ChevronRight, Copy, FolderOpen, Mail, MessageCircle, Phone } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { LogoMark } from "@/components/logo";
-import { AccountInvite, AddToAccount } from "@/components/portal/add-to-account";
+import { BackHome, openInvite } from "@/components/portal/invite";
 import { Loaded } from "@/components/shell/loaded";
-import { NotHere } from "@/components/shell/not-here";
 import { Statement } from "@/components/students/statement";
-import { buttonClass } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
 import { DateStamp, MoneyStamp, Stamped, StatusStamp, lessonTone } from "@/components/ui/stamps";
 import { StudentAvatar, StudentDot } from "@/components/ui/student";
@@ -15,7 +16,31 @@ import { statementLines } from "@/lib/data/statement";
 import { buildLedger } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { firstName, firstNames, mailtoUrl, whatsappUrl, owedFor } from "@/lib/share";
+import { appOrigin } from "@/lib/urls";
 import { dayKey, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts, zoneCity } from "@/lib/time";
+
+/** Copies a child's own invite, for the parent to send them. */
+function CopyInvite({ path, childFirst }: { path: string; childFirst: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(`${appOrigin()}${path}`);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        } catch {
+          toast.error("Copying isn't allowed here. Ask your tutor to send the invite instead.");
+        }
+      }}
+    >
+      {copied ? "Invite copied" : `Copy ${childFirst}'s invite`}
+    </Button>
+  );
+}
 
 const summaryRow =
   "flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 font-semibold text-ink-2 hover:text-ink sm:px-5 [&::-webkit-details-marker]:hidden";
@@ -27,8 +52,10 @@ const summaryRow =
  */
 async function loadParentPage(_query: URLSearchParams, pathname: string) {
   const token = tokenFromPath(pathname);
-  const page = await parentPageByToken(token);
-  if (!page) return <NotHere />;
+  // An invite until a parent's account has added it: see openInvite.
+  const opened = await openInvite("parent", token, () => parentPageByToken(token));
+  if ("screen" in opened) return opened.screen;
+  const page = opened.page;
 
   const { tutor } = page;
   const now = new Date();
@@ -92,8 +119,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
-        {/* Only for a signed-in parent: keep this page on their account. */}
-        <AddToAccount page={{ kind: "parent", token, parentId: page.parentId }} tutorFirst={tutorFirst} />
+        <BackHome />
         {/* The first thing a parent comes for: is anything due, and how do I pay it. */}
         <section className="card">
           <div className="p-4 sm:p-5">
@@ -368,16 +394,16 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
                 </p>
               )}
 
-              <a
-                href={`/s/${student.studentToken}`}
-                className="flex min-h-12 items-center gap-3 rounded-b-panel px-4 font-semibold text-ink-2 transition-[background-color,color] duration-150 ease-out hover:bg-sunken hover:text-ink active:bg-sunken sm:px-5"
-              >
-                <FolderOpen className="size-5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <span dir="auto">{childFirst}</span>'s materials and homework
-                </span>
-                <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
-              </a>
+              {/* The materials are the student's, behind their own account: the parent passes the
+                  invite on rather than opening it (it would go on the parent's account otherwise). */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
+                <FolderOpen className="size-5 shrink-0 text-ink-2" aria-hidden="true" />
+                <p className="min-w-0 flex-1 basis-48 text-ink-2">
+                  <span dir="auto">{childFirst}</span>&apos;s materials and homework are on {childFirst}&apos;s own student
+                  account. Send them their invite to make it.
+                </p>
+                <CopyInvite path={`/s/${student.studentToken}`} childFirst={childFirst} />
+              </div>
             </section>
           );
         })}
@@ -436,10 +462,9 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
 
         <footer className="flex flex-col gap-2 px-1 pb-10 text-meta text-ink-3">
           <p>
-            Times are shown in {zoneCity(tz)} time. This page is private to you: anyone with the
-            link can open it, so share it only with people who should see it.
+            Times are shown in {zoneCity(tz)} time. This page is on your account: it opens only when
+            you are signed in.
           </p>
-          <AccountInvite kind="parent" />
         </footer>
       </main>
     </>

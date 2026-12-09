@@ -1,4 +1,4 @@
-import { nextLessonLink, type HomeParentPage, type HomeStudentPage } from "@/lib/data/portal";
+import { lessonLink, nextLessonLink, type HomeParentPage, type HomeStudentPage } from "@/lib/data/portal";
 import { buildLedger } from "@/lib/ledger";
 
 /**
@@ -46,7 +46,32 @@ export type HomeChildTutor = {
 
 export type HomeChild = { name: string; hue: number; tutors: HomeChildTutor[] };
 
-export type HomeSummary = { tutors: HomeTutor[]; coming: HomeLesson[]; children: HomeChild[] };
+/**
+ * One lesson in a home's calendar: every tutor's lessons together, each saying whose it is.
+ * `child` is set on a parent's home; `link` (where to join) on a student's.
+ */
+export type CalendarEntry = {
+  key: string;
+  startsAt: Date;
+  minutes: number;
+  tutorName: string;
+  /** The course or the group: "Maths, Year 10", "GCSE Maths". */
+  what: string | null;
+  child: string | null;
+  hue: number | null;
+  link: string | null;
+};
+
+/** How far ahead a home's calendar looks. */
+export const CALENDAR_DAYS = 28;
+
+const inCalendar = (now: Date) => {
+  const from = now.getTime();
+  const until = from + CALENDAR_DAYS * 86_400_000;
+  return (startsAt: Date, minutes: number) => startsAt.getTime() + minutes * 60_000 > from && startsAt.getTime() < until;
+};
+
+export type HomeSummary = { tutors: HomeTutor[]; coming: HomeLesson[]; children: HomeChild[]; calendar: CalendarEntry[] };
 
 /** Children are the same child across tutors when their names match, ignoring case and spaces. */
 const sameName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -120,10 +145,23 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
   }
 
   coming.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  const shown = inCalendar(now);
+  const calendar: CalendarEntry[] = coming
+    .filter((lesson) => shown(lesson.startsAt, lesson.minutes))
+    .map((lesson) => ({
+      key: lesson.id,
+      startsAt: lesson.startsAt,
+      minutes: lesson.minutes,
+      tutorName: lesson.tutorName,
+      what: lesson.groupName ?? lesson.subject,
+      child: lesson.child,
+      hue: lesson.hue,
+      link: null,
+    }));
   // Who is owed comes first, then the rest by name.
   tutors.sort((a, b) => Number(b.dueCents > 0) - Number(a.dueCents > 0) || a.tutorName.localeCompare(b.tutorName));
   const children = [...byChild.values()].sort((a, b) => a.name.localeCompare(b.name));
-  return { tutors, coming: coming.slice(0, comingLimit), children };
+  return { tutors, coming: coming.slice(0, comingLimit), children, calendar };
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -147,6 +185,8 @@ export type StudentHomework = { token: string; tutorName: string; text: string; 
 export type StudentHomeSummary = {
   /** Each tutor's next lesson, soonest first. */
   coming: StudentHomeLesson[];
+  /** Every tutor's lessons for the next four weeks, together, soonest first. */
+  calendar: CalendarEntry[];
   /** Each tutor's latest homework, newest first. */
   homework: StudentHomework[];
   /** The pages themselves, by tutor and then course: where the materials and groups are. */
@@ -157,10 +197,25 @@ export type StudentHomeSummary = {
  * A student's home, from every student page they added: the next lesson with each tutor and the
  * latest homework from each, side by side. The pages hold no money, so neither does this.
  */
-export function summarizeStudentHome(pages: HomeStudentPage[]): StudentHomeSummary {
+export function summarizeStudentHome(pages: HomeStudentPage[], now: Date = new Date()): StudentHomeSummary {
   const coming: StudentHomeLesson[] = [];
+  const calendar: CalendarEntry[] = [];
   const homework: StudentHomework[] = [];
+  const shown = inCalendar(now);
   for (const page of pages) {
+    for (const lesson of page.upcoming ?? []) {
+      if (!shown(lesson.startsAt, lesson.minutes)) continue;
+      calendar.push({
+        key: `${page.token}-${lesson.id}`,
+        startsAt: lesson.startsAt,
+        minutes: lesson.minutes,
+        tutorName: page.tutor.name,
+        what: lesson.groupName ?? page.student.subject,
+        child: null,
+        hue: null,
+        link: lessonLink(page, lesson),
+      });
+    }
     const next = page.nextLesson;
     if (next) {
       coming.push({
@@ -178,9 +233,10 @@ export function summarizeStudentHome(pages: HomeStudentPage[]): StudentHomeSumma
     if (set?.homework) homework.push({ token: page.token, tutorName: page.tutor.name, text: set.homework, setAt: set.startsAt });
   }
   coming.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+  calendar.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
   homework.sort((a, b) => b.setAt.getTime() - a.setAt.getTime());
   const sorted = [...pages].sort(
     (a, b) => a.tutor.name.localeCompare(b.tutor.name) || (a.student.subject ?? "").localeCompare(b.student.subject ?? ""),
   );
-  return { coming, homework, pages: sorted };
+  return { coming, calendar, homework, pages: sorted };
 }

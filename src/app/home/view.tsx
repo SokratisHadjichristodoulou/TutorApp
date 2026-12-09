@@ -13,16 +13,16 @@ import { Button, IconButton, buttonClass } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/layout";
 import { Menu, MenuContent, MenuItem, MenuLink, MenuTrigger } from "@/components/ui/menu";
-import { DateStamp, Stamped } from "@/components/ui/stamps";
+import { Stamped } from "@/components/ui/stamps";
 import { StudentDot } from "@/components/ui/student";
 import { removeParentPage, removeStudentPage } from "@/lib/actions/accounts";
 import { signOut } from "@/lib/actions/settings";
 import { parentHome, studentHome, type HomeStudentPage, type MemberRequest } from "@/lib/data/portal";
-import { summarizeHome, summarizeStudentHome, type HomeSummary, type HomeTutor, type StudentHomeLesson } from "@/lib/home";
+import { summarizeHome, summarizeStudentHome, type CalendarEntry, type HomeSummary, type HomeTutor } from "@/lib/home";
 import { formatMoney } from "@/lib/money";
 import { requireMember, type Member } from "@/lib/session";
 import { firstName, firstNames, owedFor } from "@/lib/share";
-import { dayKey, fmtCountdown, fmtDayShort, fmtTimeRange, stampParts } from "@/lib/time";
+import { addDays, dayKey, fmtCountdown, fmtDayLong, fmtDayShort, fmtTimeRange } from "@/lib/time";
 
 /**
  * Home for a parent's or a student's account, from every tutor's page they added ("Add to my
@@ -158,8 +158,8 @@ function AddFirstTutor({ whose }: { whose: string }) {
         Add your first tutor
       </h2>
       <p className="mt-1 max-w-[60ch] text-ink-2">
-        Each tutor sends you a private link to {whose}. Open it while you are signed in and choose{" "}
-        <span className="font-semibold text-ink">Add to my account</span>. Every tutor you add shows here, side by side.
+        Each tutor sends you an invite link to {whose}. Open it while you are signed in to this account, and that
+        tutor appears here, side by side with the others.
       </p>
     </section>
   );
@@ -171,7 +171,7 @@ const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number }) {
   const tz = here();
   const today = dayKey(new Date(), tz);
-  const { tutors, coming, children } = summary;
+  const { tutors, children, calendar } = summary;
 
   return (
     <>
@@ -192,36 +192,7 @@ function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number 
             </ul>
           </section>
 
-          <section aria-labelledby="coming-heading" className="card">
-            <h2 id="coming-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
-              Coming up
-            </h2>
-            {coming.length === 0 ? (
-              <p className="px-4 pb-4 text-ink-2 sm:px-5">No lessons booked yet.</p>
-            ) : (
-              <ul>
-                {coming.map((lesson) => (
-                  <li key={lesson.id} className="sep flex items-center gap-3 px-4 py-3 sm:px-5">
-                    <DateStamp parts={stampParts(lesson.startsAt, tz)} tone="upcoming" />
-                    <div className="min-w-0 flex-1">
-                      <p dir="auto" className="truncate text-left font-semibold">
-                        {lesson.child}
-                        <span className="font-normal text-ink-2">
-                          {" "}
-                          with {lesson.tutorName}
-                          {lesson.groupName ? ` · ${lesson.groupName}` : lesson.subject ? ` · ${lesson.subject}` : ""}
-                        </span>
-                      </p>
-                      <p className="text-ink-2 tabular-nums">
-                        {fmtDayShort(dayKey(lesson.startsAt, tz), today)}, {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
-                        {lesson.topic ? ` · ${lesson.topic}` : ""}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <HomeCalendar entries={calendar} />
 
           {children.map((child) => (
             <section key={child.name} aria-label={child.name} className="card">
@@ -363,9 +334,9 @@ function StudentHome({ pages, lapsed }: { pages: HomeStudentPage[]; lapsed: numb
   const tz = here();
   const now = new Date();
   const today = dayKey(now, tz);
-  const summary = summarizeStudentHome(pages);
+  const summary = summarizeStudentHome(pages, now);
   // Only keep the page ticking when a lesson is close, as the student page does.
-  const lessonSoon = summary.coming.some((l) => l.startsAt.getTime() - now.getTime() <= 2 * 3_600_000);
+  const lessonSoon = summary.calendar.some((l) => l.startsAt.getTime() - now.getTime() <= 2 * 3_600_000);
 
   return (
     <>
@@ -376,20 +347,7 @@ function StudentHome({ pages, lapsed }: { pages: HomeStudentPage[]; lapsed: numb
         <AddFirstTutor whose="your lessons, homework and materials" />
       ) : (
         <>
-          <section aria-labelledby="coming-heading" className="card">
-            <h2 id="coming-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
-              Coming up
-            </h2>
-            {summary.coming.length === 0 ? (
-              <p className="px-4 pb-4 text-ink-2 sm:px-5">No lessons booked yet.</p>
-            ) : (
-              <ul>
-                {summary.coming.map((lesson) => (
-                  <NextLessonRow key={`${lesson.token}-${lesson.id}`} lesson={lesson} tz={tz} now={now} />
-                ))}
-              </ul>
-            )}
-          </section>
+          <HomeCalendar entries={summary.calendar} />
 
           {summary.homework.length > 0 ? (
             <section aria-labelledby="homework-heading" className="card">
@@ -420,37 +378,83 @@ function StudentHome({ pages, lapsed }: { pages: HomeStudentPage[]; lapsed: numb
   );
 }
 
-/** One tutor's next lesson: when, with whom, and Join, which turns green 15 minutes before. */
-function NextLessonRow({ lesson, tz, now }: { lesson: StudentHomeLesson; tz: string; now: Date }) {
+/**
+ * Every tutor's lessons for the next four weeks, by day, each saying whose it is: the tutor, and
+ * on a parent's home the child. On a student's home a lesson today has its Join button, which
+ * turns green 15 minutes before.
+ */
+function HomeCalendar({ entries }: { entries: CalendarEntry[] }) {
+  const tz = here();
+  const now = new Date();
   const today = dayKey(now, tz);
-  const countdown = fmtCountdown(lesson.startsAt, lesson.minutes, now);
-  const joinNow = Boolean(lesson.link && lesson.startsAt.getTime() - now.getTime() <= 15 * 60_000);
+  const tomorrow = addDays(today, 1);
+  const days: { day: string; entries: CalendarEntry[] }[] = [];
+  for (const entry of entries) {
+    const day = dayKey(entry.startsAt, tz);
+    const last = days[days.length - 1];
+    if (last && last.day === day) last.entries.push(entry);
+    else days.push({ day, entries: [entry] });
+  }
+  const label = (day: string) => (day === today ? "Today" : day === tomorrow ? "Tomorrow" : fmtDayLong(day, today));
+
   return (
-    <li className="sep flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-      <DateStamp parts={stampParts(lesson.startsAt, tz)} tone="upcoming" />
-      <div className="min-w-0 flex-1 basis-40">
-        <p dir="auto" className="text-left font-semibold">
-          {lesson.groupName ?? lesson.subject ?? "Lesson"}
-          <span className="font-normal text-ink-2"> with {lesson.tutorName}</span>
-        </p>
-        <p className="text-ink-2 tabular-nums">
-          {fmtDayShort(dayKey(lesson.startsAt, tz), today)}, {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
-          {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
-        </p>
-      </div>
-      {lesson.link ? (
-        <a
-          href={lesson.link}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`Join the lesson with ${lesson.tutorName}`}
-          className={buttonClass({ variant: joinNow ? "join" : "secondary", className: "w-full sm:w-auto" })}
-        >
-          <Video className="size-4" aria-hidden="true" />
-          Join
-        </a>
-      ) : null}
-    </li>
+    <section aria-labelledby="calendar-heading" className="card overflow-clip">
+      <h2 id="calendar-heading" className="px-4 pt-4 pb-2 text-lead font-bold sm:px-5">
+        Calendar
+      </h2>
+      {days.length === 0 ? (
+        <p className="px-4 pb-4 text-ink-2 sm:px-5">No lessons booked in the next four weeks.</p>
+      ) : (
+        days.map(({ day, entries: onDay }) => (
+          <section key={day} aria-label={label(day)}>
+            <h3 className="sep bg-ground px-4 py-1.5 text-meta font-semibold text-ink-2 [--sep-inset:0] sm:px-5">
+              {label(day)}
+            </h3>
+            <ul>
+              {onDay.map((entry) => {
+                const isToday = day === today;
+                const countdown = isToday ? fmtCountdown(entry.startsAt, entry.minutes, now) : null;
+                const joinNow = entry.startsAt.getTime() - now.getTime() <= 15 * 60_000;
+                return (
+                  <li
+                    key={entry.key}
+                    aria-label={`${entry.child ? `${entry.child}, ` : ""}${entry.what ?? "Lesson"} with ${entry.tutorName}`}
+                    className="sep flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5"
+                  >
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p dir="auto" className="flex items-center gap-2 text-left font-semibold">
+                        {entry.child ? <StudentDot hue={entry.hue ?? 0} /> : null}
+                        <span className="min-w-0">
+                          {entry.child ? `${entry.child} · ` : ""}
+                          {entry.what ?? "Lesson"}
+                          <span className="font-normal text-ink-2"> with {entry.tutorName}</span>
+                        </span>
+                      </p>
+                      <p className="text-ink-2 tabular-nums">
+                        {fmtTimeRange(entry.startsAt, entry.minutes, tz)}
+                        {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
+                      </p>
+                    </div>
+                    {isToday && entry.link ? (
+                      <a
+                        href={entry.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Join the lesson with ${entry.tutorName}`}
+                        className={buttonClass({ variant: joinNow ? "join" : "secondary", className: "w-full sm:w-auto" })}
+                      >
+                        <Video className="size-4" aria-hidden="true" />
+                        Join
+                      </a>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))
+      )}
+    </section>
   );
 }
 
