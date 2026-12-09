@@ -21,13 +21,13 @@ export function homeOf(kind: AccountKind): "/today" | "/home" {
 }
 
 /**
- * A tutor's invite to come back to after signing in or up: a student link (/s/<link>) or a parent
- * link (/p/<link>), and the kind of account it is for. Anything else is ignored, so the address
- * can never send someone off this site.
+ * An invite to come back to after signing in or up: a tutor's student link (/s/<link>) or parent
+ * link (/p/<link>), or a student's invite to their parent (/family/<link>), and the kind of account
+ * it is for. Anything else is ignored, so the address can never send someone off this site.
  */
 export function inviteNext(value: unknown): { path: string; kind: "student" | "parent" } | null {
   if (typeof value !== "string") return null;
-  const match = /^\/(s|p)\/([^/?#]+)$/.exec(value);
+  const match = /^\/(s|p|family)\/([^/?#]+)$/.exec(value);
   if (!match || !isToken(match[2])) return null;
   return { path: value, kind: match[1] === "s" ? "student" : "parent" };
 }

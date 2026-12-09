@@ -5,6 +5,7 @@ import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 import Link from "@/components/link";
 import { Wordmark } from "@/components/logo";
+import { FamilyInvites, ParentFamily, StudentParents } from "@/components/portal/family";
 import { StudentGroups } from "@/components/portal/student-groups";
 import { StudentMaterials, shelfItem } from "@/components/portal/student-materials";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
@@ -17,7 +18,14 @@ import { Stamped } from "@/components/ui/stamps";
 import { StudentDot } from "@/components/ui/student";
 import { removeParentPage, removeStudentPage } from "@/lib/actions/accounts";
 import { signOut } from "@/lib/actions/settings";
-import { parentHome, studentHome, type HomeStudentPage, type MemberRequest } from "@/lib/data/portal";
+import {
+  parentHome,
+  studentHome,
+  type FamilyChild,
+  type FamilyInvite,
+  type HomeStudentPage,
+  type MemberRequest,
+} from "@/lib/data/portal";
 import { summarizeHome, summarizeStudentHome, type CalendarEntry, type HomeSummary, type HomeTutor } from "@/lib/home";
 import { formatMoney } from "@/lib/money";
 import { requireMember, type Member } from "@/lib/session";
@@ -38,6 +46,7 @@ async function loadHome() {
     return (
       <MemberFrame member={member} requests={home?.requests ?? []}>
         <StudentHome pages={home?.pages ?? []} lapsed={home?.lapsed ?? 0} />
+        <StudentParents parents={home?.parents ?? []} studentName={member.name} />
       </MemberFrame>
     );
   }
@@ -45,7 +54,13 @@ async function loadHome() {
   const summary = summarizeHome(home?.pages ?? [], new Date());
   return (
     <MemberFrame member={member} requests={home?.requests ?? []}>
-      <ParentHome summary={summary} lapsed={home?.lapsed ?? 0} />
+      <ParentHome
+        summary={summary}
+        lapsed={home?.lapsed ?? 0}
+        family={home?.children ?? []}
+        invites={home?.invites ?? []}
+        email={member.email}
+      />
     </MemberFrame>
   );
 }
@@ -168,17 +183,33 @@ function AddFirstTutor({ whose }: { whose: string }) {
 /** Times on the home page are the viewer's own: the tutors may be in different time zones. */
 const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number }) {
+function ParentHome({
+  summary,
+  lapsed,
+  family,
+  invites,
+  email,
+}: {
+  summary: HomeSummary;
+  lapsed: number;
+  family: FamilyChild[];
+  invites: FamilyInvite[];
+  email: string;
+}) {
   const tz = here();
   const today = dayKey(new Date(), tz);
   const { tutors, children, calendar } = summary;
 
   return (
     <>
+      <FamilyInvites invites={invites} />
       {lapsed > 0 ? <LapsedNote count={lapsed} /> : null}
 
       {tutors.length === 0 ? (
-        <AddFirstTutor whose="your children's page" />
+        <>
+          <AddFirstTutor whose="your children's page" />
+          <ParentFamily family={family} email={email} />
+        </>
       ) : (
         <>
           <section aria-labelledby="pay-heading" className="card">
@@ -187,12 +218,14 @@ function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number 
             </h2>
             <ul>
               {tutors.map((tutor) => (
-                <TutorRow key={tutor.parentId} tutor={tutor} />
+                <TutorRow key={`${tutor.token ?? tutor.childName}-${tutor.tutorName}`} tutor={tutor} />
               ))}
             </ul>
           </section>
 
           <HomeCalendar entries={calendar} />
+
+          <ParentFamily family={family} email={email} />
 
           {children.map((child) => (
             <section key={child.name} aria-label={child.name} className="card">
@@ -201,16 +234,18 @@ function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number 
                 {child.name}
               </h2>
               <ul>
-                {child.tutors.map((entry) => (
-                  <li key={entry.token} className="sep px-4 py-3 sm:px-5">
+                {child.tutors.map((entry, index) => (
+                  <li key={`${entry.token ?? "child"}-${entry.tutorName}-${index}`} className="sep px-4 py-3 sm:px-5">
                     <div className="flex items-baseline justify-between gap-3">
                       <p dir="auto" className="min-w-0 text-left font-semibold">
                         {entry.subject ?? "Lessons"} <span className="font-normal text-ink-2">with {entry.tutorName}</span>
                       </p>
-                      <a href={`/p/${entry.token}`} className="inline-flex shrink-0 items-center gap-0.5 text-meta font-semibold text-primary">
-                        Record
-                        <ChevronRight className="size-4" aria-hidden="true" />
-                      </a>
+                      {entry.token ? (
+                        <a href={`/p/${entry.token}`} className="inline-flex shrink-0 items-center gap-0.5 text-meta font-semibold text-primary">
+                          Record
+                          <ChevronRight className="size-4" aria-hidden="true" />
+                        </a>
+                      ) : null}
                     </div>
                     {entry.homework ? (
                       <p dir="auto" className="mt-1 text-left whitespace-pre-wrap">
@@ -259,6 +294,11 @@ function TutorRow({ tutor }: { tutor: HomeTutor }) {
           <p dir="auto" className="truncate text-left text-ink-2">
             {firstNames(tutor.childNames)}
           </p>
+          {tutor.childName ? (
+            <p dir="auto" className="text-left text-meta text-ink-3">
+              Shared by {firstName(tutor.childName) || tutor.childName}
+            </p>
+          ) : null}
         </div>
         <div className="shrink-0 text-right">
           {tutor.dueCents > 0 ? (
@@ -274,21 +314,24 @@ function TutorRow({ tutor }: { tutor: HomeTutor }) {
             <p className="text-ink-2">Nothing yet</p>
           )}
         </div>
-        <Menu>
-          <MenuTrigger
-            render={
-              <IconButton label={`More for ${tutor.tutorName}`}>
-                <MoreHorizontal className="size-5" aria-hidden="true" />
-              </IconButton>
-            }
-          />
-          <MenuContent>
-            <MenuItem danger onClick={() => setRemoving(true)}>
-              <Trash2 aria-hidden="true" />
-              Remove from my account
-            </MenuItem>
-          </MenuContent>
-        </Menu>
+        {/* A page the parent added can be taken off; a child's shared records go with the child. */}
+        {tutor.token ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <IconButton label={`More for ${tutor.tutorName}`}>
+                  <MoreHorizontal className="size-5" aria-hidden="true" />
+                </IconButton>
+              }
+            />
+            <MenuContent>
+              <MenuItem danger onClick={() => setRemoving(true)}>
+                <Trash2 aria-hidden="true" />
+                Remove from my account
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        ) : null}
       </div>
       {tutor.dueCents > 0 && tutor.paymentNote ? (
         <div className="mt-2 rounded-[12px] bg-sunken/70 px-3.5 py-2.5">
@@ -298,10 +341,12 @@ function TutorRow({ tutor }: { tutor: HomeTutor }) {
           </p>
         </div>
       ) : null}
-      <a href={`/p/${tutor.token}`} className="mt-2 inline-flex items-center gap-0.5 font-semibold text-primary">
-        Statement and messages
-        <ChevronRight className="size-4" aria-hidden="true" />
-      </a>
+      {tutor.token ? (
+        <a href={`/p/${tutor.token}`} className="mt-2 inline-flex items-center gap-0.5 font-semibold text-primary">
+          Statement and messages
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </a>
+      ) : null}
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}
@@ -388,6 +433,7 @@ function HomeCalendar({ entries }: { entries: CalendarEntry[] }) {
   const now = new Date();
   const today = dayKey(now, tz);
   const tomorrow = addDays(today, 1);
+  const yesterday = addDays(today, -1);
   const days: { day: string; entries: CalendarEntry[] }[] = [];
   for (const entry of entries) {
     const day = dayKey(entry.startsAt, tz);
@@ -395,7 +441,8 @@ function HomeCalendar({ entries }: { entries: CalendarEntry[] }) {
     if (last && last.day === day) last.entries.push(entry);
     else days.push({ day, entries: [entry] });
   }
-  const label = (day: string) => (day === today ? "Today" : day === tomorrow ? "Tomorrow" : fmtDayLong(day, today));
+  const label = (day: string) =>
+    day === today ? "Today" : day === tomorrow ? "Tomorrow" : day === yesterday ? "Yesterday" : fmtDayLong(day, today);
 
   return (
     <section aria-labelledby="calendar-heading" className="card overflow-clip">
@@ -435,6 +482,7 @@ function HomeCalendar({ entries }: { entries: CalendarEntry[] }) {
                         {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
                       </p>
                     </div>
+                    {entry.money ? <LessonCost money={entry.money} /> : null}
                     {isToday && entry.link ? (
                       <a
                         href={entry.link}
@@ -456,6 +504,16 @@ function HomeCalendar({ entries }: { entries: CalendarEntry[] }) {
       )}
     </section>
   );
+}
+
+/** What a lesson on a parent's calendar costs: its price, whether it is paid, or a monthly fee. */
+function LessonCost({ money }: { money: NonNullable<CalendarEntry["money"]> }) {
+  if (money.kind === "monthly") return <span className="text-meta text-ink-2">Monthly fee</span>;
+  const amount = formatMoney(money.cents, money.currency);
+  if (money.kind === "price") return <span className="text-ink-2 tabular-nums">{amount}</span>;
+  if (money.state === "paid") return <Stamped tone="done">Paid {amount}</Stamped>;
+  if (money.state === "part") return <Stamped tone="due">Part paid</Stamped>;
+  return <Stamped tone="due">Due {amount}</Stamped>;
 }
 
 /** One tutor's groups and shelf, with their page in full, their calendar, and taking it off the account. */

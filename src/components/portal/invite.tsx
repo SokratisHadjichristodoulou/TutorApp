@@ -38,7 +38,7 @@ export async function openInvite<T>(
   return redirect("/home");
 }
 
-function Frame({ children }: { children: ReactNode }) {
+export function Frame({ children }: { children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-10">
       <p className="flex min-h-14 items-center gap-2 font-semibold text-ink-2">
@@ -78,7 +78,7 @@ export function InviteGate({ kind, token }: { kind: Kind; token: string }) {
 }
 
 /** Signed in, but not to the kind of account this invite is for. */
-function WrongAccount({ kind, account }: { kind: Kind; account: string | null }) {
+export function WrongAccount({ kind, account }: { kind: Kind; account: string | null }) {
   const [pending, setPending] = useState(false);
   return (
     <Frame>
@@ -107,7 +107,7 @@ function WrongAccount({ kind, account }: { kind: Kind; account: string | null })
 }
 
 /** The invite could not be added: already on another account, too many tutors, or no longer active. */
-function InviteProblem({ message }: { message: string }) {
+export function InviteProblem({ message }: { message: string }) {
   return (
     <Frame>
       <h1 className="text-display font-bold">This invite can&apos;t be opened</h1>

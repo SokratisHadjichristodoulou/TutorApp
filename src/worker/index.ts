@@ -11,7 +11,11 @@
  *   POST /api/p/<token>/claim            a signed-in parent adds that page to their account
  *   POST /api/s/<token>/claim            a signed-in student adds that page to their account
  *   GET  /api/home                       a parent's or student's account: the pages they added,
- *                                        and the requests they sent
+ *                                        the requests they sent, and their family links
+ *   POST /api/family/invite              a student invites a parent by email
+ *   GET  /api/family/<token>             the parent's accept screen: who invited them
+ *   POST /api/family/<token>/accept      the parent accepts (an account with the invited email)
+ *   POST /api/family/remove              either of them ends a family link
  *   GET  /s/<token>/files/<id>           a student opens a shared file, theirs or their group's
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
  *   GET  /files/<id>                     a tutor opens one of their files
@@ -36,7 +40,7 @@
  */
 import { ENQUIRY_MIN_MS, checkEnquiry, isSlug, senderBucket } from "@/lib/directory";
 import { buildCalendar, type IcsEvent } from "@/lib/ics";
-import { isToken, isUuid } from "@/lib/tokens";
+import { isToken, isUuid, newToken } from "@/lib/tokens";
 
 export type Env = {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -115,6 +119,22 @@ export const MEMBER_REQUESTS = {
   requests: "id,tutor_id,course_title,student_name,status,created_at",
   tutors: "tutor_id,display_name,slug,published,approved_at",
 };
+
+/**
+ * A student's parents and a parent's children: family_links, made by the student's invite and the
+ * parent's acceptance. A linked parent sees the child's records the way a parent page shows them
+ * (money and the lesson record, never files or notes), for every page the child's account holds.
+ */
+export const FAMILY = {
+  parents: "id,parent_email,parent_name,accepted_at",
+  children: "id,student_account,student_name",
+  invites: "token,student_name",
+  records:
+    "account_id,student_id,token,students(id,tutor_id,name,subject,hue,billing,monthly_cents,student_token,archived_at)",
+};
+
+/** How many parents a student can invite, and how many children one parent's account can see. */
+const MAX_FAMILY = 4;
 
 /**
  * How many tutors' pages one account can gather. Not exported: every export of this file must be
@@ -542,37 +562,108 @@ async function claimStudentPage(env: Env, request: Request, token: string): Prom
  * is listed as lapsed and nothing of it is read.
  */
 async function accountHome(env: Env, request: Request): Promise<Response> {
-  const user = await tutorId(request, env);
+  const user = await signedIn(request, env);
   if (!user) return fail("Sign in first.", 401);
-  const kind = await accountKindOf(env, user);
-  if (kind === "student") return studentHome(env, user);
+  const kind = await accountKindOf(env, user.id);
+  if (kind === "student") return studentHome(env, user.id);
   if (kind !== "parent") return notFound();
+  return parentHome(env, user);
+}
 
-  const [links, requests] = await Promise.all([
+type HomeStudent = {
+  id: string;
+  parent_id?: string | null;
+  tutor_id: string;
+  name: string;
+  subject: string | null;
+  hue: number;
+  billing: string;
+  monthly_cents: number | null;
+  student_token?: string;
+  family_id?: string;
+};
+
+/**
+ * A parent's account, read in five rounds however many tutors and children (the free plan allows
+ * 50 requests). Two ways in, both shown the same way:
+ *   - the parent pages they added, from links their children's tutors sent them;
+ *   - each child who invited them (family_links): every page the child's own account holds, from
+ *     every tutor, even one who never sent the parent a link. A record already on one of the
+ *     parent's pages is read from there only.
+ * A page whose link the tutor has replaced is listed as lapsed and nothing of it is read.
+ */
+async function parentHome(env: Env, user: SignedIn): Promise<Response> {
+  const email = user.email.toLowerCase();
+  const [links, requests, children, invites] = await Promise.all([
     rest<{ parent_id: string; token: string; parents: { id: string; tutor_id: string; portal_token: string } | null }>(
       env,
-      `parent_links?account_id=eq.${user}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`,
+      `parent_links?account_id=eq.${user.id}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`,
     ),
-    memberRequests(env, user),
+    memberRequests(env, user.id),
+    rest<{ id: string; student_account: string; student_name: string }>(
+      env,
+      `family_links?parent_account=eq.${user.id}&select=${FAMILY.children}&order=accepted_at&limit=${MAX_FAMILY * 3}`,
+    ),
+    // Invites waiting for this account's address: the student sent one, the parent has not opened it.
+    email
+      ? rest<{ token: string; student_name: string }>(
+          env,
+          `family_links?parent_account=is.null&parent_email=eq.${encodeURIComponent(email)}&select=${FAMILY.invites}&order=created_at&limit=10`,
+        )
+      : Promise.resolve([]),
   ]);
   const live = links.filter((l) => l.parents && l.parents.portal_token === l.token && isUuid(l.parents.tutor_id));
   const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ parent_id: l.parent_id }));
   const listed = live.map((l) => ({ parent_id: l.parent_id, tutor_id: l.parents!.tutor_id, token: l.token }));
-  const head = `"kind":"parent","links":${JSON.stringify(listed)},"lapsed":${JSON.stringify(lapsed)},"requests":${JSON.stringify(requests)}`;
-  if (live.length === 0) return jsonText(`{${head},"tutors":[],"students":[],"lessons":[],"transactions":[]}`);
+  const family = children.map((child) => ({ id: child.id, name: child.student_name }));
+  const head =
+    `"kind":"parent","links":${JSON.stringify(listed)},"lapsed":${JSON.stringify(lapsed)},` +
+    `"requests":${JSON.stringify(requests)},"children":${JSON.stringify(family)},` +
+    `"invites":${JSON.stringify(invites.map((invite) => ({ token: invite.token, student_name: invite.student_name })))}`;
 
-  const parentIds = live.map((l) => l.parent_id).join(",");
-  const tutorIds = [...new Set(live.map((l) => l.parents!.tutor_id))].join(",");
-  const [tutors, students] = await Promise.all([
-    restText(env, `tutors?user_id=in.(${tutorIds})&select=${PARENT_HOME.tutors}`),
-    rest<{ id: string }>(
-      env,
-      `students?parent_id=in.(${parentIds})&archived_at=is.null&select=${PARENT_HOME.students}&order=name`,
-    ),
+  const parentIds = live.map((l) => l.parent_id);
+  const childAccounts = children.map((child) => child.student_account).filter(isUuid);
+  const [onPages, records] = await Promise.all([
+    parentIds.length === 0
+      ? Promise.resolve([] as HomeStudent[])
+      : rest<HomeStudent>(env, `students?parent_id=in.(${parentIds.join(",")})&archived_at=is.null&select=${PARENT_HOME.students}&order=name`),
+    childAccounts.length === 0
+      ? Promise.resolve([])
+      : rest<{ account_id: string; student_id: string; token: string; students: (HomeStudent & { archived_at: string | null }) | null }>(
+          env,
+          `student_links?account_id=in.(${childAccounts.join(",")})&select=${FAMILY.records}`,
+        ),
   ]);
-  if (students.length === 0) return jsonText(`{${head},"tutors":${tutors},"students":[],"lessons":[],"transactions":[]}`);
+  const seen = new Set(onPages.map((student) => student.id));
+  const fromChildren: HomeStudent[] = [];
+  for (const record of records) {
+    const student = record.students;
+    // Only the child's current pages, each record once, and not the student's own link.
+    if (!student || student.archived_at || student.student_token !== record.token || !isUuid(student.tutor_id)) continue;
+    if (seen.has(student.id)) continue;
+    seen.add(student.id);
+    const child = children.find((c) => c.student_account === record.account_id);
+    if (!child) continue;
+    fromChildren.push({
+      id: student.id,
+      tutor_id: student.tutor_id,
+      name: student.name,
+      subject: student.subject,
+      hue: student.hue,
+      billing: student.billing,
+      monthly_cents: student.monthly_cents,
+      family_id: child.id,
+    });
+  }
+  const students = [...onPages, ...fromChildren];
+  const tutorIds = [...new Set([...live.map((l) => l.parents!.tutor_id), ...fromChildren.map((s) => s.tutor_id)])];
+  if (students.length === 0) {
+    const tutors = tutorIds.length ? await restText(env, `tutors?user_id=in.(${tutorIds.join(",")})&select=${PARENT_HOME.tutors}`) : "[]";
+    return jsonText(`{${head},"tutors":${tutors},"students":[],"lessons":[],"transactions":[]}`);
+  }
   const theirs = `student_id=in.(${students.map((s) => s.id).join(",")})`;
-  const [lessons, transactions] = await Promise.all([
+  const [tutors, lessons, transactions] = await Promise.all([
+    restText(env, `tutors?user_id=in.(${tutorIds.join(",")})&select=${PARENT_HOME.tutors}`),
     restAllText(env, `lessons?${theirs}&select=${PARENT_HOME.lessons}&order=starts_at.desc,id`),
     restAllText(env, `transactions?${theirs}&select=${PARENT_HOME.transactions}&order=created_at,id`),
   ]);
@@ -587,18 +678,24 @@ async function accountHome(env: Env, request: Request): Promise<Response> {
  * A page whose link the tutor has replaced, or whose student is archived, is listed as lapsed.
  */
 async function studentHome(env: Env, user: string): Promise<Response> {
-  const [links, requests] = await Promise.all([
+  const [links, requests, parents] = await Promise.all([
     rest<{
       student_id: string;
       token: string;
       students: { student_token: string; archived_at: string | null } | null;
     }>(env, `student_links?account_id=eq.${user}&select=${STUDENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`),
     memberRequests(env, user),
+    // Their parents: the addresses they invited, and the parent's name once accepted.
+    rest<{ id: string; parent_email: string; parent_name: string | null; accepted_at: string | null }>(
+      env,
+      `family_links?student_account=eq.${user}&select=${FAMILY.parents}&order=created_at&limit=${MAX_FAMILY}`,
+    ),
   ]);
   const live = links.filter((l) => l.students && !l.students.archived_at && l.students.student_token === l.token);
   const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ student_id: l.student_id }));
   const listed = live.map((l) => ({ student_id: l.student_id, token: l.token }));
-  return jsonText(JSON.stringify({ kind: "student", links: listed, lapsed, requests }));
+  const family = parents.map((p) => ({ id: p.id, email: p.parent_email, name: p.parent_name, accepted: p.accepted_at !== null }));
+  return jsonText(JSON.stringify({ kind: "student", links: listed, lapsed, requests, parents: family }));
 }
 
 /**
@@ -635,6 +732,106 @@ async function memberRequests(env: Env, user: string) {
       answer: row.status === "accepted" ? "added" : row.status === "declined" ? "declined" : "waiting",
     };
   });
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Family: a student invites a parent, the parent accepts                                         */
+/* ---------------------------------------------------------------------------------------------- */
+
+const FAMILY_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Writes to family_links: one PostgREST call, failing loudly. */
+async function familyWrite(env: Env, method: "POST" | "PATCH" | "DELETE", query: string, body?: unknown): Promise<void> {
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/family_links${query}`, {
+    method,
+    headers: { ...keyHeaders(env), "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`Database write failed (${response.status})`);
+}
+
+/**
+ * A signed-in student invites a parent by email. The invite is a secret link the student sends
+ * from their own email or WhatsApp; only a parent's account with this address can accept it.
+ * Inviting the same address again makes a new link (the old one stops working).
+ */
+async function inviteParent(env: Env, request: Request): Promise<Response> {
+  const user = await signedIn(request, env);
+  if (!user) return fail("Sign in first.", 401);
+  if ((await accountKindOf(env, user.id)) !== "student") return fail("Only a student's account invites a parent.");
+  const input = await readJson(request);
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (email.length > 254 || !FAMILY_EMAIL.test(email)) return fail("That email address doesn't look right.");
+  if (email === user.email.toLowerCase()) return fail("That is your own address. Invite your parent's.");
+  const mine = await rest<{ id: string; parent_email: string; accepted_at: string | null }>(
+    env,
+    `family_links?student_account=eq.${user.id}&select=id,parent_email,accepted_at`,
+  );
+  const existing = mine.find((row) => row.parent_email === email);
+  if (existing?.accepted_at) return fail("That parent is already linked to your account.");
+  if (!existing && mine.length >= MAX_FAMILY) return fail(`You can invite up to ${MAX_FAMILY} parents. Remove one first.`);
+  const token = newToken();
+  if (existing) await familyWrite(env, "PATCH", `?id=eq.${existing.id}`, { token, student_name: user.name });
+  else await familyWrite(env, "POST", "", { student_account: user.id, student_name: user.name, parent_email: email, token });
+  return ok({ token });
+}
+
+/** The invite, as its accept screen needs it. Only for a parent's account with the invited address. */
+async function familyInvite(env: Env, request: Request, token: string): Promise<Response> {
+  if (!isToken(token)) return notFound();
+  const user = await signedIn(request, env);
+  if (!user) return fail("Sign in first.", 401);
+  const kind = await accountKindOf(env, user.id);
+  if (kind !== "parent") return jsonText(JSON.stringify({ ok: false, error: "wrong-kind", kind }), 403);
+  const rows = await rest<{ student_name: string; parent_email: string; parent_account: string | null }>(
+    env,
+    `family_links?token=eq.${token}&select=student_name,parent_email,parent_account&limit=1`,
+  );
+  const invite = rows[0];
+  if (!invite) return notFound();
+  if (invite.parent_account && invite.parent_account !== user.id) return fail("This invite has already been accepted by another account.", 409);
+  if (invite.parent_email !== user.email.toLowerCase())
+    return fail("This invite was sent to another email address. Sign in with that address to accept it.", 409);
+  return ok({ studentName: invite.student_name, accepted: invite.parent_account === user.id });
+}
+
+/** The parent accepts: their account must be a parent's, with the address the student invited. */
+async function acceptFamily(env: Env, request: Request, token: string): Promise<Response> {
+  if (!isToken(token)) return notFound();
+  const user = await signedIn(request, env);
+  if (!user) return fail("Sign in first.", 401);
+  if ((await accountKindOf(env, user.id)) !== "parent") return fail("Only a parent's account can accept this invite.");
+  const [rows, mine] = await Promise.all([
+    rest<{ id: string; parent_email: string; parent_account: string | null }>(
+      env,
+      `family_links?token=eq.${token}&select=id,parent_email,parent_account&limit=1`,
+    ),
+    rest<{ id: string }>(env, `family_links?parent_account=eq.${user.id}&select=id`),
+  ]);
+  const invite = rows[0];
+  if (!invite) return fail("This invite is no longer active. Ask for a new one.");
+  if (invite.parent_account === user.id) return ok(null);
+  if (invite.parent_account) return fail("This invite has already been accepted by another account.");
+  if (invite.parent_email !== user.email.toLowerCase())
+    return fail("This invite was sent to another email address. Sign in with that address to accept it.");
+  if (mine.length >= MAX_FAMILY * 3) return fail("Your account can see up to 12 children. Remove one first.");
+  await familyWrite(env, "PATCH", `?id=eq.${invite.id}&parent_account=is.null`, {
+    parent_account: user.id,
+    parent_name: user.name,
+    accepted_at: new Date().toISOString(),
+  });
+  return ok(null);
+}
+
+/** Either of them ends a family link: the student removes a parent, or the parent a child. */
+async function removeFamily(env: Env, request: Request): Promise<Response> {
+  const user = await signedIn(request, env);
+  if (!user) return fail("Sign in first.", 401);
+  const input = await readJson(request);
+  const id = typeof input.id === "string" && isUuid(input.id) ? input.id : null;
+  if (!id) return fail("That link no longer exists.");
+  await familyWrite(env, "DELETE", `?id=eq.${id}&or=(student_account.eq.${user.id},parent_account.eq.${user.id})`);
+  return ok(null);
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -1154,6 +1351,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (a === "api" && b === "s" && path.length === 3) return studentPage(env, request, c);
     if (a === "api" && b === "p" && path.length === 3) return parentPage(env, request, c);
     if (a === "api" && b === "home" && path.length === 2) return accountHome(env, request);
+    if (a === "api" && b === "family" && path.length === 3) return familyInvite(env, request, c);
     // A student's page in the workspace used to be /students/<id>.
     if (a === "students" && path.length === 2 && isUuid(b)) return redirect(`/student?id=${b}`);
   }
@@ -1169,6 +1367,9 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (b === "files" && c === "delete" && path.length === 3) return tutorDeleteFiles(env, request);
     if (b === "p" && d === "claim" && path.length === 4) return claimParentPage(env, request, c);
     if (b === "s" && d === "claim" && path.length === 4) return claimStudentPage(env, request, c);
+    if (b === "family" && c === "invite" && path.length === 3) return inviteParent(env, request);
+    if (b === "family" && c === "remove" && path.length === 3) return removeFamily(env, request);
+    if (b === "family" && d === "accept" && path.length === 4) return acceptFamily(env, request, c);
     if (b === "s" && d === "uploads" && path.length === 4) return studentUpload(env, request, c, false);
     if (b === "s" && d === "uploads" && e === "finish" && path.length === 5) return studentUpload(env, request, c, true);
   }

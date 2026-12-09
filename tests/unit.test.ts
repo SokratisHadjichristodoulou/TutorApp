@@ -46,6 +46,7 @@ import { groupLessonMessage } from "@/lib/share";
 import { fileIntoLessons } from "@/lib/shelf";
 import {
   ENQUIRY_FIELDS,
+  FAMILY,
   MEMBER_REQUESTS,
   PARENT_HOME,
   PARENT_PAGE,
@@ -298,6 +299,8 @@ async function withFakeSupabase<T>(
     unlisted?: boolean;
     /** The account that holds the student and parent links: this one unless said. */
     linkAccount?: string;
+    /** A family link row; none unless given. */
+    family?: Record<string, unknown>;
   } = {},
 ): Promise<{ result: T; asked: string[]; sent: string[] }> {
   const asked: string[] = [];
@@ -325,6 +328,7 @@ async function withFakeSupabase<T>(
     transactions: { id: "t1", student_id: STUDENT_ID, kind: "payment", amount_cents: 4500, occurred_on: "2026-11-12", method: "Bank", note: null, created_at: "2026-11-12T10:00:00Z" },
     enquiries: { id: "e1", tutor_id: TUTOR_ID, account_id: ACCOUNT_ID, account_kind: options.user?.kind, course_title: "GCSE Maths", from_name: "Sofie Jansen", email: "sofie@example.com", phone: "+357 99 123456", message: "PRIVATE: my son struggles with algebra", sender_key: "k".repeat(32), for_whom: "child", student_name: "Sam", status: options.requestStatus ?? "new", student_id: null, created_at: "2026-12-08T10:00:00Z", answered_at: null },
     tutor_profiles: { tutor_id: TUTOR_ID, display_name: "Maria R.", slug: "maria-rossi", headline: "Maths", published: !options.unlisted, approved_at: "2026-11-01T00:00:00Z", photo_key: null },
+    family_links: options.family ?? null,
   };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -335,6 +339,7 @@ async function withFakeSupabase<T>(
       return options.user ? new Response(JSON.stringify({ id: options.user.id })) : new Response("{}", { status: 401 });
     }
     const table = url.pathname.split("/").pop() as keyof typeof everything;
+    if (table === "family_links" && !options.family) return new Response("[]");
     // Who holds a link is what decides access, so on the link tables the filters are kept to.
     if (table === "student_links" || table === "parent_links") {
       const row = everything[table] as Record<string, unknown>;
@@ -1140,7 +1145,7 @@ test("worker: only a parent's account adds a parent page, kept with the link it 
   const body = await student.result.text();
   assert.match(body, /"kind":"student"/);
   assert.ok(!student.asked.some((q) => q.includes("parent_links")), "a student's home reads no parent pages");
-  assert.doesNotMatch(body, /parent|cents|IBAN/);
+  assert.doesNotMatch(body, /parent_id|parent_links|cents|IBAN/);
 });
 
 test("worker: only a student's account adds a student page, kept with the link it was added by", async () => {
@@ -1185,7 +1190,7 @@ test("worker: a student's home lists the pages it added, and lapses one whose li
   const live = await home();
   const body = await live.result.text();
   const sent = [{ id: "e1", tutor: "Maria R.", slug: "maria-rossi", course: "GCSE Maths", child: "Sam", sent_at: "2026-12-08T10:00:00Z", answer: "waiting" }];
-  assert.equal(body, JSON.stringify({ kind: "student", links: [{ student_id: STUDENT_ID, token: STUDENT_TOKEN }], lapsed: [], requests: sent }));
+  assert.equal(body, JSON.stringify({ kind: "student", links: [{ student_id: STUDENT_ID, token: STUDENT_TOKEN }], lapsed: [], requests: sent, parents: [] }));
   assert.ok(live.asked.some((q) => q.includes(`student_links?account_id=eq.${ACCOUNT_ID}`)), "only this account's own pages");
   // The home itself reads no lessons, files or money: each page is read through its own link.
   assert.ok(!live.asked.some((q) => /\/(lessons|materials|transactions|tutors)\?/.test(q)), live.asked.join("\n"));
@@ -1195,7 +1200,7 @@ test("worker: a student's home lists the pages it added, and lapses one whose li
     const lapsed = await home(options);
     assert.equal(
       await lapsed.result.text(),
-      JSON.stringify({ kind: "student", links: [], lapsed: [{ student_id: STUDENT_ID }], requests: sent }),
+      JSON.stringify({ kind: "student", links: [], lapsed: [{ student_id: STUDENT_ID }], requests: sent, parents: [] }),
       JSON.stringify(options),
     );
   }
@@ -1215,7 +1220,7 @@ test("home: each tutor's balance, the next lessons from all of them, and each ch
       : [],
   });
   const page = (token: string, tutor: string, children: ReturnType<typeof child>[]): HomeParentPage => ({
-    token, parentId: `p-${token}`, children,
+    token, parentId: `p-${token}`, childName: null, children,
     tutor: { name: tutor, email: "t@example.com", phone: null, timezone: "Europe/Lisbon", currency: "EUR", paymentNote: "IBAN" },
   });
   const now = at("2026-12-09T12:00:00Z");
@@ -1251,14 +1256,27 @@ test("home: each tutor's balance, the next lessons from all of them, and each ch
   ]);
   assert.equal(summarizeHome(pages, now, 2).coming.length, 2);
   assert.deepEqual(summarizeHome([], now), { tutors: [], coming: [], children: [], calendar: [] });
-  // The calendar: every lesson of the next four weeks, from every tutor, with whose it is.
-  assert.deepEqual(home.calendar.map((l) => [l.key, l.child, l.tutorName, l.what]), [
-    ["l6", "Emma Jansen", "Maria Rossi", "Maths"],
-    ["l5", "alex  JANSEN", "Ben Ortiz", "Maths"],
-    ["l3", "Alex Jansen", "Maria Rossi", "Maths"],
+  // The calendar: the past week and the next four, from every tutor, with whose it is and what
+  // each lesson costs: paid or due once given, the price of one to come.
+  const money = (m: (typeof home.calendar)[number]["money"]) =>
+    !m ? null : m.kind === "monthly" ? "monthly" : m.kind === "price" ? `price ${m.cents}` : `${m.state} ${m.cents}`;
+  assert.deepEqual(home.calendar.map((l) => [l.key.slice(33), l.child, l.tutorName, money(l.money)]), [
+    ["l4", "alex  JANSEN", "Ben Ortiz", "paid 4500"],
+    ["l2", "Alex Jansen", "Maria Rossi", "due 4500"],
+    ["l6", "Emma Jansen", "Maria Rossi", "price 4500"],
+    ["l5", "alex  JANSEN", "Ben Ortiz", "price 4500"],
+    ["l3", "Alex Jansen", "Maria Rossi", "price 4500"],
   ]);
-  const later = summarizeHome(pages, at("2026-11-01T12:00:00Z"));
-  assert.deepEqual(later.calendar.map((l) => l.key), [], "nothing more than four weeks ahead");
+  const earlier = summarizeHome(pages, at("2026-10-01T12:00:00Z"));
+  assert.deepEqual(earlier.calendar.map((l) => l.key), [], "nothing more than four weeks ahead");
+  // A child's own records, shared with the parent: no page of the parent's to open or remove,
+  // and a monthly fee says so instead of a price.
+  const monthly = child("s9", "Sam Jansen", [lesson("l9", "s9", "2026-12-11T15:00:00Z", "scheduled")]);
+  monthly.student.billing = "month" as never;
+  const shared = summarizeHome([{ ...page("c".repeat(32), "Ana Silva", [monthly]), token: null, parentId: "", childName: "Sam Jansen" }], now);
+  assert.deepEqual(shared.tutors.map((t) => [t.tutorName, t.token, t.childName]), [["Ana Silva", null, "Sam Jansen"]]);
+  assert.equal(shared.children[0].tutors[0].token, null);
+  assert.deepEqual(shared.calendar.map((l) => money(l.money)), ["monthly"]);
 });
 
 test("student home: every tutor's lessons in one calendar, each with the right Join link, and the latest homework from each", () => {
@@ -1494,4 +1512,207 @@ test("worker: a request sent from a parent's or student's account carries it, wi
     const hasty = await sendAs(kind, { ...request, took: 0 });
     assert.equal(hasty.sent, null);
   }
+});
+
+/* ------------------------------------------------------------------------------------------ */
+/* Family: a student invites a parent, the parent accepts                                       */
+/* ------------------------------------------------------------------------------------------ */
+
+type Rows = Record<string, Record<string, unknown>[]>;
+type Account = { id: string; kind: string; email: string; name: string };
+
+/**
+ * The Worker against a stand-in for Supabase that answers from `tables`, keeping to the eq, neq,
+ * in and is.null filters asked for (and returning whole rows, embedded tables included).
+ */
+async function withTables<T>(tables: Rows, user: Account | null, run: () => Promise<T>) {
+  const asked: string[] = [];
+  const sent: { method: string; path: string; body: unknown }[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const path = url.pathname + url.search;
+    asked.push(path);
+    if (url.pathname.endsWith("/auth/v1/user"))
+      return user ? new Response(JSON.stringify({ id: user.id, email: user.email, user_metadata: { name: user.name } })) : new Response("{}", { status: 401 });
+    const table = url.pathname.split("/").pop() ?? "";
+    if (init?.method && init.method !== "GET") {
+      sent.push({ method: init.method, path, body: init.body ? JSON.parse(String(init.body)) : null });
+      return new Response(null, { status: 201 });
+    }
+    if (table === "accounts") return new Response(JSON.stringify(user ? [{ kind: user.kind }] : []));
+    const rows = (tables[table] ?? []).filter((row) =>
+      [...url.searchParams].every(([column, filter]) => {
+        if (!(column in row)) return true;
+        const [op, ...rest] = filter.split(".");
+        const value = decodeURIComponent(rest.join("."));
+        if (op === "eq") return String(row[column]) === value;
+        if (op === "neq") return String(row[column]) !== value;
+        if (op === "is") return value === "null" ? row[column] === null : true;
+        if (op === "in") return value.replace(/^\(|\)$/g, "").split(",").includes(String(row[column]));
+        return true;
+      }),
+    );
+    return new Response(JSON.stringify(rows), { headers: { "content-range": `0-${rows.length}/${rows.length}` } });
+  }) as typeof fetch;
+  try {
+    return { result: await run(), asked, sent };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const STUDENT_ACCOUNT: Account = { id: "66666666-6666-4666-8666-666666666666", kind: "student", email: "alex@example.com", name: "Alex Jansen" };
+const PARENT_ACCOUNT: Account = { id: "77777777-7777-4777-8777-777777777777", kind: "parent", email: "Sofie@Example.com", name: "Sofie Jansen" };
+const FAMILY_ID = "88888888-8888-4888-8888-888888888888";
+const FAMILY_TOKEN = "f".repeat(32);
+const familyPost = (path: string, body: unknown) => signedIn(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+
+test("worker: a student invites a parent by email, from their own account only", async () => {
+  const invite = (user: Account | null, email: string, rows: Rows = {}) =>
+    withTables(rows, user, () => handle(familyPost("/api/family/invite", { email }), env));
+
+  const nobody = await invite(null, "sofie@example.com");
+  assert.equal(nobody.result.status, 401);
+  const parent = await invite(PARENT_ACCOUNT, "x@example.com");
+  assert.deepEqual(await parent.result.json(), { ok: false, error: "Only a student's account invites a parent." });
+  assert.deepEqual(parent.sent, []);
+  const own = await invite(STUDENT_ACCOUNT, "ALEX@example.com");
+  assert.deepEqual(await own.result.json(), { ok: false, error: "That is your own address. Invite your parent's." });
+  const odd = await invite(STUDENT_ACCOUNT, "not an email");
+  assert.equal((await odd.result.json()).ok, false);
+
+  // A new address: one row, kept in lower case, with a fresh secret and the student's name.
+  const first = await invite(STUDENT_ACCOUNT, " Sofie@Example.com ");
+  const answer = await first.result.json();
+  assert.equal(answer.ok, true);
+  assert.match(answer.data.token, /^[A-Za-z0-9_-]{32}$/);
+  assert.deepEqual(first.sent, [
+    { method: "POST", path: "/rest/v1/family_links", body: { student_account: STUDENT_ACCOUNT.id, student_name: "Alex Jansen", parent_email: "sofie@example.com", token: answer.data.token } },
+  ]);
+
+  // The same address again, not yet accepted: a new secret on the same row (the old one stops working).
+  const waiting = { id: FAMILY_ID, student_account: STUDENT_ACCOUNT.id, parent_email: "sofie@example.com", accepted_at: null };
+  const again = await invite(STUDENT_ACCOUNT, "sofie@example.com", { family_links: [waiting] });
+  assert.equal(again.sent.length, 1);
+  assert.equal(again.sent[0].method, "PATCH");
+  assert.equal(again.sent[0].path, `/rest/v1/family_links?id=eq.${FAMILY_ID}`);
+  // Already accepted: nothing to send.
+  const linked = await invite(STUDENT_ACCOUNT, "sofie@example.com", { family_links: [{ ...waiting, accepted_at: "2026-12-09T10:00:00Z" }] });
+  assert.deepEqual(await linked.result.json(), { ok: false, error: "That parent is already linked to your account." });
+  // At most four.
+  const four = [1, 2, 3, 4].map((n) => ({ ...waiting, id: `${n}`, parent_email: `p${n}@example.com` }));
+  const fifth = await invite(STUDENT_ACCOUNT, "p5@example.com", { family_links: four });
+  assert.deepEqual(await fifth.result.json(), { ok: false, error: "You can invite up to 4 parents. Remove one first." });
+  assert.deepEqual(fifth.sent, []);
+});
+
+test("worker: only a parent's account with the invited address accepts, deliberately, and either side can end it", async () => {
+  const row = { id: FAMILY_ID, token: FAMILY_TOKEN, student_account: STUDENT_ACCOUNT.id, student_name: "Alex Jansen", parent_email: "sofie@example.com", parent_account: null as string | null };
+  const tables = { family_links: [row] };
+
+  // The accept screen: who sent it, only for the right account.
+  const signedOut = await withTables(tables, null, () => handle(new Request(`https://app.example/api/family/${FAMILY_TOKEN}`), env));
+  assert.equal(signedOut.result.status, 401);
+  const student = await withTables(tables, STUDENT_ACCOUNT, () => handle(signedIn(`/api/family/${FAMILY_TOKEN}`), env));
+  assert.equal(student.result.status, 403);
+  assert.equal((await student.result.json()).error, "wrong-kind");
+  const stranger = { ...PARENT_ACCOUNT, id: "99999999-9999-4999-8999-999999999999", email: "someone@example.com" };
+  const wrong = await withTables(tables, stranger, () => handle(signedIn(`/api/family/${FAMILY_TOKEN}`), env));
+  assert.equal(wrong.result.status, 409);
+  assert.doesNotMatch(await wrong.result.text(), /Alex/, "the wrong account learns nothing of the student");
+  const right = await withTables(tables, PARENT_ACCOUNT, () => handle(signedIn(`/api/family/${FAMILY_TOKEN}`), env));
+  assert.deepEqual(await right.result.json(), { ok: true, data: { studentName: "Alex Jansen", accepted: false } });
+
+  // Accepting.
+  const accept = (user: Account, rows = tables) =>
+    withTables(rows, user, () => handle(familyPost(`/api/family/${FAMILY_TOKEN}/accept`, {}), env));
+  const byStranger = await accept(stranger);
+  assert.deepEqual(await byStranger.result.json(), { ok: false, error: "This invite was sent to another email address. Sign in with that address to accept it." });
+  assert.deepEqual(byStranger.sent, []);
+  const byStudent = await accept({ ...STUDENT_ACCOUNT, email: "sofie@example.com" });
+  assert.equal((await byStudent.result.json()).ok, false);
+  assert.deepEqual(byStudent.sent, []);
+  const accepted = await accept(PARENT_ACCOUNT);
+  assert.deepEqual(await accepted.result.json(), { ok: true, data: null });
+  assert.equal(accepted.sent.length, 1);
+  assert.equal(accepted.sent[0].path, `/rest/v1/family_links?id=eq.${FAMILY_ID}&parent_account=is.null`);
+  const written = accepted.sent[0].body as Record<string, unknown>;
+  assert.equal(written.parent_account, PARENT_ACCOUNT.id);
+  assert.equal(written.parent_name, "Sofie Jansen");
+  // Taken by another parent's account already: refused.
+  const taken = await accept(PARENT_ACCOUNT, { family_links: [{ ...row, parent_account: stranger.id }] });
+  assert.deepEqual(await taken.result.json(), { ok: false, error: "This invite has already been accepted by another account." });
+
+  // Ending it: only a row of the asking account's own.
+  const removed = await withTables(tables, STUDENT_ACCOUNT, () => handle(familyPost("/api/family/remove", { id: FAMILY_ID }), env));
+  assert.deepEqual(await removed.result.json(), { ok: true, data: null });
+  assert.deepEqual(removed.sent.map((w) => [w.method, w.path]), [
+    ["DELETE", `/rest/v1/family_links?id=eq.${FAMILY_ID}&or=(student_account.eq.${STUDENT_ACCOUNT.id},parent_account.eq.${STUDENT_ACCOUNT.id})`],
+  ]);
+  const nobody = await withTables(tables, null, () => handle(familyPost("/api/family/remove", { id: FAMILY_ID }), env));
+  assert.equal(nobody.result.status, 401);
+  assert.deepEqual(nobody.sent, []);
+});
+
+test("worker: a linked parent sees every page the child holds, as a parent page shows it, and never files or the child's links", async () => {
+  const CHILD_STUDENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const OLD_STUDENT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const OTHER_TUTOR = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const record = (id: string, tutor: string, token: string, current: string) => ({
+    account_id: STUDENT_ACCOUNT.id,
+    student_id: id,
+    token,
+    students: { id, tutor_id: tutor, name: "Alex Jansen", subject: "Physics", hue: 2, billing: "lesson", monthly_cents: null, student_token: current, archived_at: null },
+  });
+  const tables: Rows = {
+    parent_links: [],
+    enquiries: [],
+    family_links: [
+      { id: FAMILY_ID, student_account: STUDENT_ACCOUNT.id, student_name: "Alex Jansen", parent_account: PARENT_ACCOUNT.id, parent_email: "sofie@example.com" },
+      // An invite to this parent's address, not accepted yet: listed to accept.
+      { id: "x", token: FAMILY_TOKEN, student_account: "s2", student_name: "Emma Jansen", parent_account: null, parent_email: "sofie@example.com" },
+    ],
+    student_links: [
+      record(CHILD_STUDENT, OTHER_TUTOR, "t".repeat(32), "t".repeat(32)),
+      // A page the child's tutor has given a new link since: not shown.
+      record(OLD_STUDENT, OTHER_TUTOR, "o".repeat(32), "n".repeat(32)),
+      // Someone else's page: not read.
+      { ...record("dddddddd-dddd-4ddd-8ddd-dddddddddddd", OTHER_TUTOR, "u".repeat(32), "u".repeat(32)), account_id: "someone-else" },
+    ],
+    tutors: [{ user_id: OTHER_TUTOR, name: "Ben Ortiz", currency: "EUR", payment_note: "IBAN" }],
+    lessons: [{ id: "l1", student_id: CHILD_STUDENT, starts_at: "2026-12-10T16:00:00Z", minutes: 60, status: "scheduled", price_cents: 4000, charged: false }],
+    transactions: [],
+  };
+  const { result, asked } = await withTables(tables, PARENT_ACCOUNT, () => handle(signedIn("/api/home"), env));
+  const home = (await result.json()) as Record<string, unknown[]>;
+  assert.deepEqual(home.children, [{ id: FAMILY_ID, name: "Alex Jansen" }]);
+  assert.deepEqual(home.invites, [{ token: FAMILY_TOKEN, student_name: "Emma Jansen" }]);
+  // The child's current page, with the family it came through, and not its link.
+  assert.deepEqual(
+    (home.students as Record<string, unknown>[]).map((s) => [s.id, s.family_id, "student_token" in s]),
+    [[CHILD_STUDENT, FAMILY_ID, false]],
+  );
+  assert.ok(asked.some((q) => q === `/rest/v1/lessons?student_id=in.(${CHILD_STUDENT})&select=${PARENT_HOME.lessons}&order=starts_at.desc,id`), asked.join("\n"));
+  assert.ok(asked.some((q) => q.startsWith(`/rest/v1/student_links?account_id=in.(${STUDENT_ACCOUNT.id})`)), "read only the linked child's pages");
+  // Invites are matched to the parent's own address, in lower case.
+  assert.ok(asked.some((q) => q.includes("parent_email=eq.sofie%40example.com")), asked.join("\n"));
+  const text = JSON.stringify(home);
+  assert.doesNotMatch(text, /tttttttt|nnnnnnnn|uuuuuuuu|materials|storage|notes/);
+  for (const select of Object.values(FAMILY)) assert.doesNotMatch(select, /storage|file|notes|url|cents.*parent/);
+
+  // Without an accepted link, nothing of the child is read.
+  const before = await withTables({ ...tables, family_links: [tables.family_links[1]] }, PARENT_ACCOUNT, () => handle(signedIn("/api/home"), env));
+  await before.result.json();
+  assert.ok(!before.asked.some((q) => q.includes("/student_links?")), before.asked.join("\n"));
+
+  // The student's home lists their parents, and never the parent's account.
+  const theirs = await withTables(
+    { student_links: [], enquiries: [], family_links: [{ id: FAMILY_ID, student_account: STUDENT_ACCOUNT.id, parent_email: "sofie@example.com", parent_name: "Sofie Jansen", accepted_at: "2026-12-09T10:00:00Z" }] },
+    STUDENT_ACCOUNT,
+    () => handle(signedIn("/api/home"), env),
+  );
+  const studentHome = (await theirs.result.json()) as { parents: unknown[] };
+  assert.deepEqual(studentHome.parents, [{ id: FAMILY_ID, email: "sofie@example.com", name: "Sofie Jansen", accepted: true }]);
+  assert.doesNotMatch(JSON.stringify(studentHome), new RegExp(PARENT_ACCOUNT.id));
 });

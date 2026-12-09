@@ -7,6 +7,8 @@
 # match and go to the Worker.
 /s/:token /s 200
 /p/:token /p 200
+# A student's invite to their parent: the same idea, one static page.
+/family/:token /family 200
 
 # A tutor's public page. Every /t/<name> gets the same static page, which reads the name from the
 # address and asks the database for that tutor's published profile.

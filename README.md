@@ -43,6 +43,12 @@ each parent, and a public page a tutor can choose to publish so new students fin
   link, as the link itself reads it. When a tutor replaces a link (or archives the student), the
   page drops off that account until the new link is opened. A parent or student can remove a
   tutor's page from their account; opening the link again puts it back.
+  A student decides which parents see their lessons: on their Home they invite a parent by email
+  (sent from their own email or WhatsApp), and only a parent's account with that address can
+  accept (`family_links`). The parent then sees the child's lessons from every tutor the child's
+  account holds, even one who never sent the parent a link: when, with whom, what each costs and
+  whether it is paid, read-only, never the child's materials. Either of them can end it. Until a
+  child links them, a parent's Home explains how.
   Signed in, a parent or student writes to a tutor from the directory with nothing to fill in:
   the name and email are the account's, and the message starts written. The request carries the
   account (the tutor sees only that it came from a parent's or student's account), and when the
@@ -143,8 +149,8 @@ They create the tables, the row level security rules and the private `materials`
 
 Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`,
 `20261125000100_tutor_directory.sql`, `20261209000100_account_kinds.sql`,
-`20261209000200_parent_links.sql`, `20261209000300_student_links.sql` and
-`20261209000400_account_requests.sql` only add tables,
+`20261209000200_parent_links.sql`, `20261209000300_student_links.sql`,
+`20261209000400_account_requests.sql` and `20261209000500_family_links.sql` only add tables,
 columns and functions, so the version before them keeps working with them. To run one file:
 `node scripts/supabase-admin.mjs migrate tutor_directory`.
 

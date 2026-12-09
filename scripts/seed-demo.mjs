@@ -102,6 +102,22 @@ must(await admin.from("students").delete().eq("tutor_id", tutorId).select("id"))
 }
 must(await admin.from("parents").delete().eq("tutor_id", tutorId).select("id"));
 await removeDirectory(tutorId);
+// The test student's and parent's family links are theirs, not the tutor's, so the lines above
+// leave them: clear them too, so each run starts with no parent linked to the test student.
+{
+  const testMembers = [
+    process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com",
+    process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com",
+    process.env.DEV_TEST_STUDENT2_EMAIL ?? "demo.student2@example.com",
+  ];
+  const ids = must(await admin.auth.admin.listUsers({ perPage: 1000 }))
+    .users.filter((u) => testMembers.includes(u.email))
+    .map((u) => u.id);
+  if (ids.length) {
+    const { error } = await admin.from("family_links").delete().or(`student_account.in.(${ids.join(",")}),parent_account.in.(${ids.join(",")})`);
+    if (error && !/family_links|schema cache/.test(error.message)) throw new Error(error.message);
+  }
+}
 if (command === "remove") {
   console.log("removed the sample data");
   process.exit(0);
