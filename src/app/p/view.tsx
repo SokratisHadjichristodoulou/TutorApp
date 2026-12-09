@@ -93,7 +93,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
         {/* Only for a signed-in parent: keep this page on their account. */}
-        <AddToAccount token={token} parentId={page.parentId} tutorFirst={tutorFirst} />
+        <AddToAccount page={{ kind: "parent", token, parentId: page.parentId }} tutorFirst={tutorFirst} />
         {/* The first thing a parent comes for: is anything due, and how do I pay it. */}
         <section className="card">
           <div className="p-4 sm:p-5">
@@ -439,7 +439,7 @@ async function loadParentPage(_query: URLSearchParams, pathname: string) {
             Times are shown in {zoneCity(tz)} time. This page is private to you: anyone with the
             link can open it, so share it only with people who should see it.
           </p>
-          <AccountInvite />
+          <AccountInvite kind="parent" />
         </footer>
       </main>
     </>

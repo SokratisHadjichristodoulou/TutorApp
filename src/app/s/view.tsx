@@ -1,26 +1,19 @@
 "use client";
 
-import { CalendarPlus, Users, Video } from "lucide-react";
+import { CalendarPlus, Video } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { AccountInvite, AddToAccount } from "@/components/portal/add-to-account";
+import { StudentGroups } from "@/components/portal/student-groups";
+import { StudentMaterials, shelfItem } from "@/components/portal/student-materials";
 import { Loaded } from "@/components/shell/loaded";
 import { NotHere } from "@/components/shell/not-here";
-import { ShelfEntries, StudentMaterials, type StudentMaterial } from "@/components/portal/student-materials";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
 import { DateStamp } from "@/components/ui/stamps";
-import { studentPageByToken, tokenFromPath } from "@/lib/data/portal";
+import { nextLessonLink, studentPageByToken, tokenFromPath } from "@/lib/data/portal";
 import { firstName } from "@/lib/share";
-import {
-  dayKey,
-  fmtCountdown,
-  fmtDate,
-  fmtDayLong,
-  fmtDayShort,
-  fmtTimeRange,
-  stampParts,
-  zoneCity,
-} from "@/lib/time";
+import { dayKey, fmtCountdown, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts, zoneCity } from "@/lib/time";
 
 /**
  * The student's own page: the materials shelf, the homework and the next lesson to join.
@@ -37,27 +30,8 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
   const today = dayKey(now, tz);
   const tutorFirst = firstName(tutor.name) || tutor.name;
 
-  const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: tz });
-  const shelf = (m: (typeof page.materials)[number]): StudentMaterial => ({
-    id: m.id,
-    kind: m.kind,
-    title: m.title,
-    url: m.url,
-    body: m.body,
-    fileName: m.fileName,
-    mimeType: m.mimeType,
-    sizeBytes: m.sizeBytes,
-    fromStudent: m.fromFamily,
-    dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
-    month: month.format(m.createdAt),
-    setId: m.lesson ? m.lesson.id : null,
-    lesson: m.lesson,
-    at: m.createdAt.getTime(),
-  });
-  const items = page.materials.map(shelf);
-
-  // A group lesson's link is the group's: never this student's own one-to-one link.
-  const nextLink = next ? (next.meetingUrl ?? (next.groupName ? null : student.meetingUrl) ?? tutor.meetingUrl) : null;
+  const items = page.materials.map((m) => shelfItem(m, tz, today));
+  const nextLink = nextLessonLink(page);
   const countdown = next ? fmtCountdown(next.startsAt, next.minutes, now) : null;
   const joinNow = Boolean(next && nextLink && next.startsAt.getTime() - now.getTime() <= 15 * 60_000);
   // Only keep the page ticking when a lesson is close; otherwise it is read once and left alone.
@@ -85,6 +59,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
+        <AddToAccount page={{ kind: "student", token }} tutorFirst={tutorFirst} />
         {next ? (
           <section
             aria-label="Next lesson"
@@ -136,67 +111,12 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
           </section>
         ) : null}
 
-        {/* Each group the student is in, whether or not its next lesson is their next one, and
-            even before the tutor has scheduled one. Never the other students in it. */}
         {page.groups.length > 0 ? (
           <section aria-labelledby="groups-heading" className="flex flex-col gap-2.5">
             <h2 id="groups-heading" className="flex min-h-9 items-center text-lead font-[650]">
               {page.groups.length === 1 ? "Your group" : "Your groups"}
             </h2>
-            <ul className="card overflow-clip py-1">
-              {page.groups.map((group) => {
-                const lesson = group.nextLesson;
-                const sameAsNext = Boolean(lesson && next && lesson.id === next.id);
-                const link = lesson ? (lesson.meetingUrl ?? group.meetingUrl ?? tutor.meetingUrl) : null;
-                const soon = Boolean(lesson && link && lesson.startsAt.getTime() - now.getTime() <= 15 * 60_000);
-                return (
-                  <li key={group.id} className="sep">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5 sm:px-5">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-10 shrink-0 items-center justify-center rounded-control bg-sunken text-ink-2"
-                      >
-                        <Users className="size-5" />
-                      </span>
-                      <div className="min-w-0 flex-1 basis-48">
-                        <p dir="auto" className="text-left font-semibold">
-                          {group.name}
-                        </p>
-                        {group.subject ? (
-                          <p dir="auto" className="text-left text-ink-2">
-                            {group.subject}
-                          </p>
-                        ) : null}
-                        <p className="text-ink-2 tabular-nums">
-                          {lesson
-                            ? sameAsNext
-                              ? "Your next lesson, above."
-                              : `Next: ${fmtDayLong(dayKey(lesson.startsAt, tz), today)}, ${fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}`
-                            : `No group lesson scheduled yet. When ${tutorFirst} adds one it appears here.`}
-                        </p>
-                      </div>
-                      {link && !sameAsNext ? (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className={buttonClass({ variant: soon ? "join" : "secondary", className: "w-full sm:w-auto" })}
-                        >
-                          <Video className="size-4" aria-hidden="true" />
-                          Join
-                        </a>
-                      ) : null}
-                    </div>
-                    {/* What the tutor shared with the whole group, the same for everyone in it. */}
-                    {group.materials.length > 0 ? (
-                      <ul aria-label={`Shared with ${group.name}`} className="sep-top">
-                        <ShelfEntries items={group.materials.map(shelf)} token={token} />
-                      </ul>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+            <StudentGroups page={page} token={token} tutorFirst={tutorFirst} tz={tz} now={now} />
           </section>
         ) : null}
 
@@ -235,6 +155,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
             </a>
             .
           </p>
+          <AccountInvite kind="student" className="mt-2" />
         </footer>
       </main>
     </>

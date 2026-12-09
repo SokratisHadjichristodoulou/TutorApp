@@ -8,7 +8,8 @@
  *   GET  /api/s/<token>                  what the student page shows, with their groups (never money)
  *   GET  /api/p/<token>                  what the parent page shows (never files)
  *   POST /api/p/<token>/claim            a signed-in parent adds that page to their account
- *   GET  /api/home                       a parent's account: every page they added, in one answer
+ *   POST /api/s/<token>/claim            a signed-in student adds that page to their account
+ *   GET  /api/home                       a parent's or student's account: the pages they added
  *   GET  /s/<token>/files/<id>           a student opens a shared file, theirs or their group's
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
  *   GET  /files/<id>                     a tutor opens one of their files
@@ -92,10 +93,18 @@ export const PARENT_HOME = {
 };
 
 /**
- * How many tutors' parent pages one account can gather. Not exported: every export of this file
- * must be a handler, or the Workers runtime refuses to start.
+ * A student's account home lists the student pages they added, and the page reads each one through
+ * /api/s/<link> as the link itself would: the same columns, so never money.
  */
-const MAX_PARENT_LINKS = 10;
+export const STUDENT_HOME = {
+  links: "student_id,token,students(student_token,archived_at)",
+};
+
+/**
+ * How many tutors' pages one account can gather. Not exported: every export of this file must be
+ * a handler, or the Workers runtime refuses to start.
+ */
+const MAX_LINKS = 10;
 
 /* ---------------------------------------------------------------------------------------------- */
 /* Supabase over plain fetch                                                                      */
@@ -400,6 +409,34 @@ async function accountKindOf(env: Env, user: string): Promise<"tutor" | "parent"
 }
 
 /**
+ * Keeps a page on an account, with the link it was added by. Added again (say, after the tutor
+ * sent a new link): the same row, with the new link.
+ */
+async function addLink(
+  env: Env,
+  table: "parent_links" | "student_links",
+  row: { account_id: string; parent_id: string } | { account_id: string; student_id: string },
+  token: string,
+): Promise<Response> {
+  const column = "parent_id" in row ? "parent_id" : "student_id";
+  const id = "parent_id" in row ? row.parent_id : row.student_id;
+  const mine = await rest<Record<string, string>>(env, `${table}?account_id=eq.${row.account_id}&select=${column}`);
+  if (!mine.some((link) => link[column] === id) && mine.length >= MAX_LINKS)
+    return fail(`An account can hold up to ${MAX_LINKS} tutors' pages. Remove one first.`);
+  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${table}?on_conflict=account_id,${column}`, {
+    method: "POST",
+    headers: {
+      ...keyHeaders(env),
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: JSON.stringify({ ...row, token }),
+  });
+  if (!response.ok) throw new Error(`Database write failed (${response.status})`);
+  return ok(null);
+}
+
+/**
  * A signed-in parent adds a parent page to their account. Holding the link is the proof the
  * tutor sent it; the link is kept with the row, so replacing it on the tutor's side ends this too.
  */
@@ -411,22 +448,18 @@ async function claimParentPage(env: Env, request: Request, token: string): Promi
   const parents = await rest<{ id: string }>(env, `parents?portal_token=eq.${token}&select=id&limit=1`);
   const parent = parents[0];
   if (!parent) return fail("This link is no longer active. Ask your tutor for a new one.");
+  return addLink(env, "parent_links", { account_id: user, parent_id: parent.id }, token);
+}
 
-  const mine = await rest<{ parent_id: string }>(env, `parent_links?account_id=eq.${user}&select=parent_id`);
-  if (!mine.some((link) => link.parent_id === parent.id) && mine.length >= MAX_PARENT_LINKS)
-    return fail(`An account can hold up to ${MAX_PARENT_LINKS} tutors' pages. Remove one first.`);
-  // Added again (say, after the tutor sent a new link): keep the row, with the new link.
-  const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/parent_links?on_conflict=account_id,parent_id`, {
-    method: "POST",
-    headers: {
-      ...keyHeaders(env),
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=minimal",
-    },
-    body: JSON.stringify({ account_id: user, parent_id: parent.id, token }),
-  });
-  if (!response.ok) throw new Error(`Database write failed (${response.status})`);
-  return ok(null);
+/** The same for a signed-in student and their student page. */
+async function claimStudentPage(env: Env, request: Request, token: string): Promise<Response> {
+  if (!isToken(token)) return notFound();
+  const user = await tutorId(request, env);
+  if (!user) return fail("Sign in to your student account first.", 401);
+  if ((await accountKindOf(env, user)) !== "student") return fail("Only a student's account can add this page.");
+  const student = await studentByToken(env, token);
+  if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
+  return addLink(env, "student_links", { account_id: user, student_id: student.id }, token);
 }
 
 /**
@@ -438,12 +471,12 @@ async function accountHome(env: Env, request: Request): Promise<Response> {
   const user = await tutorId(request, env);
   if (!user) return fail("Sign in first.", 401);
   const kind = await accountKindOf(env, user);
-  if (kind === "student") return jsonText(`{"kind":"student"}`);
+  if (kind === "student") return studentHome(env, user);
   if (kind !== "parent") return notFound();
 
   const links = await rest<{ parent_id: string; token: string; parents: { id: string; tutor_id: string; portal_token: string } | null }>(
     env,
-    `parent_links?account_id=eq.${user}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_PARENT_LINKS}`,
+    `parent_links?account_id=eq.${user}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`,
   );
   const live = links.filter((l) => l.parents && l.parents.portal_token === l.token && isUuid(l.parents.tutor_id));
   const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ parent_id: l.parent_id }));
@@ -469,6 +502,23 @@ async function accountHome(env: Env, request: Request): Promise<Response> {
   return jsonText(
     `{${head},"tutors":${tutors},"students":${JSON.stringify(students)},"lessons":${lessons},"transactions":${transactions}}`,
   );
+}
+
+/**
+ * A student's account: the student pages they added, each with its link. The page then reads each
+ * one through /api/s/<link>, exactly as the link would, so this answers no lessons or files itself.
+ * A page whose link the tutor has replaced, or whose student is archived, is listed as lapsed.
+ */
+async function studentHome(env: Env, user: string): Promise<Response> {
+  const links = await rest<{
+    student_id: string;
+    token: string;
+    students: { student_token: string; archived_at: string | null } | null;
+  }>(env, `student_links?account_id=eq.${user}&select=${STUDENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`);
+  const live = links.filter((l) => l.students && !l.students.archived_at && l.students.student_token === l.token);
+  const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ student_id: l.student_id }));
+  const listed = live.map((l) => ({ student_id: l.student_id, token: l.token }));
+  return jsonText(JSON.stringify({ kind: "student", links: listed, lapsed }));
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -970,6 +1020,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (b === "uploads" && c === "finish" && path.length === 3) return tutorUpload(env, request, true);
     if (b === "files" && c === "delete" && path.length === 3) return tutorDeleteFiles(env, request);
     if (b === "p" && d === "claim" && path.length === 4) return claimParentPage(env, request, c);
+    if (b === "s" && d === "claim" && path.length === 4) return claimStudentPage(env, request, c);
     if (b === "s" && d === "uploads" && path.length === 4) return studentUpload(env, request, c, false);
     if (b === "s" && d === "uploads" && e === "finish" && path.length === 5) return studentUpload(env, request, c, true);
   }
