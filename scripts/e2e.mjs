@@ -64,7 +64,7 @@ await step("create the throwaway account, or find it already there", async () =>
   await page.click('button[type="submit"]');
   const outcome = await Promise.race([
     page.waitForURL("**/welcome", { timeout: 20000 }).then(() => "new"),
-    page.locator('[role="alert"]').waitFor({ timeout: 20000 }).then(() => "exists"),
+    page.getByText("An account with that email already exists").waitFor({ timeout: 20000 }).then(() => "exists"),
     page.getByRole("heading", { name: "Check your email" }).waitFor({ timeout: 20000 }).then(() => "confirm"),
   ]);
   if (outcome === "confirm") throw new Error("the project asks new users to confirm their email");
@@ -1458,6 +1458,123 @@ await step("directory: the privacy page opens for anyone", async () => {
   await vpage.goto(`${base}/privacy`);
   await vpage.getByRole("heading", { name: "Privacy" }).waitFor({ timeout: 15000 });
   await vpage.getByText("deleted after 90 days").waitFor();
+});
+
+// ---- Parent and student accounts: optional, each with its own home, and nothing of any tutor's. ----
+const PARENT_EMAIL = process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com";
+const STUDENT_EMAIL = process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com";
+const memberSide = await browser.newContext(phone);
+const mpage = await memberSide.newPage();
+mpage.on("pageerror", (e) => pageErrors.push(`member: ${String(e).slice(0, 200)}`));
+/** A session for that member, signed in straight with Supabase, as anyone could from outside the app. */
+let memberEmail = PARENT_EMAIL;
+const memberTokens = new Map();
+const memberToken = async () => {
+  if (memberTokens.has(memberEmail)) return memberTokens.get(memberEmail);
+  const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ email: memberEmail, password: process.env.DEV_TEST_PASSWORD }),
+  });
+  const session = await response.json();
+  if (!session.access_token) throw new Error(`could not sign in as ${memberEmail} (${response.status})`);
+  memberTokens.set(memberEmail, session.access_token);
+  return session.access_token;
+};
+/** Signs up as a parent or student, or signs in if that account is already there. Lands on Home. */
+const memberSignIn = async (kind, name, emailAddress) => {
+  memberEmail = emailAddress;
+  await mpage.goto(`${base}/auth/sign-up`);
+  await mpage.getByRole("radio", { name: kind === "parent" ? /I'm a parent/ : /I'm a student/ }).check();
+  await mpage.fill("#name", name);
+  await mpage.fill("#email", emailAddress);
+  await mpage.fill("#password", process.env.DEV_TEST_PASSWORD);
+  await mpage.click('button[type="submit"]');
+  // The form's own message, not any role="alert" (the page always has an empty one, for
+  // announcing page changes, and waiting for that would leave before the sign-up is done).
+  const outcome = await Promise.race([
+    mpage.waitForURL("**/home", { timeout: 20000 }).then(() => "new"),
+    mpage.getByText("An account with that email already exists").waitFor({ timeout: 20000 }).then(() => "exists"),
+    mpage.getByRole("heading", { name: "Check your email" }).waitFor({ timeout: 20000 }).then(() => "confirm"),
+  ]);
+  if (outcome === "confirm") throw new Error("the project asks new users to confirm their email");
+  if (outcome === "exists") {
+    await mpage.goto(`${base}/auth/sign-in`);
+    await mpage.fill("#email", emailAddress);
+    await mpage.fill("#password", process.env.DEV_TEST_PASSWORD);
+    await mpage.click('button[type="submit"]');
+    await mpage.waitForURL("**/home", { timeout: 20000 });
+  }
+  await mpage.getByRole("heading", { name: `Hello, ${name.split(" ")[0]}` }).waitFor({ timeout: 15000 });
+  return outcome === "new" ? "signed up" : "signed in";
+};
+/** What the member's own session gets from the database, straight from its API. */
+const asMember = async (path, init = {}) => {
+  const response = await fetch(`${database}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${await memberToken()}`,
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+  });
+  return { status: response.status, body: await response.text() };
+};
+const offTutorPages = async () => {
+  for (const path of ["/today", "/students", "/payments", "/whiteboard", "/welcome"]) {
+    await mpage.goto(`${base}${path}`);
+    await mpage.waitForURL("**/home", { timeout: 15000 });
+  }
+  // The database gives a member nothing of any tutor's, and won't make them a tutor.
+  for (const table of ["tutors", "students", "lessons", "transactions", "materials", "parents", "groups", "group_members"]) {
+    const read = await asMember(`${table}?select=*&limit=5`);
+    if (read.status !== 200 || read.body !== "[]") throw new Error(`${table}: ${read.status} ${read.body.slice(0, 80)}`);
+  }
+  const mine = JSON.parse((await asMember("accounts?select=kind")).body);
+  const becomeTutor = await asMember("tutors", {
+    method: "POST",
+    body: JSON.stringify({ user_id: "00000000-0000-0000-0000-000000000000", name: "x", email: "x@example.com", calendar_token: "x".repeat(32) }),
+  });
+  const ownRow = await asMember("tutors", {
+    method: "POST",
+    body: JSON.stringify({ user_id: JSON.parse(Buffer.from((await memberToken()).split(".")[1], "base64url").toString()).sub, name: "x", email: "x@example.com", calendar_token: "y".repeat(32) }),
+  });
+  const relabel = await asMember("accounts?kind=neq.tutor", { method: "PATCH", body: JSON.stringify({ kind: "tutor" }) });
+  if (becomeTutor.status < 400 || ownRow.status < 400) throw new Error(`a member made a tutor row (${becomeTutor.status}, ${ownRow.status})`);
+  if (relabel.status < 400) throw new Error(`a member changed their own kind (${relabel.status})`);
+  return mine.map((a) => a.kind).join(",");
+};
+
+await step("accounts: sign-up asks whether you are a tutor, a parent or a student", async () => {
+  await mpage.goto(`${base}/auth/sign-up`);
+  for (const label of [/I'm a tutor/, /I'm a parent/, /I'm a student/]) await mpage.getByRole("radio", { name: label }).waitFor();
+  if (!(await mpage.getByRole("radio", { name: /I'm a tutor/ }).isChecked())) throw new Error("tutor is not the first choice");
+  await mpage.goto(`${base}/auth/sign-up?as=parent`);
+  if (!(await mpage.getByRole("radio", { name: /I'm a parent/ }).isChecked())) throw new Error("?as=parent did not choose parent");
+});
+
+await step("accounts: a parent signs up and lands on Home", async () => {
+  const how = await memberSignIn("parent", "Sofie Jansen", PARENT_EMAIL);
+  await mpage.getByText("Your children's lessons, from every tutor, in one place.").waitFor();
+  return how;
+});
+
+await step("accounts: a parent is kept off tutor pages and gets nothing of any tutor's from the database", async () =>
+  `account kind ${await offTutorPages()}`,
+);
+
+await step("accounts: a student signs up, lands on Home, and is kept out too", async () => {
+  await mpage.getByRole("button", { name: "Sign out" }).click();
+  await mpage.waitForURL("**/auth/sign-in", { timeout: 15000 });
+  const how = await memberSignIn("student", "Alex Jansen", STUDENT_EMAIL);
+  await mpage.getByText("Your lessons, from every tutor, in one place.").waitFor();
+  return `${how}, account kind ${await offTutorPages()}`;
+});
+
+await step("accounts: a tutor going to Home is sent to Today", async () => {
+  await page.goto(`${base}/home`);
+  await page.waitForURL("**/today", { timeout: 15000 });
 });
 
 await step("sign out", async () => {
