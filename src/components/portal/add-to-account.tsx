@@ -5,34 +5,52 @@ import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
-import { claimParentPage, hasParentPage } from "@/lib/actions/accounts";
+import { claimParentPage, claimStudentPage, hasParentPage, hasStudentPage } from "@/lib/actions/accounts";
 import { accountKind } from "@/lib/session";
 
 type State = "signed-out" | "other" | "add" | "added";
 
+/**
+ * Which page this is: a parent page (/p/<link>, known to an account by the tutor's parent record)
+ * or a student page (/s/<link>). Each is added by its own kind of account.
+ */
+export type PageOnAccount = { kind: "parent"; token: string; parentId: string } | { kind: "student"; token: string };
+
+const isOnAccount = (page: PageOnAccount) =>
+  page.kind === "parent" ? hasParentPage(page.parentId, page.token) : hasStudentPage(page.token);
+
 /** What this visitor's account makes of the page: nothing to show, a button, or "on your account". */
-function useAccountState(parentId: string, token: string): [State | null, (next: State) => void] {
+function useAccountState(page: PageOnAccount | null): [State | null, (next: State) => void] {
   const [state, setState] = useState<State | null>(null);
+  const kind = page?.kind;
+  const token = page?.token;
+  const parentId = page?.kind === "parent" ? page.parentId : undefined;
   useEffect(() => {
     let live = true;
-    void accountKind().then(async (kind) => {
+    void accountKind().then(async (account) => {
       const next: State =
-        kind === null ? "signed-out" : kind !== "parent" ? "other" : (await hasParentPage(parentId, token)) ? "added" : "add";
+        account === null
+          ? "signed-out"
+          : !kind || !token || account !== kind
+            ? "other"
+            : (await isOnAccount(kind === "parent" ? { kind, token, parentId: parentId ?? "" } : { kind, token }))
+              ? "added"
+              : "add";
       if (live) setState(next);
     });
     return () => {
       live = false;
     };
-  }, [parentId, token]);
+  }, [kind, token, parentId]);
   return [state, setState];
 }
 
 /**
- * On a parent page, for a signed-in parent: keep this tutor's page on their account, next to their
- * other tutors'. Holding the link is the proof the tutor sent it.
+ * On a parent or student page, for a signed-in parent or student: keep this tutor's page on their
+ * account, next to their other tutors'. Holding the link is the proof the tutor sent it.
  */
-export function AddToAccount({ token, parentId, tutorFirst }: { token: string; parentId: string; tutorFirst: string }) {
-  const [state, setState] = useAccountState(parentId, token);
+export function AddToAccount({ page, tutorFirst }: { page: PageOnAccount; tutorFirst: string }) {
+  const [state, setState] = useAccountState(page);
   const [pending, startTransition] = useTransition();
   if (state === "add") {
     return (
@@ -45,7 +63,7 @@ export function AddToAccount({ token, parentId, tutorFirst }: { token: string; p
           loading={pending}
           onClick={() =>
             startTransition(async () => {
-              const result = await claimParentPage(token);
+              const result = await (page.kind === "parent" ? claimParentPage(page.token) : claimStudentPage(page.token));
               if (!result.ok) return void toast.error(result.error);
               setState("added");
               toast.success(`${tutorFirst}'s page is on your account`);
@@ -71,15 +89,15 @@ export function AddToAccount({ token, parentId, tutorFirst }: { token: string; p
   return null;
 }
 
-/** At the foot of a parent page, for someone signed out: an account gathers every tutor's page. */
-export function AccountInvite() {
-  const [state] = useAccountState("", "");
+/** At the foot of a parent or student page, for someone signed out: an account gathers every tutor's page. */
+export function AccountInvite({ kind, className }: { kind: "parent" | "student"; className?: string }) {
+  const [state] = useAccountState(null);
   if (state !== "signed-out") return null;
   return (
-    <p>
+    <p className={className}>
       Have more than one tutor?{" "}
-      <Link href="/auth/sign-up?as=parent" className="underline">
-        A free parent account
+      <Link href={`/auth/sign-up?as=${kind}`} className="underline">
+        A free {kind} account
       </Link>{" "}
       keeps all their pages in one place.{" "}
       <Link href="/auth/sign-in" className="underline">

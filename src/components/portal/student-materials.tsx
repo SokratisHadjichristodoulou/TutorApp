@@ -2,13 +2,15 @@
 
 import clsx from "clsx";
 import { Download, FileText, FolderOpen, Image as ImageIcon, Link2, Search, StickyNote, Upload } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Segmented } from "@/components/ui/field";
 import { MAX_UPLOAD_BYTES, fileKind, putWithProgress, readableSize } from "@/components/upload";
 import { finishStudentUpload, startStudentUpload } from "@/lib/actions/materials";
+import type { StudentPage } from "@/lib/data/portal";
 import { fileIntoLessons, type ShelfEntry } from "@/lib/shelf";
+import { dayKey, fmtDate } from "@/lib/time";
 
 export type StudentMaterial = {
   id: string;
@@ -30,6 +32,27 @@ export type StudentMaterial = {
   /** When it was added, for ordering: milliseconds. */
   at: number;
 };
+
+/** One material of a student page, as the shelf shows it, with dates in the time zone `tz`. */
+export function shelfItem(m: StudentPage["materials"][number], tz: string, today: string): StudentMaterial {
+  const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: tz });
+  return {
+    id: m.id,
+    kind: m.kind,
+    title: m.title,
+    url: m.url,
+    body: m.body,
+    fileName: m.fileName,
+    mimeType: m.mimeType,
+    sizeBytes: m.sizeBytes,
+    fromStudent: m.fromFamily,
+    dateLabel: fmtDate(dayKey(m.createdAt, tz), today),
+    month: month.format(m.createdAt),
+    setId: m.lesson ? m.lesson.id : null,
+    lesson: m.lesson,
+    at: m.createdAt.getTime(),
+  };
+}
 
 type ShelfLesson = { id: string; title: string; description: string | null; at: number };
 
@@ -60,6 +83,8 @@ export function StudentMaterials({
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState(false);
+  // A home page can hold one shelf per tutor: each filter is its own set of choices.
+  const filterName = `materials-filter-${useId()}`;
 
   async function upload(files: File[]) {
     for (const file of files) {
@@ -207,7 +232,7 @@ export function StudentMaterials({
         <div className="sep flex flex-wrap items-center gap-3 px-4 py-3 [--sep-inset:0] sm:px-5">
           <div className="min-w-0 flex-1 basis-64">
             <Segmented
-              name="materials-filter"
+              name={filterName}
               label="Show"
               value={filter}
               onChange={setFilter}
@@ -226,7 +251,7 @@ export function StudentMaterials({
               />
               <Input
                 type="search"
-                aria-label="Search your materials"
+                aria-label={`Search your materials from ${tutorFirstName}`}
                 placeholder="Search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}

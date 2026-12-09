@@ -29,6 +29,14 @@ export type ParentLinkRow = {
   created_at: string;
 };
 
+/** A student page a student's account added, with the link it was added by. */
+export type StudentLinkRow = {
+  account_id: string;
+  student_id: string;
+  token: string;
+  created_at: string;
+};
+
 export type TutorRow = {
   user_id: string;
   name: string;
@@ -230,6 +238,7 @@ export type Database = {
     Tables: {
       accounts: Table<AccountRow, "user_id" | "kind">;
       parent_links: Table<ParentLinkRow, "account_id" | "parent_id" | "token">;
+      student_links: Table<StudentLinkRow, "account_id" | "student_id" | "token">;
       tutors: Table<TutorRow, "user_id" | "name" | "email" | "calendar_token">;
       parents: Table<ParentRow, "tutor_id" | "portal_token">;
       students: Table<StudentRow, "tutor_id" | "name" | "student_token">;

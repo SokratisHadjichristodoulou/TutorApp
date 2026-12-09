@@ -1,35 +1,46 @@
 "use client";
 
-import { ChevronRight, LogOut, MoreHorizontal, Search, Trash2 } from "lucide-react";
+import { CalendarPlus, ChevronRight, ExternalLink, LogOut, MoreHorizontal, Search, Trash2, Video } from "lucide-react";
 import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 import Link from "@/components/link";
 import { Wordmark } from "@/components/logo";
+import { StudentGroups } from "@/components/portal/student-groups";
+import { StudentMaterials, shelfItem } from "@/components/portal/student-materials";
+import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { Loaded } from "@/components/shell/loaded";
 import { Button, IconButton, buttonClass } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/layout";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuLink, MenuTrigger } from "@/components/ui/menu";
 import { DateStamp, Stamped } from "@/components/ui/stamps";
 import { StudentDot } from "@/components/ui/student";
-import { removeParentPage } from "@/lib/actions/accounts";
+import { removeParentPage, removeStudentPage } from "@/lib/actions/accounts";
 import { signOut } from "@/lib/actions/settings";
-import { parentHome } from "@/lib/data/portal";
-import { summarizeHome, type HomeSummary, type HomeTutor } from "@/lib/home";
+import { parentHome, studentHome, type HomeStudentPage } from "@/lib/data/portal";
+import { summarizeHome, summarizeStudentHome, type HomeSummary, type HomeTutor, type StudentHomeLesson } from "@/lib/home";
 import { formatMoney } from "@/lib/money";
 import { requireMember, type Member } from "@/lib/session";
 import { firstName, firstNames, owedFor } from "@/lib/share";
-import { dayKey, fmtDayShort, fmtTimeRange, stampParts } from "@/lib/time";
+import { dayKey, fmtCountdown, fmtDayShort, fmtTimeRange, stampParts } from "@/lib/time";
 
 /**
- * Home for a parent's or a student's account. A parent sees every tutor's page they added
- * ("Add to my account" on the page a tutor sent): what each tutor is owed, the lessons coming up
- * and each child's homework. The records stay with each tutor; this page reads them through the
- * Worker with the account's own session, for the pages it added and nothing else.
+ * Home for a parent's or a student's account, from every tutor's page they added ("Add to my
+ * account" on the page a tutor sent). A parent sees what each tutor is owed, the lessons coming up
+ * and each child's homework. A student sees each tutor's next lesson to join, their homework, and
+ * each tutor's materials and groups, where they also send work in; never money. The records stay
+ * with each tutor; this page reads them through the Worker, for the pages it added and nothing else.
  */
 async function loadHome() {
   const member = await requireMember();
-  if (member.kind !== "parent") return <MemberFrame member={member}>{StudentSoon}</MemberFrame>;
+  if (member.kind === "student") {
+    const home = await studentHome();
+    return (
+      <MemberFrame member={member}>
+        <StudentHome pages={home?.pages ?? []} lapsed={home?.lapsed ?? 0} />
+      </MemberFrame>
+    );
+  }
   const home = await parentHome();
   const summary = summarizeHome(home?.pages ?? [], new Date());
   return (
@@ -81,17 +92,29 @@ function MemberFrame({ member, children }: { member: Member; children: ReactNode
   );
 }
 
-const StudentSoon = (
-  <section aria-labelledby="links-heading" className="card px-5 py-5">
-    <h2 id="links-heading" className="text-lead font-bold">
-      Your tutors&apos; pages
-    </h2>
-    <p className="mt-1 max-w-[60ch] text-ink-2">
-      Each tutor sends you a private link to your lessons, homework and materials. Soon you can add those links here and
-      see every tutor on this page. Until then, keep using the links: they work as before.
+/** A tutor sent a new link since the page was added: it no longer counts until added again. */
+function LapsedNote({ count }: { count: number }) {
+  return (
+    <p role="status" className="rounded-panel border border-warn-line bg-warn-soft px-4 py-3 text-warn">
+      {count === 1 ? "One tutor has" : `${count} tutors have`} sent you a new link since you added their page. Open the
+      new link and choose Add to my account again.
     </p>
-  </section>
-);
+  );
+}
+
+function AddFirstTutor({ whose }: { whose: string }) {
+  return (
+    <section aria-labelledby="start-heading" className="card px-5 py-5">
+      <h2 id="start-heading" className="text-lead font-bold">
+        Add your first tutor
+      </h2>
+      <p className="mt-1 max-w-[60ch] text-ink-2">
+        Each tutor sends you a private link to {whose}. Open it while you are signed in and choose{" "}
+        <span className="font-semibold text-ink">Add to my account</span>. Every tutor you add shows here, side by side.
+      </p>
+    </section>
+  );
+}
 
 /** Times on the home page are the viewer's own: the tutors may be in different time zones. */
 const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -103,23 +126,10 @@ function ParentHome({ summary, lapsed }: { summary: HomeSummary; lapsed: number 
 
   return (
     <>
-      {lapsed > 0 ? (
-        <p role="status" className="rounded-panel border border-warn-line bg-warn-soft px-4 py-3 text-warn">
-          {lapsed === 1 ? "One tutor has" : `${lapsed} tutors have`} sent you a new link since you added their page. Open the
-          new link and choose Add to my account again.
-        </p>
-      ) : null}
+      {lapsed > 0 ? <LapsedNote count={lapsed} /> : null}
 
       {tutors.length === 0 ? (
-        <section aria-labelledby="start-heading" className="card px-5 py-5">
-          <h2 id="start-heading" className="text-lead font-bold">
-            Add your first tutor
-          </h2>
-          <p className="mt-1 max-w-[60ch] text-ink-2">
-            Each tutor sends you a private link to your children&apos;s page. Open it while you are signed in and choose{" "}
-            <span className="font-semibold text-ink">Add to my account</span>. Every tutor you add shows here, side by side.
-          </p>
-        </section>
+        <AddFirstTutor whose="your children's page" />
       ) : (
         <>
           <section aria-labelledby="pay-heading" className="card">
@@ -293,6 +303,181 @@ function TutorRow({ tutor }: { tutor: HomeTutor }) {
         </p>
       </ConfirmDialog>
     </li>
+  );
+}
+
+/**
+ * A student's home: the next lesson with each tutor, ready to join, the latest homework from each,
+ * then each tutor's groups and shelf, where work is sent in as on the tutor's own page.
+ */
+function StudentHome({ pages, lapsed }: { pages: HomeStudentPage[]; lapsed: number }) {
+  const tz = here();
+  const now = new Date();
+  const today = dayKey(now, tz);
+  const summary = summarizeStudentHome(pages);
+  // Only keep the page ticking when a lesson is close, as the student page does.
+  const lessonSoon = summary.coming.some((l) => l.startsAt.getTime() - now.getTime() <= 2 * 3_600_000);
+
+  return (
+    <>
+      {lessonSoon ? <AutoRefresh /> : null}
+      {lapsed > 0 ? <LapsedNote count={lapsed} /> : null}
+
+      {pages.length === 0 ? (
+        <AddFirstTutor whose="your lessons, homework and materials" />
+      ) : (
+        <>
+          <section aria-labelledby="coming-heading" className="card">
+            <h2 id="coming-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
+              Coming up
+            </h2>
+            {summary.coming.length === 0 ? (
+              <p className="px-4 pb-4 text-ink-2 sm:px-5">No lessons booked yet.</p>
+            ) : (
+              <ul>
+                {summary.coming.map((lesson) => (
+                  <NextLessonRow key={`${lesson.token}-${lesson.id}`} lesson={lesson} tz={tz} now={now} />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {summary.homework.length > 0 ? (
+            <section aria-labelledby="homework-heading" className="card">
+              <h2 id="homework-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
+                Homework
+              </h2>
+              <ul>
+                {summary.homework.map((set) => (
+                  <li key={set.token} className="sep px-4 py-3 sm:px-5">
+                    <p className="text-meta font-semibold text-ink-2">
+                      From {firstName(set.tutorName) || set.tutorName}, set {fmtDayShort(dayKey(set.setAt, tz), today)}
+                    </p>
+                    <p dir="auto" className="mt-0.5 text-left whitespace-pre-wrap">
+                      {set.text}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {summary.pages.map((page) => (
+            <TutorShelf key={page.token} page={page} tz={tz} now={now} />
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+/** One tutor's next lesson: when, with whom, and Join, which turns green 15 minutes before. */
+function NextLessonRow({ lesson, tz, now }: { lesson: StudentHomeLesson; tz: string; now: Date }) {
+  const today = dayKey(now, tz);
+  const countdown = fmtCountdown(lesson.startsAt, lesson.minutes, now);
+  const joinNow = Boolean(lesson.link && lesson.startsAt.getTime() - now.getTime() <= 15 * 60_000);
+  return (
+    <li className="sep flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
+      <DateStamp parts={stampParts(lesson.startsAt, tz)} tone="upcoming" />
+      <div className="min-w-0 flex-1 basis-40">
+        <p dir="auto" className="text-left font-semibold">
+          {lesson.groupName ?? lesson.subject ?? "Lesson"}
+          <span className="font-normal text-ink-2"> with {lesson.tutorName}</span>
+        </p>
+        <p className="text-ink-2 tabular-nums">
+          {fmtDayShort(dayKey(lesson.startsAt, tz), today)}, {fmtTimeRange(lesson.startsAt, lesson.minutes, tz)}
+          {countdown ? <span className="font-semibold text-upcoming"> · {countdown}</span> : null}
+        </p>
+      </div>
+      {lesson.link ? (
+        <a
+          href={lesson.link}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Join the lesson with ${lesson.tutorName}`}
+          className={buttonClass({ variant: joinNow ? "join" : "secondary", className: "w-full sm:w-auto" })}
+        >
+          <Video className="size-4" aria-hidden="true" />
+          Join
+        </a>
+      ) : null}
+    </li>
+  );
+}
+
+/** One tutor's groups and shelf, with their page in full, their calendar, and taking it off the account. */
+function TutorShelf({ page, tz, now }: { page: HomeStudentPage; tz: string; now: Date }) {
+  const [removing, setRemoving] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const tutorFirst = firstName(page.tutor.name) || page.tutor.name;
+  const today = dayKey(now, tz);
+  const items = page.materials.map((m) => shelfItem(m, tz, today));
+  const headingId = `tutor-${page.studentId}`;
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2.5">
+      <div className="flex min-h-9 items-center justify-between gap-3">
+        <h2 id={headingId} dir="auto" className="min-w-0 text-left text-lead font-[650]">
+          {page.student.subject ?? "Lessons"} <span className="font-normal text-ink-2">with {page.tutor.name}</span>
+        </h2>
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton label={`More for ${page.tutor.name}`}>
+                <MoreHorizontal className="size-5" aria-hidden="true" />
+              </IconButton>
+            }
+          />
+          <MenuContent align="end">
+            <MenuLink href={`/s/${page.token}`}>
+              <ExternalLink aria-hidden="true" />
+              Open {tutorFirst}&apos;s page
+            </MenuLink>
+            <MenuLink href={`/cal/${page.token}.ics`}>
+              <CalendarPlus aria-hidden="true" />
+              Add the lessons to your calendar
+            </MenuLink>
+            <MenuItem danger onClick={() => setRemoving(true)}>
+              <Trash2 aria-hidden="true" />
+              Remove from my account
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </div>
+      {page.groups.length > 0 ? (
+        <StudentGroups
+          page={page}
+          token={page.token}
+          tutorFirst={tutorFirst}
+          tz={tz}
+          now={now}
+          label={page.groups.length === 1 ? `Your group with ${tutorFirst}` : `Your groups with ${tutorFirst}`}
+        />
+      ) : null}
+      <div className="card overflow-clip">
+        <StudentMaterials token={page.token} tutorFirstName={tutorFirst} items={items} />
+      </div>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title={`Remove ${page.tutor.name}?`}
+        confirmLabel="Remove"
+        pending={pending}
+        onConfirm={() =>
+          startTransition(async () => {
+            const result = await removeStudentPage(page.studentId);
+            if (!result.ok) return void toast.error(result.error);
+            setRemoving(false);
+            toast.success(`${page.tutor.name} is off your account`);
+          })
+        }
+      >
+        <p>
+          {tutorFirst}&apos;s page leaves your home page. The link {tutorFirst} sent still opens it, and you can add it
+          again from there.
+        </p>
+      </ConfirmDialog>
+    </section>
   );
 }
 
