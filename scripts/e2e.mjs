@@ -1730,6 +1730,92 @@ await step("accounts: a student can take a tutor's page off their account", asyn
   await mpage.getByRole("button", { name: "Add to my account" }).waitFor({ timeout: 15000 });
 });
 
+// ---- Finding a tutor while signed in: a request carries the account, and Add as student links it. ----
+const requestsSent = () => mpage.getByRole("region", { name: "Requests you sent" });
+/** The tutor opens a new request from `name`, sees which account sent it, and adds it as a student. */
+const addFromAccount = async (name, kind) => {
+  await page.goto(`${base}/requests`);
+  await page.getByRole("list", { name: "New requests" }).getByRole("button", { name: new RegExp(name) }).click();
+  const dialog = page.getByRole("dialog", { name: `Request from ${name}` });
+  await dialog.getByText(`Sent from a ${kind}'s account`).waitFor({ timeout: 15000 });
+  await dialog.getByRole("button", { name: "Add as student" }).click();
+  const form = page.getByRole("dialog", { name: "Add a student" });
+  await form.getByRole("button", { name: "Add student" }).click();
+  await page.locator("[data-sonner-toast]", { hasText: "Their page is on their TutorApp home now" }).waitFor({ timeout: 15000 });
+};
+
+await step("find: the tutor clears the old requests, which also unblocks that sender, and publishes again", async () => {
+  await page.goto(`${base}/requests`);
+  for (const which of [/about weekends/, /group lessons/]) {
+    await page.getByRole("button", { name: which }).click();
+    const dialog = page.getByRole("dialog", { name: "Request from Anna Petrou" });
+    await dialog.getByRole("button", { name: "Delete request" }).click();
+    // The dialog closes once the request is gone. (While it is open, the list behind it is hidden,
+    // so "the row is gone" would hold whether or not it was deleted.)
+    await dialog.waitFor({ state: "hidden", timeout: 15000 });
+  }
+  // Read again from the database: both are gone, and the one that became a student stays.
+  await page.reload();
+  await page.getByRole("heading", { name: "Answered" }).waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: /Tuesdays/ }).waitFor();
+  if (await page.getByRole("button", { name: /about weekends|group lessons/ }).count()) throw new Error("an old request was not deleted");
+  await page.goto(`${base}/profile`);
+  await page.getByRole("button", { name: "Publish" }).click();
+  await toast("Published. Students can find you now.");
+});
+
+await step("find: a signed-in student writes to a tutor with nothing to fill in, in one tap", async () => {
+  await mpage.goto(`${base}/t/${SLUG}`);
+  await mpage.getByRole("button", { name: `Ask about ${COURSE}` }).click();
+  const dialog = mpage.getByRole("dialog", { name: "Write to Maria" });
+  await dialog.getByText("From your student account").waitFor({ timeout: 15000 });
+  if (await dialog.locator("#enq-name").count()) throw new Error("a signed-in student was asked for their name");
+  const message = await dialog.locator("#enq-message").inputValue();
+  if (!message.includes(COURSE)) throw new Error(`the message does not start written: ${message}`);
+  await dialog.getByRole("button", { name: "Send to Maria" }).click();
+  await dialog.getByText("Your message is with Maria.").waitFor({ timeout: 15000 });
+  await dialog.getByRole("link", { name: "Open your home page" }).click();
+  await mpage.waitForURL("**/home", { timeout: 15000 });
+  await requestsSent().getByRole("listitem", { name: "Request to Maria Rossi" }).getByText("Waiting").waitFor({ timeout: 15000 });
+});
+
+await step("find: the tutor sees it came from a student's account, and Add as student puts the page on that home", async () => {
+  await addFromAccount("Alex Jansen", "student");
+  await mpage.reload();
+  await studentShelf().waitFor({ timeout: 15000 });
+  await requestsSent().getByText("Added").waitFor();
+  // The same never-money rule as any student page.
+  const text = await mpage.locator("body").innerText();
+  if (/€|How to pay|outstanding|\bDue\b/i.test(text)) throw new Error("money is visible on the student's home");
+});
+
+await step("find: a signed-in parent writes for their child, and Add as student puts the parent page on their home", async () => {
+  await mpage.getByRole("button", { name: "Sign out" }).click();
+  await mpage.waitForURL("**/auth/sign-in", { timeout: 15000 });
+  await memberSignIn("parent", "Sofie Jansen", PARENT_EMAIL);
+  await mpage.goto(`${base}/t/${SLUG}`);
+  await mpage.getByRole("button", { name: "Send a request" }).click();
+  const dialog = mpage.getByRole("dialog", { name: "Write to Maria" });
+  await dialog.getByText("From your parent account").waitFor({ timeout: 15000 });
+  await dialog.locator("#enq-student").fill("Sam");
+  await dialog.getByRole("button", { name: "Send to Maria" }).click();
+  await dialog.getByText("Your message is with Maria.").waitFor({ timeout: 15000 });
+  await mpage.goto(`${base}/home`);
+  await requestsSent().getByText("for Sam").waitFor({ timeout: 15000 });
+
+  await addFromAccount("Sofie Jansen", "parent");
+  await mpage.reload();
+  await tutorRow().waitFor({ timeout: 15000 });
+  await mpage.getByRole("region", { name: "Sam" }).getByText("with Maria Rossi").first().waitFor();
+  await requestsSent().getByText("Added").waitFor();
+});
+
+await step("find: the tutor unpublishes again", async () => {
+  await page.goto(`${base}/profile`);
+  await page.getByRole("button", { name: "Unpublish" }).click();
+  await toast("Your page is no longer public");
+});
+
 await step("accounts: a tutor going to Home is sent to Today", async () => {
   await page.goto(`${base}/home`);
   await page.waitForURL("**/today", { timeout: 15000 });

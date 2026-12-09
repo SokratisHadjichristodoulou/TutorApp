@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { PublicTutor } from "@/lib/data/find";
+import { currentMember, type Member } from "@/lib/session";
 import { firstName } from "@/lib/share";
 import { EnquiryDialog } from "./enquiry-dialog";
 import { courseFacts, fromPrice, whereWords, zoneWords } from "./facts";
@@ -34,6 +35,20 @@ export function TutorHeading({ tutor }: { tutor: PublicTutor }) {
  */
 export function TutorBody({ tutor, preview }: { tutor: PublicTutor; preview?: boolean }) {
   const [asking, setAsking] = useState<{ courseId: string | null } | null>(null);
+  // A signed-in parent or student writes from their account, with no details to fill in.
+  const [member, setMember] = useState<Member | null>(null);
+  useEffect(() => {
+    if (preview) return;
+    let live = true;
+    void currentMember()
+      .then((found) => {
+        if (live) setMember(found);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [preview]);
   const first = firstName(tutor.name) || tutor.name;
   const price = fromPrice(tutor.courses, tutor.currency);
   const facts: [string, string][] = [
@@ -137,6 +152,7 @@ export function TutorBody({ tutor, preview }: { tutor: PublicTutor; preview?: bo
           tutorName={tutor.name}
           courses={tutor.courses.map((course) => ({ id: course.id, title: course.title }))}
           courseId={asking?.courseId ?? null}
+          member={member}
         />
       )}
     </>

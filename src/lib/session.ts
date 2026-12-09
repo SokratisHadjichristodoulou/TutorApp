@@ -106,6 +106,18 @@ export async function requireMember(): Promise<Member> {
   if (!user) return redirect("/auth/sign-in");
   const kind = await kindOf(user);
   if (kind === "tutor") return redirect("/today");
+  return toMember(user, kind);
+}
+
+/** The signed-in parent or student, or null for anyone else. Never leaves the page. */
+export async function currentMember(): Promise<Member | null> {
+  const user = await getUser();
+  if (!user) return null;
+  const kind = await kindOf(user);
+  return kind === "tutor" ? null : toMember(user, kind);
+}
+
+function toMember(user: { email?: string; user_metadata?: Record<string, unknown> }, kind: Member["kind"]): Member {
   const metaName = typeof user.user_metadata?.name === "string" ? user.user_metadata.name.trim() : "";
   return { name: metaName || user.email?.split("@")[0] || "You", email: user.email ?? "", kind };
 }

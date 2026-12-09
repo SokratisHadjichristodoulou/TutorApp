@@ -42,6 +42,12 @@ each parent, and a public page a tutor can choose to publish so new students fin
   link, as the link itself reads it. When a tutor replaces a link (or archives the student), the
   page drops off that account until the new link is added. A parent or student can remove a
   tutor's page from their account.
+  Signed in, a parent or student writes to a tutor from the directory with nothing to fill in:
+  the name and email are the account's, and the message starts written. The request carries the
+  account (the tutor sees only that it came from a parent's or student's account), and when the
+  tutor uses **Add as student**, the new student's page (or, for a parent, the new parent page) is
+  on that account's Home at once. Home lists the requests sent: waiting, added or declined. One
+  marked as spam reads as waiting.
 - **Public profile** (`/profile`): a tutor can list the courses they teach ("GCSE Maths", "IB
   Physics HL", "French conversation for adults") on a page of their own, `/t/<name>`, with a
   photo, a headline, a few words about them, the languages they teach in, and whether they teach
@@ -136,7 +142,8 @@ They create the tables, the row level security rules and the private `materials`
 
 Run a new migration before the app version that needs it goes live. `20261116000300_groups.sql`,
 `20261125000100_tutor_directory.sql`, `20261209000100_account_kinds.sql`,
-`20261209000200_parent_links.sql` and `20261209000300_student_links.sql` only add tables,
+`20261209000200_parent_links.sql`, `20261209000300_student_links.sql` and
+`20261209000400_account_requests.sql` only add tables,
 columns and functions, so the version before them keeps working with them. To run one file:
 `node scripts/supabase-admin.mjs migrate tutor_directory`.
 

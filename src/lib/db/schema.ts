@@ -373,6 +373,8 @@ export type Enquiry = {
   /** The student this request became. */
   studentId: string | null;
   createdAt: Date;
+  /** Sent from a parent's or student's account. Adding it as a student puts the page on that account. */
+  accountKind: EnquiryRow["account_kind"];
 };
 
 export const toEnquiry = (r: EnquiryRow): Enquiry => ({
@@ -388,4 +390,5 @@ export const toEnquiry = (r: EnquiryRow): Enquiry => ({
   status: r.status,
   studentId: r.student_id,
   createdAt: new Date(r.created_at),
+  accountKind: r.account_kind ?? null,
 });

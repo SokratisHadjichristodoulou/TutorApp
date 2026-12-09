@@ -42,6 +42,15 @@ function forWords(request: Enquiry): string {
   return request.studentName ? `For ${request.studentName}, their child` : "For their child";
 }
 
+/** What adding this request as a student also does, when it came from a TutorApp account. */
+function accountWords(request: Enquiry): string | null {
+  if (request.accountKind === "parent")
+    return "Sent from a parent's account. Add them as a student, and the parent's page goes on that account's home straight away.";
+  if (request.accountKind === "student")
+    return "Sent from a student's account. Add them as a student, and their page goes on that account's home straight away.";
+  return null;
+}
+
 /** What the "Add a student" form starts with: the request, turned into a student and a parent. */
 function studentStart(request: RequestItem): StudentStart {
   return {
@@ -131,12 +140,13 @@ export function RequestsBoard({
       toast.success("Request deleted");
     });
 
-  const saved = (id: string, studentId: string) => {
+  const saved = (id: string, studentId: string, fromAccount: boolean) => {
     setLandedId(id);
     startTransition(async () => {
       const result = await acceptEnquiry(id, studentId);
       if (!result.ok) toast.error(result.error);
       toast.success("Student added", {
+        description: fromAccount ? "Their page is on their TutorApp home now." : undefined,
         action: { label: "Open", onClick: () => router.push(studentHref(studentId)) },
       });
     });
@@ -208,6 +218,12 @@ export function RequestsBoard({
             <p dir="auto" className="mt-4 max-w-[68ch] text-left whitespace-pre-line">
               {request.message}
             </p>
+
+            {request.status === "new" && accountWords(request) ? (
+              <p className="mt-4 max-w-[68ch] rounded-[12px] bg-upcoming-soft px-3.5 py-2.5 text-upcoming">
+                {accountWords(request)}
+              </p>
+            ) : null}
 
             {request.status === "spam" ? null : (
               <div className="mt-5">
@@ -306,7 +322,7 @@ export function RequestsBoard({
         defaults={defaults}
         start={adding ? studentStart(adding) : undefined}
         onSaved={(studentId) => {
-          if (adding) saved(adding.id, studentId);
+          if (adding) saved(adding.id, studentId, adding.accountKind !== null);
         }}
       />
     </div>

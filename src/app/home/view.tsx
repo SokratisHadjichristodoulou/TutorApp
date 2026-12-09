@@ -17,7 +17,7 @@ import { DateStamp, Stamped } from "@/components/ui/stamps";
 import { StudentDot } from "@/components/ui/student";
 import { removeParentPage, removeStudentPage } from "@/lib/actions/accounts";
 import { signOut } from "@/lib/actions/settings";
-import { parentHome, studentHome, type HomeStudentPage } from "@/lib/data/portal";
+import { parentHome, studentHome, type HomeStudentPage, type MemberRequest } from "@/lib/data/portal";
 import { summarizeHome, summarizeStudentHome, type HomeSummary, type HomeTutor, type StudentHomeLesson } from "@/lib/home";
 import { formatMoney } from "@/lib/money";
 import { requireMember, type Member } from "@/lib/session";
@@ -36,7 +36,7 @@ async function loadHome() {
   if (member.kind === "student") {
     const home = await studentHome();
     return (
-      <MemberFrame member={member}>
+      <MemberFrame member={member} requests={home?.requests ?? []}>
         <StudentHome pages={home?.pages ?? []} lapsed={home?.lapsed ?? 0} />
       </MemberFrame>
     );
@@ -44,13 +44,13 @@ async function loadHome() {
   const home = await parentHome();
   const summary = summarizeHome(home?.pages ?? [], new Date());
   return (
-    <MemberFrame member={member}>
+    <MemberFrame member={member} requests={home?.requests ?? []}>
       <ParentHome summary={summary} lapsed={home?.lapsed ?? 0} />
     </MemberFrame>
   );
 }
 
-function MemberFrame({ member, children }: { member: Member; children: ReactNode }) {
+function MemberFrame({ member, requests, children }: { member: Member; requests: MemberRequest[]; children: ReactNode }) {
   const parent = member.kind === "parent";
   return (
     <>
@@ -75,6 +75,7 @@ function MemberFrame({ member, children }: { member: Member; children: ReactNode
           </p>
         </div>
         {children}
+        {requests.length > 0 ? <RequestsSent requests={requests} /> : null}
         <section aria-labelledby="find-heading" className="card flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-5">
           <div className="min-w-0 max-w-[46ch]">
             <h2 id="find-heading" className="text-lead font-bold">
@@ -89,6 +90,54 @@ function MemberFrame({ member, children }: { member: Member; children: ReactNode
         </section>
       </main>
     </>
+  );
+}
+
+const ANSWER: Record<MemberRequest["answer"], { label: string; tone: "done" | "upcoming" | "quiet" }> = {
+  added: { label: "Added", tone: "done" },
+  waiting: { label: "Waiting", tone: "upcoming" },
+  declined: { label: "Declined", tone: "quiet" },
+};
+
+/**
+ * The requests this account sent from tutors' pages, and what came of each. A tutor who adds one
+ * as a student puts their page on this home at the same moment.
+ */
+function RequestsSent({ requests }: { requests: MemberRequest[] }) {
+  const tz = here();
+  const today = dayKey(new Date(), tz);
+  return (
+    <section aria-labelledby="requests-heading" className="card">
+      <h2 id="requests-heading" className="px-4 pt-4 pb-1 text-lead font-bold sm:px-5">
+        Requests you sent
+      </h2>
+      <ul>
+        {requests.map((request) => (
+          <li key={request.id} aria-label={`Request to ${request.tutor}`} className="sep flex items-center gap-3 px-4 py-3 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <p dir="auto" className="text-left font-semibold">
+                {request.slug ? (
+                  <Link href={`/t/${request.slug}`} className="underline decoration-line underline-offset-2">
+                    {request.tutor}
+                  </Link>
+                ) : (
+                  request.tutor
+                )}
+                <span className="font-normal text-ink-2">
+                  {request.course ? ` · ${request.course}` : ""}
+                  {request.child ? ` · for ${request.child}` : ""}
+                </span>
+              </p>
+              <p className="text-meta text-ink-2">
+                Sent {fmtDayShort(dayKey(request.sentAt, tz), today)}
+                {request.answer === "added" ? ". Their page is on this home." : null}
+              </p>
+            </div>
+            <Stamped tone={ANSWER[request.answer].tone}>{ANSWER[request.answer].label}</Stamped>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
