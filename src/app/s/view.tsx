@@ -2,11 +2,10 @@
 
 import { CalendarPlus, Video } from "lucide-react";
 import { LogoMark } from "@/components/logo";
-import { AccountInvite, AddToAccount } from "@/components/portal/add-to-account";
+import { BackHome, openInvite } from "@/components/portal/invite";
 import { StudentGroups } from "@/components/portal/student-groups";
 import { StudentMaterials, shelfItem } from "@/components/portal/student-materials";
 import { Loaded } from "@/components/shell/loaded";
-import { NotHere } from "@/components/shell/not-here";
 import { AutoRefresh } from "@/components/shell/auto-refresh";
 import { buttonClass } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/layout";
@@ -21,8 +20,10 @@ import { dayKey, fmtCountdown, fmtDayLong, fmtDayShort, fmtTimeRange, stampParts
  */
 async function loadStudentPage(_query: URLSearchParams, pathname: string) {
   const token = tokenFromPath(pathname);
-  const page = await studentPageByToken(token);
-  if (!page) return <NotHere />;
+  // An invite until a student's account has added it: see openInvite.
+  const opened = await openInvite("student", token, () => studentPageByToken(token));
+  if ("screen" in opened) return opened.screen;
+  const page = opened.page;
 
   const { student, tutor, nextLesson: next, homeworkLesson: homework } = page;
   const now = new Date();
@@ -59,7 +60,7 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-10 sm:px-6">
-        <AddToAccount page={{ kind: "student", token }} tutorFirst={tutorFirst} />
+        <BackHome />
         {next ? (
           <section
             aria-label="Next lesson"
@@ -145,8 +146,8 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
 
         <footer className="px-1 pt-2 pb-10 text-meta text-ink-3">
           <p>
-            Times are shown in {zoneCity(tz)} time. This page is yours: anyone with the link can
-            open it, so keep it to yourself.
+            Times are shown in {zoneCity(tz)} time. This page is on your account: it opens only when
+            you are signed in.
           </p>
           <p className="mt-2">
             Something missing? Write to {tutorFirst} at{" "}
@@ -155,7 +156,6 @@ async function loadStudentPage(_query: URLSearchParams, pathname: string) {
             </a>
             .
           </p>
-          <AccountInvite kind="student" className="mt-2" />
         </footer>
       </main>
     </>

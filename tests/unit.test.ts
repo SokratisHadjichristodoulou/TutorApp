@@ -39,7 +39,7 @@ import {
 import { A4, buildPdf } from "@/components/whiteboard/pdf";
 import { upgradeBoard } from "@/components/whiteboard/store";
 import { combineSessions, leastUsedHue, sessionStatus } from "@/lib/groups";
-import { ACCOUNT_KINDS, homeOf, readKind } from "@/lib/accounts";
+import { ACCOUNT_KINDS, homeOf, inviteNext, readKind } from "@/lib/accounts";
 import { summarizeHome, summarizeStudentHome } from "@/lib/home";
 import type { HomeParentPage, HomeStudentPage } from "@/lib/data/portal";
 import { groupLessonMessage } from "@/lib/share";
@@ -296,6 +296,8 @@ async function withFakeSupabase<T>(
     archived?: boolean;
     requestStatus?: string;
     unlisted?: boolean;
+    /** The account that holds the student and parent links: this one unless said. */
+    linkAccount?: string;
   } = {},
 ): Promise<{ result: T; asked: string[]; sent: string[] }> {
   const asked: string[] = [];
@@ -303,13 +305,13 @@ async function withFakeSupabase<T>(
   const everything = {
     accounts: { user_id: options.user?.id, kind: options.user?.kind },
     parent_links: {
-      account_id: ACCOUNT_ID,
+      account_id: options.linkAccount ?? ACCOUNT_ID,
       parent_id: PARENT_ID,
       token: options.linkToken ?? PARENT_TOKEN,
       parents: { id: PARENT_ID, tutor_id: TUTOR_ID, portal_token: PARENT_TOKEN },
     },
     student_links: {
-      account_id: ACCOUNT_ID,
+      account_id: options.linkAccount ?? ACCOUNT_ID,
       student_id: STUDENT_ID,
       token: options.linkToken ?? STUDENT_TOKEN,
       students: { id: STUDENT_ID, tutor_id: TUTOR_ID, student_token: STUDENT_TOKEN, archived_at: options.archived ? "2026-12-01T10:00:00Z" : null, rate_cents: 4500, notes: "PRIVATE" },
@@ -333,6 +335,17 @@ async function withFakeSupabase<T>(
       return options.user ? new Response(JSON.stringify({ id: options.user.id })) : new Response("{}", { status: 401 });
     }
     const table = url.pathname.split("/").pop() as keyof typeof everything;
+    // Who holds a link is what decides access, so on the link tables the filters are kept to.
+    if (table === "student_links" || table === "parent_links") {
+      const row = everything[table] as Record<string, unknown>;
+      for (const [column, filter] of url.searchParams) {
+        if (!(column in row)) continue;
+        const [op, ...rest] = filter.split(".");
+        const value = rest.join(".");
+        const kept = op === "eq" ? String(row[column]) === value : op === "neq" ? String(row[column]) !== value : true;
+        if (!kept) return new Response("[]", { headers: { "content-range": "*/0" } });
+      }
+    }
     // Like the real API: only the columns that were asked for come back, and of an embedded
     // table like groups(name) only its columns that were asked for.
     // Split on the commas between columns, not those inside an embedded table's brackets.
@@ -355,10 +368,14 @@ async function withFakeSupabase<T>(
   }
 }
 
+/** A request from someone signed in: the fake answers for whichever account `user` says. */
+const signedIn = (path: string, init: RequestInit = {}) =>
+  new Request(`https://app.example${path}`, { ...init, headers: { Authorization: "Bearer x", ...init.headers } });
+
 test("worker: a student link never reads or returns money, or private notes", async () => {
-  const { result, asked } = await withFakeSupabase(() =>
-    handle(new Request(`https://app.example/api/s/${STUDENT_TOKEN}`), env),
-  );
+  const { result, asked } = await withFakeSupabase(() => handle(signedIn(`/api/s/${STUDENT_TOKEN}`), env), {
+    user: { id: ACCOUNT_ID, kind: "student" },
+  });
   const body = await result.text();
   assert.equal(result.status, 200);
   assert.match(body, /Worksheet/);
@@ -379,9 +396,9 @@ test("worker: a student link never reads or returns money, or private notes", as
 });
 
 test("worker: a parent link never reads or returns files, or private notes", async () => {
-  const { result, asked } = await withFakeSupabase(() =>
-    handle(new Request(`https://app.example/api/p/${PARENT_TOKEN}`), env),
-  );
+  const { result, asked } = await withFakeSupabase(() => handle(signedIn(`/api/p/${PARENT_TOKEN}`), env), {
+    user: { id: ACCOUNT_ID, kind: "parent" },
+  });
   const body = await result.text();
   assert.equal(result.status, 200);
   assert.match(body, /"price_cents":4500/);
@@ -469,6 +486,8 @@ test("worker: a group's file opens only for a student who is in the group now", 
       const url = new URL(String(input));
       asked.push(url.pathname + url.search);
       const json = (body: unknown) => new Response(JSON.stringify(body));
+      if (url.pathname.endsWith("/auth/v1/user")) return json({ id: ACCOUNT_ID });
+      if (url.pathname.endsWith("/student_links")) return json([{ student_id: STUDENT_ID }]);
       if (url.pathname.endsWith("/students")) return json([{ id: STUDENT_ID, tutor_id: TUTOR_ID, archived_at: null }]);
       if (url.pathname.endsWith("/materials"))
         return json([{ storage_key: `t/${TUTOR_ID}/g/${GROUP_ID}/x/w.pdf`, file_name: "w.pdf", title: "W", mime_type: "application/pdf", student_id: null, group_id: GROUP_ID }]);
@@ -477,7 +496,7 @@ test("worker: a group's file opens only for a student who is in the group now", 
       return new Response("[]");
     }) as typeof fetch;
     try {
-      const response = await handle(new Request(`https://app.example/s/${STUDENT_TOKEN}/files/${STUDENT_ID}`), env);
+      const response = await handle(signedIn(`/s/${STUDENT_TOKEN}/files/${STUDENT_ID}`), env);
       return { status: response.status, asked };
     } finally {
       globalThis.fetch = real;
@@ -1061,8 +1080,6 @@ test("accounts: a parent or student starts on Home, a tutor on Today, and anythi
   assert.equal(homeOf("student"), "/home");
 });
 
-const signedIn = (path: string, init: RequestInit = {}) =>
-  new Request(`https://app.example${path}`, { ...init, headers: { Authorization: "Bearer x", ...init.headers } });
 
 test("worker: a parent's account home reads only the pages it added, and never files or private notes", async () => {
   const { result, asked } = await withFakeSupabase(() => handle(signedIn("/api/home"), env), {
@@ -1109,8 +1126,9 @@ test("worker: only a parent's account adds a parent page, kept with the link it 
     assert.deepEqual(other.sent, [], `${kind} wrote nothing`);
   }
 
+  // Already on this account with this link: written again, nothing new.
   const parent = await claim({ id: ACCOUNT_ID, kind: "parent" });
-  assert.deepEqual(await parent.result.json(), { ok: true, data: null });
+  assert.deepEqual(await parent.result.json(), { ok: true, data: { added: false } });
   assert.equal(parent.sent.length, 1);
   assert.match(parent.sent[0], /^POST \/rest\/v1\/parent_links /);
   assert.deepEqual(JSON.parse(parent.sent[0].split(" ").slice(2).join(" ")), { account_id: ACCOUNT_ID, parent_id: PARENT_ID, token: PARENT_TOKEN });
@@ -1140,7 +1158,7 @@ test("worker: only a student's account adds a student page, kept with the link i
   }
 
   const student = await claim({ id: ACCOUNT_ID, kind: "student" });
-  assert.deepEqual(await student.result.json(), { ok: true, data: null });
+  assert.deepEqual(await student.result.json(), { ok: true, data: { added: false } });
   assert.equal(student.sent.length, 1);
   assert.match(student.sent[0], /^POST \/rest\/v1\/student_links /);
   // Added again later: the same row, with the newer link.
@@ -1232,45 +1250,71 @@ test("home: each tutor's balance, the next lessons from all of them, and each ch
     ["Emma Jansen", [["Maria Rossi", undefined]]],
   ]);
   assert.equal(summarizeHome(pages, now, 2).coming.length, 2);
-  assert.deepEqual(summarizeHome([], now), { tutors: [], coming: [], children: [] });
+  assert.deepEqual(summarizeHome([], now), { tutors: [], coming: [], children: [], calendar: [] });
+  // The calendar: every lesson of the next four weeks, from every tutor, with whose it is.
+  assert.deepEqual(home.calendar.map((l) => [l.key, l.child, l.tutorName, l.what]), [
+    ["l6", "Emma Jansen", "Maria Rossi", "Maths"],
+    ["l5", "alex  JANSEN", "Ben Ortiz", "Maths"],
+    ["l3", "Alex Jansen", "Maria Rossi", "Maths"],
+  ]);
+  const later = summarizeHome(pages, at("2026-11-01T12:00:00Z"));
+  assert.deepEqual(later.calendar.map((l) => l.key), [], "nothing more than four weeks ahead");
 });
 
-test("student home: each tutor's next lesson soonest first, with the right Join link, and the latest homework from each", () => {
+test("student home: every tutor's lessons in one calendar, each with the right Join link, and the latest homework from each", () => {
   const at = (iso: string) => new Date(iso);
+  const GROUP = "g".repeat(8);
+  const lesson = (id: string, iso: string, extra: Partial<HomeStudentPage["upcoming"][number]> = {}) => ({
+    id, startsAt: at(iso), minutes: 60, meetingUrl: null, groupId: null, groupName: null, ...extra,
+  });
   const page = (
     token: string,
     tutor: string,
     subject: string,
-    extra: Partial<Pick<HomeStudentPage, "nextLesson" | "homeworkLesson">> & { studentUrl?: string; tutorUrl?: string } = {},
+    extra: Partial<Pick<HomeStudentPage, "upcoming" | "homeworkLesson" | "groups">> & { studentUrl?: string; tutorUrl?: string } = {},
   ): HomeStudentPage => ({
     token,
     studentId: `id-${token}`,
     student: { name: "Alex Jansen", subject, meetingUrl: extra.studentUrl ?? null },
     tutor: { name: tutor, email: "t@example.com", timezone: "Europe/Lisbon", meetingUrl: extra.tutorUrl ?? null },
     materials: [],
-    nextLesson: extra.nextLesson ?? null,
+    nextLesson: extra.upcoming?.[0] ?? null,
+    upcoming: extra.upcoming ?? [],
     homeworkLesson: extra.homeworkLesson ?? null,
-    groups: [],
+    groups: extra.groups ?? [],
   });
   const pages = [
     page("a".repeat(32), "Maria Rossi", "Maths", {
       studentUrl: "https://meet.example/alex",
       tutorUrl: "https://meet.example/maria",
-      // A group lesson: joined by the tutor's link, never the student's own one-to-one link.
-      nextLesson: { id: "l1", startsAt: at("2026-12-12T17:00:00Z"), minutes: 60, meetingUrl: null, groupName: "GCSE Maths" },
+      groups: [{ id: GROUP, name: "GCSE Maths", subject: null, meetingUrl: "https://meet.example/gcse", nextLesson: null, materials: [] }],
+      upcoming: [
+        // A group lesson: joined by the group's link, never the student's own one-to-one link.
+        lesson("l1", "2026-12-12T17:00:00Z", { groupId: GROUP, groupName: "GCSE Maths" }),
+        // Their own lesson: their own link.
+        lesson("l3", "2026-12-15T17:00:00Z"),
+        // Further than four weeks ahead: not in the calendar.
+        lesson("l9", "2027-01-20T17:00:00Z"),
+      ],
       homeworkLesson: { id: "h1", startsAt: at("2026-12-05T17:00:00Z"), homework: "Ex. 4" },
     }),
     page("b".repeat(32), "Ben Ortiz", "English", {
-      studentUrl: "https://meet.example/alex-ben",
-      nextLesson: { id: "l2", startsAt: at("2026-12-10T16:00:00Z"), minutes: 45, meetingUrl: null, groupName: null },
+      // No links of its own: the tutor's, and Ben has none, so no Join.
+      upcoming: [lesson("l2", "2026-12-10T16:00:00Z", { minutes: 45 }), lesson("l4", "2026-12-17T16:00:00Z", { meetingUrl: "https://meet.example/once" })],
       homeworkLesson: { id: "h2", startsAt: at("2026-12-08T16:00:00Z"), homework: "Essay plan" },
     }),
     page("c".repeat(32), "Ana Silva", "Physics"),
   ];
-  const home = summarizeStudentHome(pages);
-  assert.deepEqual(home.coming.map((l) => [l.id, l.tutorName, l.groupName, l.link]), [
-    ["l2", "Ben Ortiz", null, "https://meet.example/alex-ben"],
-    ["l1", "Maria Rossi", "GCSE Maths", "https://meet.example/maria"],
+  const home = summarizeStudentHome(pages, at("2026-12-09T12:00:00Z"));
+  assert.deepEqual(home.calendar.map((l) => [l.key.slice(33), l.tutorName, l.what, l.link]), [
+    ["l2", "Ben Ortiz", "English", null],
+    ["l1", "Maria Rossi", "GCSE Maths", "https://meet.example/gcse"],
+    ["l3", "Maria Rossi", "Maths", "https://meet.example/alex"],
+    ["l4", "Ben Ortiz", "English", "https://meet.example/once"],
+  ]);
+  assert.deepEqual(home.coming.map((l) => [l.id, l.tutorName]), [
+    ["l2", "Ben Ortiz"],
+    ["l1", "Maria Rossi"],
   ]);
   assert.deepEqual(home.homework.map((h) => [h.tutorName, h.text]), [
     ["Ben Ortiz", "Essay plan"],
@@ -1279,7 +1323,92 @@ test("student home: each tutor's next lesson soonest first, with the right Join 
   // Every page stays, by tutor: Ana has nothing booked yet but her shelf is still there.
   assert.deepEqual(home.pages.map((p) => p.tutor.name), ["Ana Silva", "Ben Ortiz", "Maria Rossi"]);
   assert.doesNotMatch(JSON.stringify(home), /cents|currency|payment/);
-  assert.deepEqual(summarizeStudentHome([]), { coming: [], homework: [], pages: [] });
+  assert.deepEqual(summarizeStudentHome([]), { coming: [], calendar: [], homework: [], pages: [] });
+});
+
+test("accounts: an invite to come back to is a student or parent link, and nothing else", () => {
+  const token = "A".repeat(32);
+  assert.deepEqual(inviteNext(`/s/${token}`), { path: `/s/${token}`, kind: "student" });
+  assert.deepEqual(inviteNext(`/p/${token}`), { path: `/p/${token}`, kind: "parent" });
+  for (const odd of [undefined, null, "", "/home", "/today", `//evil.example/s/${token}`, `https://evil.example/s/${token}`, `/s/${token}/files/x`, "/s/short", `/x/${token}`, `/s/${token}?a=1`])
+    assert.equal(inviteNext(odd), null, String(odd));
+});
+
+test("worker: a student or parent page opens only for the account that added its link, or its tutor", async () => {
+  for (const [kind, path, table] of [
+    ["student", `/api/s/${STUDENT_TOKEN}`, "student_links"],
+    ["parent", `/api/p/${PARENT_TOKEN}`, "parent_links"],
+  ] as const) {
+    // Signed out: the invite to sign in, and nothing read.
+    const out = await withFakeSupabase(() => handle(new Request(`https://app.example${path}`), env));
+    assert.equal(out.result.status, 401, `${kind} signed out`);
+    assert.deepEqual(out.asked, [], `${kind} signed out read nothing`);
+
+    // The account that added it.
+    const own = await withFakeSupabase(() => handle(signedIn(path), env), { user: { id: ACCOUNT_ID, kind } });
+    assert.equal(own.result.status, 200, `${kind} own account`);
+    assert.ok(own.asked.some((q) => q.startsWith(`/rest/v1/${table}?account_id=eq.${ACCOUNT_ID}&token=eq.`)), `${kind} checked the account's link`);
+
+    // Another account of the right kind: not theirs (the page then tries to add it), and nothing of the family is read.
+    const other = await withFakeSupabase(() => handle(signedIn(path), env), { user: { id: ACCOUNT_ID, kind }, linkAccount: PARENT_ID });
+    assert.equal(other.result.status, 403, `${kind} someone else's`);
+    assert.ok(!other.asked.some((q) => /\/(tutors|materials|lessons|transactions|group_members)\?/.test(q)), other.asked.join("\n"));
+
+    // A link added with an older link than the record's current one: not theirs either.
+    const replaced = await withFakeSupabase(() => handle(signedIn(path), env), { user: { id: ACCOUNT_ID, kind }, linkToken: "o".repeat(32) });
+    assert.equal(replaced.result.status, 403, `${kind} replaced link`);
+
+    // The tutor whose record it is previews it.
+    const tutor = await withFakeSupabase(() => handle(signedIn(path), env), { user: { id: TUTOR_ID, kind: "tutor" }, linkAccount: PARENT_ID });
+    assert.equal(tutor.result.status, 200, `${kind} tutor's preview`);
+  }
+});
+
+test("worker: a student's files and uploads need the account that holds the link", async () => {
+  const file = `/s/${STUDENT_TOKEN}/files/${STUDENT_ID}`;
+  const out = await withFakeSupabase(() => handle(new Request(`https://app.example${file}`), env));
+  assert.equal(out.result.status, 302);
+  assert.equal(out.result.headers.get("location"), `/s/${STUDENT_TOKEN}`);
+  assert.deepEqual(out.asked, []);
+  const other = await withFakeSupabase(() => handle(signedIn(file), env), { user: { id: ACCOUNT_ID, kind: "student" }, linkAccount: PARENT_ID });
+  assert.equal(other.result.status, 404);
+  assert.ok(!other.asked.some((q) => q.includes("/materials?")), "someone else's link read a file");
+
+  const upload = (init: RequestInit, options: { linkAccount?: string; user?: { id: string; kind: string } } = {}) =>
+    withFakeSupabase(
+      () => handle(signedIn(`/api/s/${STUDENT_TOKEN}/uploads`, { method: "POST", body: JSON.stringify({ fileName: "w.pdf", size: 1000, contentType: "application/pdf" }), ...init }), env),
+      options,
+    );
+  const nobody = await withFakeSupabase(() => post(`/api/s/${STUDENT_TOKEN}/uploads`, { fileName: "w.pdf", size: 1000, contentType: "application/pdf" }));
+  assert.equal(nobody.result.status, 401);
+  const stranger = await upload({}, { user: { id: ACCOUNT_ID, kind: "student" }, linkAccount: PARENT_ID });
+  assert.deepEqual(await stranger.result.json(), { ok: false, error: "This link is no longer active. Ask your tutor for a new one." });
+  // Not even the tutor sends work in as the student.
+  const tutor = await upload({}, { user: { id: TUTOR_ID, kind: "tutor" }, linkAccount: PARENT_ID });
+  assert.equal((await tutor.result.json()).ok, false);
+});
+
+test("worker: an invite goes on one account only; a link the tutor has replaced moves to whoever opens the new one", async () => {
+  const OTHER = PARENT_ID;
+  const claim = (options: { linkAccount?: string; linkToken?: string }) =>
+    withFakeSupabase(() => handle(signedIn(`/api/s/${STUDENT_TOKEN}/claim`, { method: "POST", body: "{}" }), env), {
+      user: { id: ACCOUNT_ID, kind: "student" },
+      ...options,
+    });
+  // Another account added this very link: refused, nothing written.
+  const taken = await claim({ linkAccount: OTHER });
+  assert.equal(taken.result.status, 409);
+  assert.deepEqual(await taken.result.json(), { ok: false, error: "This invite is already on another account. Ask your tutor for a new link." });
+  assert.deepEqual(taken.sent, []);
+
+  // Another account holds an older link of this student: the tutor invited someone else since.
+  // That row goes, and this account gets the page.
+  const moved = await claim({ linkAccount: OTHER, linkToken: "o".repeat(32) });
+  assert.deepEqual(await moved.result.json(), { ok: true, data: { added: true } });
+  assert.equal(moved.sent.length, 2);
+  assert.match(moved.sent[0], new RegExp(`^DELETE /rest/v1/student_links `));
+  assert.ok(moved.asked.includes(`/rest/v1/student_links?student_id=eq.${STUDENT_ID}&account_id=neq.${ACCOUNT_ID}&token=neq.${STUDENT_TOKEN}`), moved.asked.join("\n"));
+  assert.match(moved.sent[1], /^POST \/rest\/v1\/student_links /);
 });
 
 test("worker: an account's home lists the requests it sent, and never the message, the contact details or a spam mark", async () => {

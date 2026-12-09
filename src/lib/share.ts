@@ -40,7 +40,7 @@ export function inviteMessage(input: {
     `Here is your page for ${firstNames(input.studentNames)}'s lessons. It shows what we covered, the lessons coming up, and what has been paid and what is due:`,
     input.url,
     "",
-    "It's a private link, so there is nothing to sign up for.",
+    "Open it and create a free parent account, or sign in if you already have one from another tutor. The page then opens only for you.",
     "",
     input.tutorName,
   ].join("\n");
@@ -58,7 +58,7 @@ export function studentInviteMessage(input: {
     "Here is your page for our lessons. You'll find the worksheets, notes and links I share, your homework, and a button to send me your work:",
     input.url,
     "",
-    "It's a private link, so there is nothing to sign up for.",
+    "Open it and create a free student account, or sign in if you already have one. The page then opens only for you.",
     "",
     input.tutorName,
   ].join("\n");

@@ -7,6 +7,7 @@
  *
  *   GET  /api/s/<token>                  what the student page shows, with their groups (never money)
  *   GET  /api/p/<token>                  what the parent page shows (never files)
+ *                                        Both only for the account that added that link, or its tutor
  *   POST /api/p/<token>/claim            a signed-in parent adds that page to their account
  *   POST /api/s/<token>/claim            a signed-in student adds that page to their account
  *   GET  /api/home                       a parent's or student's account: the pages they added,
@@ -28,7 +29,10 @@
  * handler here is a few network calls and some string joining. Measure with `node scripts/cpu.mjs`.
  *
  * The service-role key bypasses row level security, so every handler first resolves who is
- * asking (a secret link, or a tutor's session) and scopes each query to that one owner.
+ * asking (a tutor's session, or a parent's or student's session together with the link they
+ * added) and scopes each query to that one owner. A student or parent link is an invite: it opens
+ * nothing until an account adds it, and then only for that account. Calendar feeds are the one
+ * exception: calendar apps cannot sign in, so a feed link still works on its own.
  */
 import { ENQUIRY_MIN_MS, checkEnquiry, isSlug, senderBucket } from "@/lib/directory";
 import { buildCalendar, type IcsEvent } from "@/lib/ics";
@@ -63,7 +67,9 @@ export const STUDENT_PAGE = {
   materials:
     "id,kind,title,url,body,file_name,mime_type,size_bytes,from_family,created_at,set_id,material_sets(id,title,description)",
   // groups(name): a group lesson shows the group's name. Never the other students in it.
-  nextLesson: "id,starts_at,minutes,meeting_url,groups(name)",
+  // The lessons to come, soonest first: the next one leads the page, and a student's home lays
+  // them all out in its calendar. A group lesson brings its group's id, for the group's link.
+  nextLesson: "id,starts_at,minutes,meeting_url,group_id,groups(name)",
   homework: "id,starts_at,homework",
   // The groups the student is in: name, course and link. Never the price or the other students.
   groups: "groups(id,name,subject,meeting_url)",
@@ -318,6 +324,21 @@ async function studentByToken(env: Env, token: string): Promise<StudentRef | nul
   return rows[0] && !rows[0].archived_at ? rows[0] : null;
 }
 
+/**
+ * The student or parent record whose link `token` the signed-in `user` added to their account, as
+ * long as it is still that record's current link. Null when they have not added it.
+ */
+async function heldBy(
+  env: Env,
+  user: string,
+  table: "student_links" | "parent_links",
+  token: string,
+): Promise<string | null> {
+  const column = table === "student_links" ? "student_id" : "parent_id";
+  const rows = await rest<Record<string, string>>(env, `${table}?account_id=eq.${user}&token=eq.${token}&select=${column}&limit=1`);
+  return rows[0]?.[column] ?? null;
+}
+
 /* ---------------------------------------------------------------------------------------------- */
 /* Responses                                                                                      */
 /* ---------------------------------------------------------------------------------------------- */
@@ -350,18 +371,29 @@ function sameOrigin(request: Request): boolean {
 /* The student page and the parent page                                                           */
 /* ---------------------------------------------------------------------------------------------- */
 
-async function studentPage(env: Env, token: string): Promise<Response> {
+/**
+ * The student page, for the student account that added this link, or the tutor previewing it.
+ * Signed out (401) the page shows the invite to sign in; signed in to an account that has not
+ * added it (403), the page adds it, if the account is a student's and nobody else has.
+ */
+async function studentPage(env: Env, request: Request, token: string): Promise<Response> {
   if (!isToken(token)) return notFound();
-  const students = await rest<{
-    id: string;
-    tutor_id: string;
-    name: string;
-    subject: string | null;
-    meeting_url: string | null;
-    archived_at: string | null;
-  }>(env, `students?student_token=eq.${token}&select=${STUDENT_PAGE.student}&limit=1`);
+  const user = await tutorId(request, env);
+  if (!user) return fail("Sign in to see this page.", 401);
+  const [students, held] = await Promise.all([
+    rest<{
+      id: string;
+      tutor_id: string;
+      name: string;
+      subject: string | null;
+      meeting_url: string | null;
+      archived_at: string | null;
+    }>(env, `students?student_token=eq.${token}&select=${STUDENT_PAGE.student}&limit=1`),
+    heldBy(env, user, "student_links", token),
+  ]);
   const student = students[0];
   if (!student || student.archived_at) return notFound();
+  if (held !== student.id && student.tutor_id !== user) return fail("This page is not on your account.", 403);
   const shown = { name: student.name, subject: student.subject, meeting_url: student.meeting_url };
 
   const now = encodeURIComponent(new Date().toISOString());
@@ -369,7 +401,7 @@ async function studentPage(env: Env, token: string): Promise<Response> {
   const [tutors, materials, next, homework, groups, groupLessons] = await Promise.all([
     restText(env, `tutors?user_id=eq.${student.tutor_id}&select=${STUDENT_PAGE.tutor}&limit=1`),
     restText(env, `materials?${mine}&shared=is.true&select=${STUDENT_PAGE.materials}&order=created_at.desc&limit=500`),
-    restText(env, `lessons?${mine}&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.nextLesson}&order=starts_at&limit=1`),
+    restText(env, `lessons?${mine}&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.nextLesson}&order=starts_at&limit=40`),
     restText(env, `lessons?${mine}&status=eq.completed&homework=not.is.null&select=${STUDENT_PAGE.homework}&order=starts_at.desc&limit=1`),
     restText(env, `group_members?${mine}&select=${STUDENT_PAGE.groups}&order=created_at`),
     restText(env, `lessons?${mine}&group_id=not.is.null&status=eq.scheduled&ends_at=gt.${now}&select=${STUDENT_PAGE.groupLessons}&order=starts_at&limit=50`),
@@ -391,14 +423,18 @@ async function studentPage(env: Env, token: string): Promise<Response> {
   );
 }
 
-async function parentPage(env: Env, token: string): Promise<Response> {
+/** The parent page, for the parent account that added this link, or the tutor previewing it. */
+async function parentPage(env: Env, request: Request, token: string): Promise<Response> {
   if (!isToken(token)) return notFound();
-  const parents = await rest<{ id: string; tutor_id: string }>(
-    env,
-    `parents?portal_token=eq.${token}&select=${PARENT_PAGE.parent}&limit=1`,
-  );
+  const user = await tutorId(request, env);
+  if (!user) return fail("Sign in to see this page.", 401);
+  const [parents, held] = await Promise.all([
+    rest<{ id: string; tutor_id: string }>(env, `parents?portal_token=eq.${token}&select=${PARENT_PAGE.parent}&limit=1`),
+    heldBy(env, user, "parent_links", token),
+  ]);
   const parent = parents[0];
   if (!parent) return notFound();
+  if (held !== parent.id && parent.tutor_id !== user) return fail("This page is not on your account.", 403);
 
   const [tutors, students] = await Promise.all([
     restText(env, `tutors?user_id=eq.${parent.tutor_id}&select=${PARENT_PAGE.tutor}&limit=1`),
@@ -440,9 +476,26 @@ async function addLink(
 ): Promise<Response> {
   const column = "parent_id" in row ? "parent_id" : "student_id";
   const id = "parent_id" in row ? row.parent_id : row.student_id;
-  const mine = await rest<Record<string, string>>(env, `${table}?account_id=eq.${row.account_id}&select=${column}`);
+  const [mine, holders] = await Promise.all([
+    rest<Record<string, string>>(env, `${table}?account_id=eq.${row.account_id}&select=${column}`),
+    rest<{ account_id: string; token: string }>(env, `${table}?${column}=eq.${id}&select=account_id,token`),
+  ]);
+  // One account per invite: once added, the link opens for nobody else. The tutor can make a new
+  // link to invite someone else.
+  if (holders.some((holder) => holder.account_id !== row.account_id && holder.token === token))
+    return fail("This invite is already on another account. Ask your tutor for a new link.", 409);
+  const added = !holders.some((holder) => holder.account_id === row.account_id && holder.token === token);
   if (!mine.some((link) => link[column] === id) && mine.length >= MAX_LINKS)
     return fail(`An account can hold up to ${MAX_LINKS} tutors' pages. Remove one first.`);
+  // Another account that held an older link of this record: the tutor has invited someone else
+  // since, so it leaves that account rather than waiting there as a replaced link.
+  if (holders.some((holder) => holder.account_id !== row.account_id)) {
+    const cleared = await fetch(
+      `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${table}?${column}=eq.${id}&account_id=neq.${row.account_id}&token=neq.${token}`,
+      { method: "DELETE", headers: keyHeaders(env) },
+    );
+    if (!cleared.ok) throw new Error(`Database write failed (${cleared.status})`);
+  }
   const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/${table}?on_conflict=account_id,${column}`, {
     method: "POST",
     headers: {
@@ -453,7 +506,8 @@ async function addLink(
     body: JSON.stringify({ ...row, token }),
   });
   if (!response.ok) throw new Error(`Database write failed (${response.status})`);
-  return ok(null);
+  // Whether it is new to the account: a first visit then goes on to the account's home.
+  return ok({ added });
 }
 
 /**
@@ -616,9 +670,12 @@ async function sendToFile(request: Request, env: Env, file: FileRow | undefined)
  * in the link is the permission.
  */
 async function studentFile(env: Env, request: Request, token: string, id: string): Promise<Response> {
-  if (!isUuid(id)) return notFound();
-  const student = await studentByToken(env, token);
-  if (!student) return notFound();
+  if (!isUuid(id) || !isToken(token)) return notFound();
+  // Signed out: the page itself, which asks them to sign in.
+  const user = await tutorId(request, env);
+  if (!user) return redirect(`/s/${token}`);
+  const [student, held] = await Promise.all([studentByToken(env, token), heldBy(env, user, "student_links", token)]);
+  if (!student || (held !== student.id && student.tutor_id !== user)) return notFound();
   // Only the files the tutor shares, and only this tutor's.
   const file = await findFile(env, `id=eq.${id}&tutor_id=eq.${student.tutor_id}&shared=is.true`);
   if (!file) return notFound();
@@ -717,8 +774,12 @@ async function finishUpload(env: Env, owner: UploadOwner, input: Record<string, 
 
 /** Student uploads: the secret in the student's link is the permission. */
 async function studentUpload(env: Env, request: Request, token: string, finish: boolean): Promise<Response> {
-  const student = await studentByToken(env, token);
-  if (!student) return fail("This link is no longer active. Ask your tutor for a new one.");
+  if (!isToken(token)) return notFound();
+  const user = await tutorId(request, env);
+  if (!user) return fail("Sign in to send your work.", 401);
+  // Only the student whose account holds this page sends work in through it.
+  const [student, held] = await Promise.all([studentByToken(env, token), heldBy(env, user, "student_links", token)]);
+  if (!student || held !== student.id) return fail("This link is no longer active. Ask your tutor for a new one.");
   const owner = { tutorId: student.tutor_id, owner: student.id, fromFamily: true };
   const input = await readJson(request);
   return finish ? finishUpload(env, owner, input) : startUpload(env, owner, input);
@@ -1090,8 +1151,8 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (a === "cal" && path.length === 2) return calendar(env, b);
     if (a === "files" && path.length === 2) return tutorFile(env, request, b);
     if (a === "s" && c === "files" && path.length === 4) return studentFile(env, request, b, d);
-    if (a === "api" && b === "s" && path.length === 3) return studentPage(env, c);
-    if (a === "api" && b === "p" && path.length === 3) return parentPage(env, c);
+    if (a === "api" && b === "s" && path.length === 3) return studentPage(env, request, c);
+    if (a === "api" && b === "p" && path.length === 3) return parentPage(env, request, c);
     if (a === "api" && b === "home" && path.length === 2) return accountHome(env, request);
     // A student's page in the workspace used to be /students/<id>.
     if (a === "students" && path.length === 2 && isUuid(b)) return redirect(`/student?id=${b}`);

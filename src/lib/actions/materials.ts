@@ -338,8 +338,8 @@ export async function moveMaterials(ids: string[], setId: string | null): Promis
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Student uploads. No account: the secret in the student's link is the permission, and the     */
-/* Worker checks it and keeps the upload scoped to the one student that link belongs to.        */
+/* Student uploads, from the student account that added the link. The Worker checks both, and   */
+/* keeps the upload scoped to the one student that link belongs to.                            */
 /* ------------------------------------------------------------------------------------------ */
 
 export async function startStudentUpload(input: UploadInput & { token: string }): Promise<ActionResult<UploadTicket>> {

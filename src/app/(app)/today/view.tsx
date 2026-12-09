@@ -104,7 +104,7 @@ async function loadToday() {
             {[
               ["Add a student", "Their name, the parent's contact and your rate for them."],
               ["Put the lessons in", "One-off or every week. Add your meeting link once."],
-              ["Send two private links", "The student gets their materials. The parent gets the lesson record and the balance."],
+              ["Send two invites", "The student signs up to see their materials. The parent signs up for the lesson record and the balance."],
             ].map(([title, body], index) => (
               <li key={title} className="flex gap-3">
                 <span className="stamp stamp-quiet h-fit">{index + 1}</span>

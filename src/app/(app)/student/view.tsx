@@ -180,8 +180,8 @@ async function loadStudent(query: URLSearchParams) {
         </div>
       </header>
 
-      {/* Two private links, one for each reader: the student gets the materials, the parent gets
-          the money. Neither needs an account. */}
+      {/* Two invites, one for each reader: the student gets the materials, the parent gets the
+          money. Each opens with a free account of that kind, and then only for that account. */}
       <section
         aria-label="Pages to share"
         className="card mb-8 py-1"
@@ -191,7 +191,7 @@ async function loadStudent(query: URLSearchParams) {
             <h2 className="font-semibold">Student page</h2>
             <p className="text-ink-2">
               For <span dir="auto">{studentFirst}</span>: the materials you share, the homework, and
-              a button to send work back. No money is shown.
+              a button to send work back. No money is shown. They open it with a free student account.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5 max-sm:[&>*]:px-3">
@@ -218,7 +218,8 @@ async function loadStudent(query: URLSearchParams) {
                   </>
                 ) : (
                   "."
-                )}
+                )}{" "}
+                They open it with a free parent account.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5 max-sm:[&>*]:px-3">

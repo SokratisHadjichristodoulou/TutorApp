@@ -25,23 +25,24 @@ each parent, and a public page a tutor can choose to publish so new students fin
   filters and searches it, uploads their own work, and sees the homework and the next lesson's
   Join button. Money never appears.
 - **Parent page** (`/p/<link>`): payments first. One total for all their children, how to pay, each
-  child's statement and lesson record, and ready-made messages to the tutor. No account needed for
-  either page.
+  child's statement and lesson record, and ready-made messages to the tutor.
 - **Calendar feeds**: tutors, students and parents can subscribe from Google, Apple or Outlook
-  calendars.
-- **Accounts for parents and students** (optional): sign-up asks "I'm a tutor", "I'm a parent"
-  or "I'm a student", and the database keeps the kind (`accounts`; everyone who signed up before
-  is a tutor). Parents and students land on their own Home (`/home`) and never on tutor pages; only
-  a tutor account can become a tutor, so they reach no tutor's records. The private links work as
-  before, with or without an account. On a parent page, a signed-in parent can choose **Add to my
-  account** (holding the link is the proof; `parent_links`); their Home then shows every tutor
-  they added: what each is owed and how to pay, the lessons coming up, and each child's homework
-  and last lesson. A student does the same on their student page (`student_links`); their Home
-  shows each tutor's next lesson with Join, the latest homework from each, and each tutor's groups
-  and materials, where they also send work in. Never money: each page is read through its own
+  calendars. Calendar apps can't sign in, so a feed link works on its own.
+- **Accounts for parents and students**: a tutor's student and parent links are invites. Signed
+  out, a link shows only "Create a student account" (or parent) and "Sign in", nothing of the
+  family's; the account kind comes from the link. Once signed in, the link is added to that
+  account (`student_links`, `parent_links`) and they land on their Home (`/home`). From then on
+  the page opens only for that account, or for the tutor whose record it is; another account
+  opening it is refused, and the tutor can make a new link to invite someone else. Sign-up asks
+  "I'm a tutor", "I'm a parent" or "I'm a student" (`accounts`; everyone who signed up before is
+  a tutor). Parents and students never reach tutor pages; only a tutor account can become a tutor.
+  A parent's Home shows every tutor: what each is owed and how to pay, a calendar of every
+  child's lessons, and each child's homework and last lesson. A student's Home shows a calendar
+  of every tutor's lessons with Join, the latest homework from each, and each tutor's groups and
+  materials, where they also send work in; never money, as each page is read through its own
   link, as the link itself reads it. When a tutor replaces a link (or archives the student), the
-  page drops off that account until the new link is added. A parent or student can remove a
-  tutor's page from their account.
+  page drops off that account until the new link is opened. A parent or student can remove a
+  tutor's page from their account; opening the link again puts it back.
   Signed in, a parent or student writes to a tutor from the directory with nothing to fill in:
   the name and email are the account's, and the message starts written. The request carries the
   account (the tutor sees only that it came from a parent's or student's account), and when the
@@ -259,11 +260,13 @@ address; it refuses unless `E2E_ALLOW_REMOTE=1` is set.
   `src/app/(app)/profile` and `src/app/(app)/requests` are the tutor's side
   (`src/lib/actions/directory.ts`, `src/lib/data/directory.ts`, `src/components/directory`).
 - `src/app/s` is the student page and `src/app/p` the parent page. Cloudflare serves them for
-  every `/s/<link>` and `/p/<link>` address (`public/_redirects`); the page reads the secret from
-  the address and asks the Worker for that family's data (`src/lib/data/portal.ts`).
-- `src/worker/index.ts` is the whole server side: the two private pages' data, files, student
-  uploads, calendar feeds, requests from visitors and public photos. It holds the service-role key and checks the secret in the link, or
-  the tutor's session, before every read. It is also where the two rules of the private links
+  every `/s/<link>` and `/p/<link>` address (`public/_redirects`); the page reads the link from
+  the address and asks the Worker for that family's data with the account's session
+  (`src/lib/data/portal.ts`). Signed out, or not yet added, the page is the invite
+  (`src/components/portal/invite.tsx`).
+- `src/worker/index.ts` is the whole server side: the two family pages' data, files, student
+  uploads, calendar feeds, requests from visitors and public photos. It holds the service-role
+  key and checks, before every read, the tutor's session or the account that added the link. It is also where the two rules of the private links
   are kept: the columns a student link and a parent link may read are listed at the top.
 - `src/lib/supabase/browser.ts` is the client that acts as the signed-in tutor, so row level
   security applies to everything a tutor does. `src/lib/session.ts` finds the signed-in tutor.
