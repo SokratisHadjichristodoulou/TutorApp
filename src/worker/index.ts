@@ -9,7 +9,8 @@
  *   GET  /api/p/<token>                  what the parent page shows (never files)
  *   POST /api/p/<token>/claim            a signed-in parent adds that page to their account
  *   POST /api/s/<token>/claim            a signed-in student adds that page to their account
- *   GET  /api/home                       a parent's or student's account: the pages they added
+ *   GET  /api/home                       a parent's or student's account: the pages they added,
+ *                                        and the requests they sent
  *   GET  /s/<token>/files/<id>           a student opens a shared file, theirs or their group's
  *   POST /api/s/<token>/uploads[/finish] a student sends a file
  *   GET  /files/<id>                     a tutor opens one of their files
@@ -29,7 +30,7 @@
  * The service-role key bypasses row level security, so every handler first resolves who is
  * asking (a secret link, or a tutor's session) and scopes each query to that one owner.
  */
-import { checkEnquiry, isSlug, senderBucket } from "@/lib/directory";
+import { ENQUIRY_MIN_MS, checkEnquiry, isSlug, senderBucket } from "@/lib/directory";
 import { buildCalendar, type IcsEvent } from "@/lib/ics";
 import { isToken, isUuid } from "@/lib/tokens";
 
@@ -98,6 +99,15 @@ export const PARENT_HOME = {
  */
 export const STUDENT_HOME = {
   links: "student_id,token,students(student_token,archived_at)",
+};
+
+/**
+ * The requests an account sent, on its home: to whom, about what, and whether it was answered.
+ * Never the message, the contact details or how the tutor marked it: "spam" reads as waiting.
+ */
+export const MEMBER_REQUESTS = {
+  requests: "id,tutor_id,course_title,student_name,status,created_at",
+  tutors: "tutor_id,display_name,slug,published,approved_at",
 };
 
 /**
@@ -274,16 +284,26 @@ export function accessToken(request: Request): string | null {
   }
 }
 
-/** The id of the signed-in tutor, checked with Supabase Auth. Null when signed out or expired. */
-async function tutorId(request: Request, env: Env): Promise<string | null> {
+type SignedIn = { id: string; email: string; name: string };
+
+/** Who is signed in, checked with Supabase Auth. Null when signed out or expired. */
+async function signedIn(request: Request, env: Env): Promise<SignedIn | null> {
   const token = accessToken(request);
   if (!token) return null;
   const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/user`, {
     headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` },
   });
   if (!response.ok) return null;
-  const user = (await response.json()) as { id?: unknown };
-  return typeof user.id === "string" && isUuid(user.id) ? user.id : null;
+  const user = (await response.json()) as { id?: unknown; email?: unknown; user_metadata?: { name?: unknown } };
+  if (typeof user.id !== "string" || !isUuid(user.id)) return null;
+  const email = typeof user.email === "string" ? user.email : "";
+  const named = typeof user.user_metadata?.name === "string" ? user.user_metadata.name.trim() : "";
+  return { id: user.id, email, name: (named || email.split("@")[0]).slice(0, 80) };
+}
+
+/** The id of the signed-in user (a tutor, for the tutor endpoints). Null when signed out or expired. */
+async function tutorId(request: Request, env: Env): Promise<string | null> {
+  return (await signedIn(request, env))?.id ?? null;
 }
 
 type StudentRef = { id: string; tutor_id: string };
@@ -474,14 +494,17 @@ async function accountHome(env: Env, request: Request): Promise<Response> {
   if (kind === "student") return studentHome(env, user);
   if (kind !== "parent") return notFound();
 
-  const links = await rest<{ parent_id: string; token: string; parents: { id: string; tutor_id: string; portal_token: string } | null }>(
-    env,
-    `parent_links?account_id=eq.${user}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`,
-  );
+  const [links, requests] = await Promise.all([
+    rest<{ parent_id: string; token: string; parents: { id: string; tutor_id: string; portal_token: string } | null }>(
+      env,
+      `parent_links?account_id=eq.${user}&select=${PARENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`,
+    ),
+    memberRequests(env, user),
+  ]);
   const live = links.filter((l) => l.parents && l.parents.portal_token === l.token && isUuid(l.parents.tutor_id));
   const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ parent_id: l.parent_id }));
   const listed = live.map((l) => ({ parent_id: l.parent_id, tutor_id: l.parents!.tutor_id, token: l.token }));
-  const head = `"kind":"parent","links":${JSON.stringify(listed)},"lapsed":${JSON.stringify(lapsed)}`;
+  const head = `"kind":"parent","links":${JSON.stringify(listed)},"lapsed":${JSON.stringify(lapsed)},"requests":${JSON.stringify(requests)}`;
   if (live.length === 0) return jsonText(`{${head},"tutors":[],"students":[],"lessons":[],"transactions":[]}`);
 
   const parentIds = live.map((l) => l.parent_id).join(",");
@@ -510,15 +533,54 @@ async function accountHome(env: Env, request: Request): Promise<Response> {
  * A page whose link the tutor has replaced, or whose student is archived, is listed as lapsed.
  */
 async function studentHome(env: Env, user: string): Promise<Response> {
-  const links = await rest<{
-    student_id: string;
-    token: string;
-    students: { student_token: string; archived_at: string | null } | null;
-  }>(env, `student_links?account_id=eq.${user}&select=${STUDENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`);
+  const [links, requests] = await Promise.all([
+    rest<{
+      student_id: string;
+      token: string;
+      students: { student_token: string; archived_at: string | null } | null;
+    }>(env, `student_links?account_id=eq.${user}&select=${STUDENT_HOME.links}&order=created_at&limit=${MAX_LINKS}`),
+    memberRequests(env, user),
+  ]);
   const live = links.filter((l) => l.students && !l.students.archived_at && l.students.student_token === l.token);
   const lapsed = links.filter((l) => !live.includes(l)).map((l) => ({ student_id: l.student_id }));
   const listed = live.map((l) => ({ student_id: l.student_id, token: l.token }));
-  return jsonText(JSON.stringify({ kind: "student", links: listed, lapsed }));
+  return jsonText(JSON.stringify({ kind: "student", links: listed, lapsed, requests }));
+}
+
+/**
+ * The latest requests an account sent from tutors' pages. What a tutor did with one shows only
+ * as added, declined or still waiting: one marked as spam looks like it is still waiting.
+ */
+async function memberRequests(env: Env, user: string) {
+  const rows = await rest<{
+    id: string;
+    tutor_id: string;
+    course_title: string | null;
+    student_name: string | null;
+    status: string;
+    created_at: string;
+  }>(env, `enquiries?account_id=eq.${user}&select=${MEMBER_REQUESTS.requests}&order=created_at.desc&limit=20`);
+  const tutorIds = [...new Set(rows.map((row) => row.tutor_id))].filter(isUuid);
+  const profiles =
+    tutorIds.length === 0
+      ? []
+      : await rest<{ tutor_id: string; display_name: string; slug: string; published: boolean; approved_at: string | null }>(
+          env,
+          `tutor_profiles?tutor_id=in.(${tutorIds.join(",")})&select=${MEMBER_REQUESTS.tutors}`,
+        );
+  return rows.map((row) => {
+    const profile = profiles.find((p) => p.tutor_id === row.tutor_id);
+    return {
+      id: row.id,
+      tutor: profile?.display_name ?? null,
+      // The tutor's page, while it is still listed.
+      slug: profile && profile.published && profile.approved_at ? profile.slug : null,
+      course: row.course_title,
+      child: row.student_name,
+      sent_at: row.created_at,
+      answer: row.status === "accepted" ? "added" : row.status === "declined" ? "declined" : "waiting",
+    };
+  });
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -718,6 +780,8 @@ export const ENQUIRY_FIELDS = [
   "p_student",
   "p_message",
   "p_sender",
+  "p_account",
+  "p_account_kind",
 ] as const;
 
 /**
@@ -744,6 +808,11 @@ export async function senderKey(env: Env, request: Request): Promise<string> {
  * pass checkEnquiry (which also spots a form filled in by a program). The limits per sender and
  * per tutor, and senders a tutor marked as spam, are handled in the database by record_enquiry,
  * in the same single call that stores the request.
+ *
+ * Sent while signed in to a parent's or student's account, the request carries the account: its
+ * name and email come from the account, not the form, and a parent writes for their child. When
+ * the tutor adds it as a student, that student's page goes on the account (see the migration
+ * 20261209000400_account_requests.sql).
  */
 async function sendEnquiry(env: Env, request: Request, slug: string): Promise<Response> {
   // Stricter than the tutor endpoints: a browser always names the page a form was sent from.
@@ -760,7 +829,23 @@ async function sendEnquiry(env: Env, request: Request, slug: string): Promise<Re
   }
   if (!input || typeof input !== "object") return fail("That request could not be read. Reload the page and try again.");
 
-  const checked = checkEnquiry(input as Record<string, unknown>);
+  // Only a request that brings a session costs the extra reads.
+  const user = accessToken(request) ? await signedIn(request, env) : null;
+  const kind = user ? await accountKindOf(env, user.id) : null;
+  const member = user && (kind === "parent" || kind === "student") ? { ...user, kind } : null;
+  const form = input as Record<string, unknown>;
+  const checked = checkEnquiry(
+    member
+      ? {
+          ...form,
+          name: member.name,
+          email: member.email,
+          forWhom: member.kind === "parent" ? "child" : "me",
+          // An account's request may go in one tap: the time it took proves nothing here.
+          took: ENQUIRY_MIN_MS,
+        }
+      : form,
+  );
   if (!checked.ok) return fail(checked.error);
   // A program filled the form in: it hears "sent" like anyone else, and nothing is stored.
   if (checked.bot) return ok(null);
@@ -776,6 +861,8 @@ async function sendEnquiry(env: Env, request: Request, slug: string): Promise<Re
     p_student: values.studentName,
     p_message: values.message,
     p_sender: await senderKey(env, request),
+    p_account: member?.id ?? null,
+    p_account_kind: member?.kind ?? null,
   };
   const response = await fetch(`${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/record_enquiry`, {
     method: "POST",

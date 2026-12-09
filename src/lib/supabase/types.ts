@@ -231,6 +231,8 @@ export type EnquiryRow = {
   student_id: string | null;
   created_at: string;
   answered_at: string | null;
+  /** Sent from a parent's or student's account: which kind. Tutors never see the account itself. */
+  account_kind: "parent" | "student" | null;
 };
 
 export type Database = {

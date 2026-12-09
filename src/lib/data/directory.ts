@@ -20,7 +20,7 @@ const PROFILE =
   "tutor_id, slug, display_name, headline, about, photo_key, languages, online, in_person, city, show_timezone, published, published_at, approved_at, created_at, updated_at";
 // Every column a tutor may read: the sender's key is not among them.
 const ENQUIRY =
-  "id, tutor_id, course_id, course_title, from_name, email, phone, for_whom, student_name, message, status, student_id, created_at, answered_at";
+  "id, tutor_id, course_id, course_title, from_name, email, phone, for_whom, student_name, message, status, student_id, created_at, answered_at, account_kind";
 
 export async function myProfile(tutorId: string): Promise<TutorProfile | null> {
   const row = maybe(await createClient().from("tutor_profiles").select(PROFILE).eq("tutor_id", tutorId).maybeSingle());
