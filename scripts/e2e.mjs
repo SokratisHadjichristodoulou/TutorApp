@@ -383,8 +383,72 @@ const studentSide = await browser.newContext(phone);
 const spage = await studentSide.newPage();
 spage.on("pageerror", (e) => pageErrors.push(`student: ${String(e).slice(0, 200)}`));
 
-await step("student page opens without an account and shows materials, never money", async () => {
+// Every student and parent page is an invite to an account: the test student and parent sign up
+// from their invites (or sign in, from an earlier run) and keep their sessions from here on.
+const PARENT_EMAIL = process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com";
+const STUDENT_EMAIL = process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com";
+/** Opens an invite signed out, makes an account of its kind from it (or signs in), and lands on Home. */
+const acceptInvite = async (p, url, kind, name, email) => {
+  await p.goto(url);
+  await p.getByRole("heading", { name: "Your tutor invited you" }).waitFor({ timeout: 15000 });
+  await p.getByRole("link", { name: `Create a ${kind} account` }).click();
+  await p.getByRole("heading", { name: `Create your ${kind} account` }).waitFor({ timeout: 15000 });
+  if (await p.getByRole("radio").count()) throw new Error("an invite's sign-up still asks which kind of account");
+  await p.fill("#name", name);
+  await p.fill("#email", email);
+  await p.fill("#password", process.env.DEV_TEST_PASSWORD);
+  await p.click('button[type="submit"]');
+  const outcome = await Promise.race([
+    p.waitForURL("**/home", { timeout: 20000 }).then(() => "new"),
+    p.getByText("An account with that email already exists").waitFor({ timeout: 20000 }).then(() => "exists"),
+  ]);
+  if (outcome === "exists") {
+    // The sign-in link carries the invite along.
+    await p.getByRole("link", { name: "Sign in", exact: true }).click();
+    await p.waitForURL("**/auth/sign-in?**", { timeout: 15000 });
+    await p.fill("#email", email);
+    await p.fill("#password", process.env.DEV_TEST_PASSWORD);
+    await p.click('button[type="submit"]');
+    await p.waitForURL("**/home", { timeout: 20000 });
+  }
+  await p.getByRole("heading", { name: `Hello, ${name.split(" ")[0]}` }).waitFor({ timeout: 15000 });
+  return outcome === "new" ? "signed up" : "signed in";
+};
+/** Opens a family page as the account that holds it. A first visit adds it and opens Home: go back to it. */
+const openPage = async (p, url) => {
+  await p.goto(url);
+  const footer = p.getByText("This page is on your account");
+  const where = await Promise.race([
+    p.waitForURL("**/home", { timeout: 20000 }).then(() => "home"),
+    footer.waitFor({ timeout: 20000 }).then(() => "page"),
+  ]);
+  if (where === "home") {
+    await p.goto(url);
+    await footer.waitFor({ timeout: 15000 });
+  }
+};
+
+await step("a student link shows only an invite to an account, and nothing of the student", async () => {
   await spage.goto(studentPageUrl);
+  await spage.getByRole("heading", { name: "Your tutor invited you" }).waitFor({ timeout: 15000 });
+  const text = await spage.locator("body").innerText();
+  if (/Alex|Maria|Worksheet|Homework/.test(text)) throw new Error(`the invite shows the student's page: ${text.slice(0, 160)}`);
+  const token = studentPageUrl.split("/s/")[1];
+  const api = await studentSide.request.get(`${base}/api/s/${token}`);
+  if (api.status() !== 401) throw new Error(`the page's data answered ${api.status()} signed out`);
+  const file = await studentSide.request.get(`${base}${fileHref.replace(/^\/files\//, `/s/${token}/files/`)}`, { maxRedirects: 0 });
+  if (file.status() !== 302 || !String(file.headers()["location"]).endsWith(`/s/${token}`)) throw new Error(`a file answered ${file.status()} signed out`);
+});
+
+await step("a student makes an account from the invite, and lands on Home with this tutor", async () => {
+  const how = await acceptInvite(spage, studentPageUrl, "student", "Alex Jansen", STUDENT_EMAIL);
+  await spage.getByRole("region", { name: "Calendar" }).waitFor({ timeout: 15000 });
+  await spage.getByRole("region", { name: /with Maria Rossi$/ }).first().waitFor();
+  return how;
+});
+
+await step("student page shows materials, never money", async () => {
+  await openPage(spage, studentPageUrl);
   await spage.getByRole("heading", { name: "Alex Jansen" }).waitFor({ timeout: 15000 });
   await spage.getByRole("heading", { name: "Materials" }).waitFor();
   await spage.getByRole("heading", { name: "Homework" }).waitFor();
@@ -766,7 +830,7 @@ await step("student's Add to calendar button downloads the feed", async () => {
   const href = await spage.getByRole("link", { name: "Add your lessons to your calendar" }).getAttribute("href");
   const name = await downloads(spage, `${base}${href}`);
   if (!name.endsWith(".ics")) throw new Error(`downloaded ${name}`);
-  await spage.goto(studentPageUrl);
+  await openPage(spage, studentPageUrl);
   return name.replace(/^.{6}.*(\.ics)$/, "<token>$1");
 });
 
@@ -775,8 +839,19 @@ const parentSide = await browser.newContext(phone);
 const ppage = await parentSide.newPage();
 ppage.on("pageerror", (e) => pageErrors.push(`parent: ${String(e).slice(0, 200)}`));
 
-await step("parent page opens without an account and adds up both children", async () => {
+await step("a parent link shows only an invite; a parent makes an account from it and lands on Home", async () => {
   await ppage.goto(parentPageUrl);
+  await ppage.getByRole("heading", { name: "Your tutor invited you" }).waitFor({ timeout: 15000 });
+  if (/Alex|Emma|€/.test(await ppage.locator("body").innerText())) throw new Error("the invite shows the parent's page");
+  const api = await parentSide.request.get(`${base}/api/p/${parentPageUrl.split("/p/")[1]}`);
+  if (api.status() !== 401) throw new Error(`the page's data answered ${api.status()} signed out`);
+  const how = await acceptInvite(ppage, parentPageUrl, "parent", "Sofie Jansen", PARENT_EMAIL);
+  await ppage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" }).waitFor({ timeout: 15000 });
+  return how;
+});
+
+await step("parent page adds up both children", async () => {
+  await openPage(ppage, parentPageUrl);
   await ppage.getByRole("heading", { name: "Alex and Emma" }).waitFor({ timeout: 15000 });
   await ppage.getByRole("heading", { name: "To pay" }).waitFor();
   await ppage.getByText("€90.00", { exact: true }).first().waitFor();
@@ -828,11 +903,20 @@ await step("each link only opens its own page", async () => {
 });
 
 await step("neither can reach tutor pages, tutor data or tutor files", async () => {
+  // Signed in, a student is sent to their own home from a tutor page.
+  await spage.goto(`${base}/students`);
+  await spage.waitForURL("**/home", { timeout: 15000 });
+  // A signed-in parent opens no tutor's file.
+  const theirs = await ppage.context().request.get(`${base}${fileHref}`, { maxRedirects: 0 });
+  if (theirs.status() !== 404) throw new Error(`a parent's session opened a tutor's file: ${theirs.status()}`);
   // A tutor page is the same static file for everyone; what matters is that it shows nothing
   // and sends a visitor without a session to sign-in.
-  await spage.goto(`${base}/students`);
-  await spage.waitForURL("**/auth/sign-in**", { timeout: 15000 });
-  const shell = await (await studentSide.request.get(`${base}/students`)).text();
+  const outsider = await browser.newContext(phone);
+  const opage = await outsider.newPage();
+  await opage.goto(`${base}/students`);
+  await opage.waitForURL("**/auth/sign-in**", { timeout: 15000 });
+  const parentSide = outsider;
+  const shell = await (await outsider.request.get(`${base}/students`)).text();
   if (shell.includes("Alex Jansen")) throw new Error("a student's name is in the static page");
   // The database refuses a browser without a session, whatever it asks for.
   for (const table of ["students", "lessons", "transactions", "materials", "parents", "tutors", "groups", "group_members"]) {
@@ -848,6 +932,7 @@ await step("neither can reach tutor pages, tutor data or tutor files", async () 
   if (file.status() !== 401 && !to.includes("/auth/sign-in")) throw new Error(`file redirected to ${to}`);
   const upload = await parentSide.request.post(`${base}/api/uploads`, { data: { studentId: studentUrl.split("id=")[1], fileName: "x.pdf", size: 10, contentType: "application/pdf" } });
   if (upload.status() !== 401) throw new Error(`upload without a session answered ${upload.status()}`);
+  await outsider.close();
   return `file ${file.status()}, upload ${upload.status()}`;
 });
 
@@ -883,7 +968,7 @@ await step("groups: a student sees their group before any lesson is scheduled", 
   const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
   milaPage = await links.nth(0).getAttribute("href");
   milaParentPage = await links.nth(1).getAttribute("href");
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   const groups = spage.getByRole("region", { name: "Your group" });
   await groups.waitFor({ timeout: 15000 });
   await groups.getByText(GROUP, { exact: true }).waitFor();
@@ -909,7 +994,7 @@ await step("groups: materials shared with the group reach every student in it", 
   await shelf.getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
 
   // Mila finds both under her group, and opens the file by clicking it.
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   const card = spage.getByRole("region", { name: "Your group" });
   await card.getByRole("link", { name: "Algebra practice", exact: true }).waitFor({ timeout: 15000 });
   const file = card.getByRole("link", { name: "Group worksheet 1.pdf", exact: true });
@@ -921,7 +1006,7 @@ await step("groups: materials shared with the group reach every student in it", 
   await page.getByRole("link", { name: /Tomás Silva/ }).click();
   await page.getByRole("heading", { name: "Tomás Silva" }).waitFor({ timeout: 15000 });
   const tomasPage = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(0).getAttribute("href");
-  await spage.goto(tomasPage);
+  await openPage(spage, tomasPage);
   await spage.getByRole("region", { name: "Your group" }).getByRole("link", { name: "Group worksheet 1.pdf", exact: true }).waitFor({ timeout: 15000 });
   // The next steps start on the group's page.
   await page.goto(groupUrl);
@@ -941,7 +1026,7 @@ await step("groups: a lesson shared with the group shows as one on a student's p
   ]);
   await dialog.getByRole("button", { name: "Upload 2 files" }).click();
   await toast("2 files added to Week 2: Simultaneous equations");
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   const lesson = spage
     .getByRole("region", { name: "Your group" })
     .getByRole("listitem", { name: "Lesson: Week 2: Simultaneous equations" });
@@ -956,10 +1041,10 @@ await step("groups: a group's file stays shut to students outside it, and off th
   const alexToken = studentPageUrl.split("/s/")[1];
   const viaAlex = await studentSide.request.get(`${base}/s/${alexToken}/files/${fileId}`, { maxRedirects: 0 });
   if (viaAlex.status() !== 404) throw new Error(`a student outside the group opened its file: ${viaAlex.status()}`);
-  await spage.goto(studentPageUrl);
+  await openPage(spage, studentPageUrl);
   await spage.getByRole("heading", { name: "Alex Jansen" }).waitFor({ timeout: 15000 });
   if (/Group worksheet 1\.pdf|Algebra practice/.test(await spage.locator("body").innerText())) throw new Error("the group's materials are on another student's page");
-  await ppage.goto(milaParentPage);
+  await openPage(ppage, milaParentPage);
   await ppage.getByRole("heading", { name: "Mila Costa" }).first().waitFor({ timeout: 15000 });
   if (/Group worksheet 1\.pdf|Algebra practice/.test(await ppage.locator("body").innerText())) throw new Error("the group's materials are on the parent's page");
   return `Alex's link answered ${viaAlex.status()}`;
@@ -999,7 +1084,7 @@ await step("groups: each student's page has the group lesson and the group's lin
   milaPage = await links.nth(0).getAttribute("href");
   milaParentPage = await links.nth(1).getAttribute("href");
   await page.getByText(GROUP, { exact: true }).first().waitFor();
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   await spage.getByText(`Next group lesson · ${GROUP}`).waitFor({ timeout: 15000 });
   const join = await spage.getByRole("link", { name: "Join" }).getAttribute("href");
   if (!join.includes("meet.google.com/grp-abcd-efg")) throw new Error(`Join goes to ${join}`);
@@ -1011,7 +1096,7 @@ await step("groups: each student's page has the group lesson and the group's lin
 });
 
 await step("groups: the parent's page lists it under the group's name", async () => {
-  await ppage.goto(milaParentPage);
+  await openPage(ppage, milaParentPage);
   await ppage.getByRole("heading", { name: "Mila Costa" }).first().waitFor({ timeout: 15000 });
   await ppage.getByText(`Group: ${GROUP}`).first().waitFor();
   if (/Noah|Tomás/.test(await ppage.locator("body").innerText())) throw new Error("another student in the group is named on the page");
@@ -1030,7 +1115,7 @@ await step("groups: one log records everyone, with a student who missed it and i
   await toast("Group lesson logged");
   await groupSection("Record").getByText("Linear equations: balancing both sides.").waitFor({ timeout: 15000 });
 
-  await ppage.goto(milaParentPage);
+  await openPage(ppage, milaParentPage);
   const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
   await mila.getByText("All lessons so far").click();
   const lessonRow = mila.locator("li", { hasText: "Linear equations: balancing both sides." }).first();
@@ -1071,7 +1156,7 @@ await step("groups: a new link reaches every student's lessons still to come", a
   const linked = group.filter((event) => event.includes("meet.google.com/new-link-xyz")).length;
   if (linked !== 3) throw new Error(`${linked} of the 3 lessons still to come have the new link`);
   // Her page's group card still shows the group's next lesson, with the new link.
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   const card = spage.getByRole("region", { name: "Your group" });
   await card.getByText("Next:", { exact: false }).waitFor({ timeout: 15000 });
   const join = await card.getByRole("link", { name: "Join" }).getAttribute("href");
@@ -1139,13 +1224,13 @@ await step("groups: deleting the group keeps the lesson already given", async ()
   await page.getByRole("menuitem", { name: "Delete group" }).click();
   await page.getByRole("button", { name: "Delete group" }).click();
   await page.waitForURL("**/students", { timeout: 15000 });
-  await spage.goto(milaPage);
+  await openPage(spage, milaPage);
   await spage.getByRole("heading", { name: "Mila Costa" }).waitFor({ timeout: 15000 });
   if (await spage.getByText(`Next group lesson · ${GROUP}`).count()) throw new Error("a deleted group's lesson is still coming up");
   if (await spage.getByRole("region", { name: "Your group" }).count()) throw new Error("a deleted group is still on the student's page");
   const file = await studentSide.request.get(`${base}${groupFileHref}`, { maxRedirects: 0 });
   if (file.status() !== 404) throw new Error(`a deleted group's file still opens: ${file.status()}`);
-  await ppage.goto(milaParentPage);
+  await openPage(ppage, milaParentPage);
   const mila = ppage.locator("section", { has: ppage.getByRole("heading", { name: "Mila Costa" }) });
   await mila.getByText("All lessons so far").click();
   await mila.getByText("Linear equations: balancing both sides.").first().waitFor({ timeout: 15000 });
@@ -1460,90 +1545,122 @@ await step("directory: the privacy page opens for anyone", async () => {
   await vpage.getByText("deleted after 90 days").waitFor();
 });
 
-// ---- Parent and student accounts: optional, each with its own home, and nothing of any tutor's. ----
-const PARENT_EMAIL = process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com";
-const STUDENT_EMAIL = process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com";
+// ---- Accounts: every family page is an invite to an account, and each Home gathers every tutor. ----
+// The test student (spage) and parent (ppage) signed up from their invites above. A second student
+// account (mpage) checks that an invite opens for one account only.
+const SECOND_STUDENT_EMAIL = process.env.DEV_TEST_STUDENT2_EMAIL ?? "demo.student2@example.com";
 const memberSide = await browser.newContext(phone);
 const mpage = await memberSide.newPage();
 mpage.on("pageerror", (e) => pageErrors.push(`member: ${String(e).slice(0, 200)}`));
-/** A session for that member, signed in straight with Supabase, as anyone could from outside the app. */
-let memberEmail = PARENT_EMAIL;
+/** A session for that account, signed in straight with Supabase, as anyone could from outside the app. */
 const memberTokens = new Map();
-const memberToken = async () => {
-  if (memberTokens.has(memberEmail)) return memberTokens.get(memberEmail);
+const memberToken = async (email) => {
+  if (memberTokens.has(email)) return memberTokens.get(email);
   const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/token?grant_type=password`, {
     method: "POST",
     headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, "Content-Type": "application/json" },
-    body: JSON.stringify({ email: memberEmail, password: process.env.DEV_TEST_PASSWORD }),
+    body: JSON.stringify({ email, password: process.env.DEV_TEST_PASSWORD }),
   });
   const session = await response.json();
-  if (!session.access_token) throw new Error(`could not sign in as ${memberEmail} (${response.status})`);
-  memberTokens.set(memberEmail, session.access_token);
+  if (!session.access_token) throw new Error(`could not sign in as ${email} (${response.status})`);
+  memberTokens.set(email, session.access_token);
   return session.access_token;
 };
-/** Signs up as a parent or student, or signs in if that account is already there. Lands on Home. */
-const memberSignIn = async (kind, name, emailAddress) => {
-  memberEmail = emailAddress;
-  await mpage.goto(`${base}/auth/sign-up`);
-  await mpage.getByRole("radio", { name: kind === "parent" ? /I'm a parent/ : /I'm a student/ }).check();
-  await mpage.fill("#name", name);
-  await mpage.fill("#email", emailAddress);
-  await mpage.fill("#password", process.env.DEV_TEST_PASSWORD);
-  await mpage.click('button[type="submit"]');
-  // The form's own message, not any role="alert" (the page always has an empty one, for
-  // announcing page changes, and waiting for that would leave before the sign-up is done).
-  const outcome = await Promise.race([
-    mpage.waitForURL("**/home", { timeout: 20000 }).then(() => "new"),
-    mpage.getByText("An account with that email already exists").waitFor({ timeout: 20000 }).then(() => "exists"),
-    mpage.getByRole("heading", { name: "Check your email" }).waitFor({ timeout: 20000 }).then(() => "confirm"),
-  ]);
-  if (outcome === "confirm") throw new Error("the project asks new users to confirm their email");
-  if (outcome === "exists") {
-    await mpage.goto(`${base}/auth/sign-in`);
-    await mpage.fill("#email", emailAddress);
-    await mpage.fill("#password", process.env.DEV_TEST_PASSWORD);
-    await mpage.click('button[type="submit"]');
-    await mpage.waitForURL("**/home", { timeout: 20000 });
-  }
-  await mpage.getByRole("heading", { name: `Hello, ${name.split(" ")[0]}` }).waitFor({ timeout: 15000 });
-  return outcome === "new" ? "signed up" : "signed in";
-};
-/** What the member's own session gets from the database, straight from its API. */
-const asMember = async (path, init = {}) => {
+/** What that account's own session gets from the database, straight from its API. */
+const asMember = async (email, path, init = {}) => {
   const response = await fetch(`${database}/rest/v1/${path}`, {
     ...init,
     headers: {
       apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${await memberToken()}`,
+      Authorization: `Bearer ${await memberToken(email)}`,
       "Content-Type": "application/json",
       ...init.headers,
     },
   });
   return { status: response.status, body: await response.text() };
 };
-const offTutorPages = async () => {
+const offTutorPages = async (p, email) => {
   for (const path of ["/today", "/students", "/payments", "/whiteboard", "/welcome"]) {
-    await mpage.goto(`${base}${path}`);
-    await mpage.waitForURL("**/home", { timeout: 15000 });
+    await p.goto(`${base}${path}`);
+    await p.waitForURL("**/home", { timeout: 15000 });
   }
   // The database gives a member nothing of any tutor's, and won't make them a tutor.
-  for (const table of ["tutors", "students", "lessons", "transactions", "materials", "parents", "groups", "group_members"]) {
-    const read = await asMember(`${table}?select=*&limit=5`);
-    if (read.status !== 200 || read.body !== "[]") throw new Error(`${table}: ${read.status} ${read.body.slice(0, 80)}`);
+  for (const table of ["tutors", "students", "lessons", "transactions", "materials", "parents", "groups", "group_members", "enquiries"]) {
+    // Nothing comes back: no rows, or (where not even the columns are granted) a refusal.
+    const read = await asMember(email, `${table}?select=*&limit=5`);
+    const empty = (read.status === 200 && read.body === "[]") || read.status === 401 || read.status === 403;
+    if (!empty) throw new Error(`${table}: ${read.status} ${read.body.slice(0, 80)}`);
   }
-  const mine = JSON.parse((await asMember("accounts?select=kind")).body);
-  const becomeTutor = await asMember("tutors", {
+  const mine = JSON.parse((await asMember(email, "accounts?select=kind")).body);
+  const self = JSON.parse(Buffer.from((await memberToken(email)).split(".")[1], "base64url").toString()).sub;
+  const becomeTutor = await asMember(email, "tutors", {
     method: "POST",
     body: JSON.stringify({ user_id: "00000000-0000-0000-0000-000000000000", name: "x", email: "x@example.com", calendar_token: "x".repeat(32) }),
   });
-  const ownRow = await asMember("tutors", {
+  const ownRow = await asMember(email, "tutors", {
     method: "POST",
-    body: JSON.stringify({ user_id: JSON.parse(Buffer.from((await memberToken()).split(".")[1], "base64url").toString()).sub, name: "x", email: "x@example.com", calendar_token: "y".repeat(32) }),
+    body: JSON.stringify({ user_id: self, name: "x", email: "x@example.com", calendar_token: "y".repeat(32) }),
   });
-  const relabel = await asMember("accounts?kind=neq.tutor", { method: "PATCH", body: JSON.stringify({ kind: "tutor" }) });
+  const relabel = await asMember(email, "accounts?kind=neq.tutor", { method: "PATCH", body: JSON.stringify({ kind: "tutor" }) });
+  // Links are added only through the Worker, which checks the invite.
+  const forged = await asMember(email, "student_links", {
+    method: "POST",
+    body: JSON.stringify({ account_id: self, student_id: "00000000-0000-0000-0000-000000000000", token: "x".repeat(32) }),
+  });
   if (becomeTutor.status < 400 || ownRow.status < 400) throw new Error(`a member made a tutor row (${becomeTutor.status}, ${ownRow.status})`);
   if (relabel.status < 400) throw new Error(`a member changed their own kind (${relabel.status})`);
+  if (forged.status < 400) throw new Error(`a member wrote a link themselves (${forged.status})`);
   return mine.map((a) => a.kind).join(",");
+};
+/** Signs up with the plain form, or signs in if that account is already there. Lands on Home. */
+const memberSignIn = async (p, kind, name, emailAddress) => {
+  await p.goto(`${base}/auth/sign-up`);
+  await p.getByRole("radio", { name: kind === "parent" ? /I'm a parent/ : /I'm a student/ }).check();
+  await p.fill("#name", name);
+  await p.fill("#email", emailAddress);
+  await p.fill("#password", process.env.DEV_TEST_PASSWORD);
+  await p.click('button[type="submit"]');
+  // The form's own message, not any role="alert" (the page always has an empty one, for
+  // announcing page changes, and waiting for that would leave before the sign-up is done).
+  const outcome = await Promise.race([
+    p.waitForURL("**/home", { timeout: 20000 }).then(() => "new"),
+    p.getByText("An account with that email already exists").waitFor({ timeout: 20000 }).then(() => "exists"),
+    p.getByRole("heading", { name: "Check your email" }).waitFor({ timeout: 20000 }).then(() => "confirm"),
+  ]);
+  if (outcome === "confirm") throw new Error("the project asks new users to confirm their email");
+  if (outcome === "exists") {
+    await p.goto(`${base}/auth/sign-in`);
+    await p.fill("#email", emailAddress);
+    await p.fill("#password", process.env.DEV_TEST_PASSWORD);
+    await p.click('button[type="submit"]');
+    await p.waitForURL("**/home", { timeout: 20000 });
+  }
+  await p.getByRole("heading", { name: `Hello, ${name.split(" ")[0]}` }).waitFor({ timeout: 15000 });
+  return outcome === "new" ? "signed up" : "signed in";
+};
+// Alex and Emma's parent page on the parent's home (the same account also holds Mila's, from the groups steps).
+const tutorRow = () =>
+  ppage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" }).filter({ hasText: /Alex/ });
+// Alex's own page on the student's home (the same account also holds Mila's and Tomás's).
+const studentShelf = () =>
+  spage
+    .getByRole("region", { name: /with Maria Rossi$/ })
+    .filter({ has: spage.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }) });
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+/** The tutor replaces a student's or the parent's link, and returns the new one. */
+const replaceLink = async (which) => {
+  const index = which === "student" ? 0 : 1;
+  const old = which === "student" ? studentPageUrl : parentPageUrl;
+  await page.goto(studentUrl);
+  await page.getByRole("button", { name: "More for Alex Jansen", exact: true }).click();
+  await page.getByRole("menuitem", { name: `New link for the ${which}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Make a new link" }).click();
+  await toast("New link ready");
+  const part = which === "student" ? "/s/" : "/p/";
+  await page.waitForFunction(([p, o]) => [...document.querySelectorAll("a")].some((a) => a.href.includes(p) && !a.href.endsWith(o)), [part, old.split(part)[1]]);
+  const fresh = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(index).getAttribute("href");
+  if (fresh === old) throw new Error(`the ${which}'s link did not change`);
+  return fresh;
 };
 
 await step("accounts: sign-up asks whether you are a tutor, a parent or a student", async () => {
@@ -1554,184 +1671,123 @@ await step("accounts: sign-up asks whether you are a tutor, a parent or a studen
   if (!(await mpage.getByRole("radio", { name: /I'm a parent/ }).isChecked())) throw new Error("?as=parent did not choose parent");
 });
 
-await step("accounts: a parent signs up and lands on Home", async () => {
-  const how = await memberSignIn("parent", "Sofie Jansen", PARENT_EMAIL);
-  await mpage.getByText("Your children's lessons, from every tutor, in one place.").waitFor();
-  return how;
-});
-
 await step("accounts: a parent is kept off tutor pages and gets nothing of any tutor's from the database", async () =>
-  `account kind ${await offTutorPages()}`,
+  `account kind ${await offTutorPages(ppage, PARENT_EMAIL)}`,
 );
 
-const tutorRow = () => mpage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" });
-await step("accounts: a parent page offers a parent account to someone signed out", async () => {
-  await spage.goto(parentPageUrl);
-  await spage.getByText("Have more than one tutor?").waitFor({ timeout: 15000 });
-  if ((await spage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("signed out, yet offered Add to my account");
-});
-
-await step("accounts: a parent adds a tutor's page, and Home shows what is owed, the lessons and the children", async () => {
-  await mpage.goto(`${base}/home`);
-  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
-  await mpage.goto(parentPageUrl);
-  const add = mpage.getByRole("button", { name: "Add to my account" });
-  await add.waitFor({ timeout: 15000 });
+await step("accounts: a parent's Home shows what is owed, the calendar and the children", async () => {
+  await openPage(ppage, parentPageUrl);
   // What the parent page itself says is due, to compare with Home.
-  const balance = mpage.locator("section.card", { has: mpage.getByRole("heading", { name: /^(To pay|Balance)$/ }) }).first();
+  const balance = ppage.locator("section.card", { has: ppage.getByRole("heading", { name: /^(To pay|Balance)$/ }) }).first();
   const due = (await balance.innerText()).match(/€[\d,.]+/)?.[0] ?? "nothing";
-  await add.click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "Maria's page is on your account" }).waitFor({ timeout: 15000 });
-  await mpage.getByText("On your account.").waitFor();
-  await mpage.reload();
-  await mpage.getByText("On your account.").waitFor({ timeout: 15000 });
-
-  await mpage.getByRole("link", { name: "Open your home page" }).click();
-  await mpage.waitForURL("**/home", { timeout: 15000 });
+  await ppage.getByRole("link", { name: "All your tutors" }).click();
+  await ppage.waitForURL("**/home", { timeout: 15000 });
   const row = tutorRow();
   await row.waitFor({ timeout: 15000 });
   const owed = await row.innerText();
   if (due !== "nothing" && !owed.includes(due)) throw new Error(`Home says ${owed.replace(/\s+/g, " ")}, the page says ${due}`);
-  for (const name of ["Alex Jansen", "Emma Jansen"]) await mpage.getByRole("region", { name }).getByText("with Maria Rossi").first().waitFor();
-  await mpage.getByRole("region", { name: "Coming up" }).waitFor();
+  for (const name of ["Alex Jansen", "Emma Jansen"]) await ppage.getByRole("region", { name }).getByText("with Maria Rossi").first().waitFor();
+  await ppage.getByRole("region", { name: "Calendar" }).waitFor();
   return `${due} due, on both`;
 });
 
-await step("accounts: when the tutor replaces the link, the page lapses until the new one is added", async () => {
-  await page.goto(studentUrl);
-  await page.getByRole("button", { name: "More for Alex Jansen", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New link for the parent" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Make a new link" }).click();
-  await toast("New link ready");
-  const links = page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" });
-  await page.waitForFunction((old) => [...document.querySelectorAll("a")].some((a) => a.href.includes("/p/") && !a.href.endsWith(old)), parentPageUrl.split("/p/")[1]);
-  const fresh = await links.nth(1).getAttribute("href");
-  if (fresh === parentPageUrl) throw new Error("the parent's link did not change");
+await step("accounts: an invite opens for one account only", async () => {
+  const how = await memberSignIn(mpage, "student", "Nikos Petrou", SECOND_STUDENT_EMAIL);
+  // Alex's invite is on Alex's account: another student's account can't take it.
+  await mpage.goto(studentPageUrl);
+  await mpage.getByRole("heading", { name: "This invite can't be opened" }).waitFor({ timeout: 15000 });
+  await mpage.getByText("already on another account").waitFor();
+  if (/Worksheet|Homework/.test(await mpage.locator("body").innerText())) throw new Error("another account sees the student's page");
+  const api = await memberSide.request.get(`${base}/api/s/${studentPageUrl.split("/s/")[1]}`, {
+    headers: { Authorization: `Bearer ${await memberToken(SECOND_STUDENT_EMAIL)}` },
+  });
+  if (api.status() !== 403) throw new Error(`another account's session answered ${api.status()}`);
+  // A parent's invite is for a parent's account.
+  await mpage.goto(parentPageUrl);
+  await mpage.getByRole("heading", { name: "This invite is for a parent account" }).waitFor({ timeout: 15000 });
+  return how;
+});
 
-  await mpage.goto(`${base}/home`);
-  await mpage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
+await step("accounts: when the tutor replaces the parent's link, the page lapses until the new one is opened", async () => {
+  const fresh = await replaceLink("parent");
+  await ppage.goto(`${base}/home`);
+  await ppage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
   if ((await tutorRow().count()) > 0) throw new Error("the replaced link still shows the tutor's page");
-  await mpage.goto(fresh);
-  await mpage.getByRole("button", { name: "Add to my account" }).click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "on your account" }).waitFor({ timeout: 15000 });
-  await mpage.goto(`${base}/home`);
+  // The old link opens nothing now.
+  await ppage.goto(parentPageUrl);
+  await ppage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
+  // The new one goes straight onto the account.
+  await ppage.goto(fresh);
+  await ppage.waitForURL("**/home", { timeout: 20000 });
   await tutorRow().waitFor({ timeout: 15000 });
-  if ((await mpage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after adding the new link");
+  if ((await ppage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after opening the new link");
   parentPageUrl = fresh;
 });
 
-await step("accounts: a parent can take a tutor's page off their account", async () => {
+await step("accounts: a parent can take a tutor's page off their account, and the invite puts it back", async () => {
   await tutorRow().getByRole("button", { name: "More for Maria Rossi" }).click();
-  await mpage.getByRole("menuitem", { name: "Remove from my account" }).click();
-  await mpage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).waitFor({ timeout: 15000 });
-  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
-  // The page itself still opens from its link, and offers to be added again.
-  await mpage.goto(parentPageUrl);
-  await mpage.getByRole("button", { name: "Add to my account" }).waitFor({ timeout: 15000 });
+  await ppage.getByRole("menuitem", { name: "Remove from my account" }).click();
+  await ppage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await ppage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).waitFor({ timeout: 15000 });
+  await tutorRow().waitFor({ state: "detached", timeout: 15000 });
+  await ppage.goto(parentPageUrl);
+  await ppage.waitForURL("**/home", { timeout: 20000 });
+  await tutorRow().waitFor({ timeout: 15000 });
 });
 
-await step("accounts: a student signs up, lands on Home, and is kept out too", async () => {
-  await mpage.goto(`${base}/home`);
-  await mpage.getByRole("button", { name: "Sign out" }).click();
-  await mpage.waitForURL("**/auth/sign-in", { timeout: 15000 });
-  const how = await memberSignIn("student", "Alex Jansen", STUDENT_EMAIL);
-  await mpage.getByText("Your lessons, from every tutor, in one place.").waitFor();
-  // A parent page is a parent's to add, not a student's.
-  await mpage.goto(parentPageUrl);
-  await mpage.getByRole("heading", { name: /Alex/ }).first().waitFor({ timeout: 15000 });
-  await mpage.waitForTimeout(1500);
-  if ((await mpage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("a student was offered a parent page");
-  return `${how}, account kind ${await offTutorPages()}`;
-});
+await step("accounts: a student is kept off tutor pages too", async () => `account kind ${await offTutorPages(spage, STUDENT_EMAIL)}`);
 
-const studentShelf = () => mpage.getByRole("region", { name: /with Maria Rossi$/ });
-const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-
-await step("accounts: a student page offers a student account to someone signed out", async () => {
-  await spage.goto(studentPageUrl);
-  const invite = spage.getByRole("link", { name: "A free student account" });
-  await invite.waitFor({ timeout: 15000 });
-  if (!(await invite.getAttribute("href")).endsWith("/auth/sign-up?as=student")) throw new Error(await invite.getAttribute("href"));
-  if ((await spage.getByRole("button", { name: "Add to my account" }).count()) > 0) throw new Error("signed out, yet offered Add to my account");
-});
-
-await step("accounts: a student adds a tutor's page, and Home shows the lesson to join, the homework and the materials", async () => {
-  await mpage.goto(`${base}/home`);
-  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
-  await mpage.goto(studentPageUrl);
-  const add = mpage.getByRole("button", { name: "Add to my account" });
-  await add.waitFor({ timeout: 15000 });
-  // What the page itself shows, to find again on Home.
-  const hasNext = (await mpage.getByRole("region", { name: "Next lesson" }).count()) > 0;
-  const hasHomework = (await mpage.getByRole("heading", { name: "Homework" }).count()) > 0;
-  await add.click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "Maria's page is on your account" }).waitFor({ timeout: 15000 });
-  await mpage.reload();
-  await mpage.getByText("On your account.").waitFor({ timeout: 15000 });
-
-  await mpage.getByRole("link", { name: "Open your home page" }).click();
-  await mpage.waitForURL("**/home", { timeout: 15000 });
+await step("accounts: a student's Home shows the calendar, the homework and the materials, never money", async () => {
+  await spage.goto(`${base}/home`);
   const shelf = studentShelf();
   await shelf.waitFor({ timeout: 15000 });
-  const file = shelf.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first();
-  await file.waitFor({ timeout: 15000 });
   // Files open through the page's own link, as they do on the page.
-  const href = await file.getAttribute("href");
+  const href = await shelf.getByRole("link", { name: "Worksheet 4 - discriminant.pdf", exact: true }).first().getAttribute("href");
   if (!href.startsWith(`/s/${studentPageUrl.split("/s/")[1]}/files/`)) throw new Error(`file link ${href}`);
-  const coming = mpage.getByRole("region", { name: "Coming up" });
-  await coming.waitFor();
-  if (hasNext) await coming.getByText("with Maria Rossi").first().waitFor();
-  if (hasHomework) await mpage.getByRole("region", { name: "Homework" }).getByText("From Maria").waitFor();
-  const text = await mpage.locator("body").innerText();
+  const calendar = spage.getByRole("region", { name: "Calendar" });
+  await calendar.waitFor();
+  const booked = await calendar.getByText("with Maria Rossi").count();
+  const homework = await spage.getByRole("region", { name: "Homework" }).getByText("From Maria").count();
+  const text = await spage.locator("body").innerText();
   if (/€|How to pay|outstanding|\bDue\b|\bPaid\b/i.test(text)) throw new Error("money is visible on the student's home");
   if (text.includes("Needs more practice with negative coefficients")) throw new Error("private notes leaked to the student's home");
-  return [hasNext ? "next lesson" : "no lesson booked", hasHomework ? "homework" : "no homework", "materials"].join(", ");
+  return `${booked} lessons in the calendar, ${homework ? "homework" : "no homework"}, materials`;
 });
 
 await step("accounts: a student sends work from Home, and it reaches the tutor", async () => {
   const shelf = studentShelf();
   await shelf.locator('input[type="file"]').setInputFiles({ name: "sent-from-home.png", mimeType: "image/png", buffer: PIXEL });
-  await mpage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).waitFor({ timeout: 20000 });
-  await shelf.getByRole("link", { name: "sent-from-home.png", exact: true }).first().waitFor({ timeout: 15000 });
+  await spage.locator("[data-sonner-toast]", { hasText: "Sent to Maria" }).first().waitFor({ timeout: 20000 });
+  await studentShelf().getByRole("link", { name: "sent-from-home.png", exact: true }).first().waitFor({ timeout: 15000 });
   await page.goto(`${studentUrl}&tab=materials`);
   await page.getByRole("link", { name: "sent-from-home.png", exact: true }).first().waitFor({ timeout: 15000 });
 });
 
-await step("accounts: when the tutor replaces the student's link, the page lapses until the new one is added", async () => {
-  await page.goto(studentUrl);
-  await page.getByRole("button", { name: "More for Alex Jansen", exact: true }).click();
-  await page.getByRole("menuitem", { name: "New link for the student" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Make a new link" }).click();
-  await toast("New link ready");
-  await page.waitForFunction((old) => [...document.querySelectorAll("a")].some((a) => a.href.includes("/s/") && !a.href.endsWith(old)), studentPageUrl.split("/s/")[1]);
-  const fresh = await page.getByRole("region", { name: "Pages to share" }).getByRole("link", { name: "Preview" }).nth(0).getAttribute("href");
-  if (fresh === studentPageUrl) throw new Error("the student's link did not change");
-
-  await mpage.goto(`${base}/home`);
-  await mpage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
+await step("accounts: when the tutor replaces the student's link, the page lapses until the new one is opened", async () => {
+  const fresh = await replaceLink("student");
+  await spage.goto(`${base}/home`);
+  await spage.getByText("sent you a new link since you added their page").waitFor({ timeout: 15000 });
   if ((await studentShelf().count()) > 0) throw new Error("the replaced link still shows the tutor's page");
-  await mpage.goto(fresh);
-  await mpage.getByRole("button", { name: "Add to my account" }).click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "on your account" }).waitFor({ timeout: 15000 });
-  await mpage.goto(`${base}/home`);
+  await spage.goto(fresh);
+  await spage.waitForURL("**/home", { timeout: 20000 });
   await studentShelf().waitFor({ timeout: 15000 });
-  if ((await mpage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after adding the new link");
+  if ((await spage.getByText("sent you a new link").count()) > 0) throw new Error("still lapsed after opening the new link");
   studentPageUrl = fresh;
 });
 
-await step("accounts: a student can take a tutor's page off their account", async () => {
-  await mpage.getByRole("button", { name: "More for Maria Rossi" }).click();
-  await mpage.getByRole("menuitem", { name: "Remove from my account" }).click();
-  await mpage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await mpage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).waitFor({ timeout: 15000 });
-  await mpage.getByRole("heading", { name: "Add your first tutor" }).waitFor({ timeout: 15000 });
-  await mpage.goto(studentPageUrl);
-  await mpage.getByRole("button", { name: "Add to my account" }).waitFor({ timeout: 15000 });
+await step("accounts: a student can take a tutor's page off their account, and the invite puts it back", async () => {
+  await studentShelf().getByRole("button", { name: "More for Maria Rossi" }).click();
+  await spage.getByRole("menuitem", { name: "Remove from my account" }).click();
+  await spage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await spage.locator("[data-sonner-toast]", { hasText: "Maria Rossi is off your account" }).first().waitFor({ timeout: 15000 });
+  await studentShelf().waitFor({ state: "detached", timeout: 15000 });
+  await spage.goto(studentPageUrl);
+  await spage.waitForURL("**/home", { timeout: 20000 });
+  await studentShelf().waitFor({ timeout: 15000 });
 });
 
 // ---- Finding a tutor while signed in: a request carries the account, and Add as student links it. ----
-const requestsSent = () => mpage.getByRole("region", { name: "Requests you sent" });
+const requestsSent = (p) => p.getByRole("region", { name: "Requests you sent" });
 /** The tutor opens a new request from `name`, sees which account sent it, and adds it as a student. */
 const addFromAccount = async (name, kind) => {
   await page.goto(`${base}/requests`);
@@ -1765,9 +1821,9 @@ await step("find: the tutor clears the old requests, which also unblocks that se
 });
 
 await step("find: a signed-in student writes to a tutor with nothing to fill in, in one tap", async () => {
-  await mpage.goto(`${base}/t/${SLUG}`);
-  await mpage.getByRole("button", { name: `Ask about ${COURSE}` }).click();
-  const dialog = mpage.getByRole("dialog", { name: "Write to Maria" });
+  await spage.goto(`${base}/t/${SLUG}`);
+  await spage.getByRole("button", { name: `Ask about ${COURSE}` }).click();
+  const dialog = spage.getByRole("dialog", { name: "Write to Maria" });
   await dialog.getByText("From your student account").waitFor({ timeout: 15000 });
   if (await dialog.locator("#enq-name").count()) throw new Error("a signed-in student was asked for their name");
   const message = await dialog.locator("#enq-message").inputValue();
@@ -1775,39 +1831,35 @@ await step("find: a signed-in student writes to a tutor with nothing to fill in,
   await dialog.getByRole("button", { name: "Send to Maria" }).click();
   await dialog.getByText("Your message is with Maria.").waitFor({ timeout: 15000 });
   await dialog.getByRole("link", { name: "Open your home page" }).click();
-  await mpage.waitForURL("**/home", { timeout: 15000 });
-  await requestsSent().getByRole("listitem", { name: "Request to Maria Rossi" }).getByText("Waiting").waitFor({ timeout: 15000 });
+  await spage.waitForURL("**/home", { timeout: 15000 });
+  await requestsSent(spage).getByRole("listitem", { name: "Request to Maria Rossi" }).getByText("Waiting").waitFor({ timeout: 15000 });
 });
 
 await step("find: the tutor sees it came from a student's account, and Add as student puts the page on that home", async () => {
   await addFromAccount("Alex Jansen", "student");
-  await mpage.reload();
-  await studentShelf().waitFor({ timeout: 15000 });
-  await requestsSent().getByText("Added").waitFor();
+  await spage.reload();
+  await spage.getByRole("region", { name: `${COURSE} with Maria Rossi` }).waitFor({ timeout: 15000 });
+  await requestsSent(spage).getByText("Added").waitFor();
   // The same never-money rule as any student page.
-  const text = await mpage.locator("body").innerText();
+  const text = await spage.locator("body").innerText();
   if (/€|How to pay|outstanding|\bDue\b/i.test(text)) throw new Error("money is visible on the student's home");
 });
 
 await step("find: a signed-in parent writes for their child, and Add as student puts the parent page on their home", async () => {
-  await mpage.getByRole("button", { name: "Sign out" }).click();
-  await mpage.waitForURL("**/auth/sign-in", { timeout: 15000 });
-  await memberSignIn("parent", "Sofie Jansen", PARENT_EMAIL);
-  await mpage.goto(`${base}/t/${SLUG}`);
-  await mpage.getByRole("button", { name: "Send a request" }).click();
-  const dialog = mpage.getByRole("dialog", { name: "Write to Maria" });
+  await ppage.goto(`${base}/t/${SLUG}`);
+  await ppage.getByRole("button", { name: "Send a request" }).click();
+  const dialog = ppage.getByRole("dialog", { name: "Write to Maria" });
   await dialog.getByText("From your parent account").waitFor({ timeout: 15000 });
   await dialog.locator("#enq-student").fill("Sam");
   await dialog.getByRole("button", { name: "Send to Maria" }).click();
   await dialog.getByText("Your message is with Maria.").waitFor({ timeout: 15000 });
-  await mpage.goto(`${base}/home`);
-  await requestsSent().getByText("for Sam").waitFor({ timeout: 15000 });
+  await ppage.goto(`${base}/home`);
+  await requestsSent(ppage).getByText("for Sam").waitFor({ timeout: 15000 });
 
   await addFromAccount("Sofie Jansen", "parent");
-  await mpage.reload();
-  await tutorRow().waitFor({ timeout: 15000 });
-  await mpage.getByRole("region", { name: "Sam" }).getByText("with Maria Rossi").first().waitFor();
-  await requestsSent().getByText("Added").waitFor();
+  await ppage.reload();
+  await ppage.getByRole("region", { name: "Sam" }).getByText("with Maria Rossi").first().waitFor({ timeout: 15000 });
+  await requestsSent(ppage).getByText("Added").waitFor();
 });
 
 await step("find: the tutor unpublishes again", async () => {

@@ -3,10 +3,10 @@ import { accessToken } from "@/lib/session";
 import { isToken } from "@/lib/tokens";
 
 /**
- * What the student page and the parent page show. Nobody is signed in on those pages: the secret
- * in the address is the permission, and this site's Worker (src/worker) checks it and answers
- * with that one family's rows. The Worker decides which columns leave the database: a student
- * link never gets money, a parent link never gets files.
+ * What the student page and the parent page show. A link is an invite: the Worker (src/worker)
+ * answers only the account that added it (or the tutor whose record it is), with that one
+ * family's rows. The Worker decides which columns leave the database: a student link never gets
+ * money, a parent link never gets files.
  */
 
 type Row = Record<string, unknown>;
@@ -17,9 +17,19 @@ const groupName = (row: Row) => {
   return group && typeof group === "object" ? text((group as Row).name) : null;
 };
 
-async function read(path: string): Promise<Record<string, Row[]> & { student?: Row } | null> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
-  if (response.status === 404) return null;
+/**
+ * Why a link page did not open: no such page, nobody signed in, or an account that has not added
+ * this link (yet).
+ */
+export type LinkProblem = "missing" | "signed-out" | "not-yours";
+
+async function read(path: string): Promise<(Record<string, Row[]> & { student?: Row }) | LinkProblem> {
+  const session = await accessToken();
+  if (!session) return "signed-out";
+  const response = await fetch(path, { headers: { Accept: "application/json", Authorization: `Bearer ${session}` } });
+  if (response.status === 404) return "missing";
+  if (response.status === 401) return "signed-out";
+  if (response.status === 403) return "not-yours";
   if (!response.ok) throw new Error(`Could not load the page (${response.status})`);
   return response.json();
 }
@@ -28,6 +38,12 @@ async function read(path: string): Promise<Record<string, Row[]> & { student?: R
 export function tokenFromPath(pathname: string): string {
   return pathname.split("/").filter(Boolean)[1] ?? "";
 }
+
+/** A lesson still to come on a student page. A group lesson has its group's id and name. */
+export type UpcomingLesson = Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> & {
+  groupId: string | null;
+  groupName: string | null;
+};
 
 export type StudentPage = {
   student: Pick<Student, "name" | "subject" | "meetingUrl">;
@@ -49,7 +65,9 @@ export type StudentPage = {
     /** The lesson it is filed under: its title and a few words. */
     lesson: { id: string; title: string; description: string | null } | null;
   })[];
-  nextLesson: (Pick<Lesson, "id" | "startsAt" | "minutes" | "meetingUrl"> & { groupName: string | null }) | null;
+  nextLesson: UpcomingLesson | null;
+  /** Every lesson to come, soonest first (up to 40), the next one included. */
+  upcoming: UpcomingLesson[];
   homeworkLesson: Pick<Lesson, "id" | "startsAt" | "homework"> | null;
   /** The groups the student is in, each with its next lesson. Never the other students. */
   groups: {
@@ -87,12 +105,20 @@ function toLesson(value: unknown): StudentPage["materials"][number]["lesson"] {
 }
 
 /** Materials, homework and the next lesson of one student. Money never appears on this page. */
-export async function studentPageByToken(token: string): Promise<StudentPage | null> {
-  if (!isToken(token)) return null;
+export async function studentPageByToken(token: string): Promise<StudentPage | LinkProblem> {
+  if (!isToken(token)) return "missing";
   const page = await read(`/api/s/${token}`);
-  const tutor = page?.tutors[0];
-  if (!page?.student || !tutor) return null;
-  const next = page.nextLessons[0];
+  if (typeof page === "string") return page;
+  const tutor = page.tutors[0];
+  if (!page.student || !tutor) return "missing";
+  const upcoming: UpcomingLesson[] = page.nextLessons.map((lesson) => ({
+    id: String(lesson.id),
+    startsAt: new Date(String(lesson.starts_at)),
+    minutes: Number(lesson.minutes),
+    meetingUrl: text(lesson.meeting_url),
+    groupId: text(lesson.group_id),
+    groupName: groupName(lesson),
+  }));
   const homework = page.homeworkLessons[0];
   return {
     student: {
@@ -107,15 +133,8 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
       meetingUrl: text(tutor.meeting_url),
     },
     materials: page.materials.map(toMaterial),
-    nextLesson: next
-      ? {
-          id: String(next.id),
-          startsAt: new Date(String(next.starts_at)),
-          minutes: Number(next.minutes),
-          meetingUrl: text(next.meeting_url),
-          groupName: groupName(next),
-        }
-      : null,
+    nextLesson: upcoming[0] ?? null,
+    upcoming,
     homeworkLesson: homework
       ? { id: String(homework.id), startsAt: new Date(String(homework.starts_at)), homework: text(homework.homework) }
       : null,
@@ -147,13 +166,19 @@ export async function studentPageByToken(token: string): Promise<StudentPage | n
 }
 
 /**
- * Where the next lesson is joined. A group lesson's link is the group's (or the tutor's): never the
- * student's own one-to-one link.
+ * Where a lesson on a student page is joined: its own link, else its group's (for a group lesson)
+ * or the student's (for their own), else the tutor's. Never a student's own one-to-one link for a
+ * group lesson.
  */
-export function nextLessonLink(page: Pick<StudentPage, "nextLesson" | "student" | "tutor">): string | null {
-  const next = page.nextLesson;
-  if (!next) return null;
-  return next.meetingUrl ?? (next.groupName ? null : page.student.meetingUrl) ?? page.tutor.meetingUrl;
+export function lessonLink(page: Pick<StudentPage, "student" | "tutor" | "groups">, lesson: UpcomingLesson): string | null {
+  if (lesson.meetingUrl) return lesson.meetingUrl;
+  const own = lesson.groupId || lesson.groupName ? page.groups.find((group) => group.id === lesson.groupId)?.meetingUrl : page.student.meetingUrl;
+  return own ?? page.tutor.meetingUrl;
+}
+
+/** Where the next lesson is joined. */
+export function nextLessonLink(page: Pick<StudentPage, "nextLesson" | "student" | "tutor" | "groups">): string | null {
+  return page.nextLesson ? lessonLink(page, page.nextLesson) : null;
 }
 
 export type ParentLesson = Pick<
@@ -176,11 +201,12 @@ export type ParentPage = {
 };
 
 /** The balance and lesson record of each child of one parent. Materials are not on this page. */
-export async function parentPageByToken(token: string): Promise<ParentPage | null> {
-  if (!isToken(token)) return null;
+export async function parentPageByToken(token: string): Promise<ParentPage | LinkProblem> {
+  if (!isToken(token)) return "missing";
   const page = await read(`/api/p/${token}`);
-  const tutor = page?.tutors[0];
-  if (!page || !tutor || page.students.length === 0) return null;
+  if (typeof page === "string") return page;
+  const tutor = page.tutors[0];
+  if (!tutor || page.students.length === 0) return "missing";
   return toParentPage(String((page as Row).parent_id ?? ""), tutor, page.students, page.lessons, page.transactions);
 }
 
@@ -349,7 +375,7 @@ export async function studentHome(): Promise<StudentHome | null> {
   const read = await Promise.all(
     (home.links ?? []).map(async (link) => {
       const page = await studentPageByToken(link.token);
-      return page ? { ...page, token: link.token, studentId: link.student_id } : null;
+      return typeof page === "object" ? { ...page, token: link.token, studentId: link.student_id } : null;
     }),
   );
   const pages = read.filter((page): page is HomeStudentPage => page !== null);

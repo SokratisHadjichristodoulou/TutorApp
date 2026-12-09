@@ -128,6 +128,27 @@ const sessionOf = (email) =>
     .then((session) => session.access_token ?? null, () => null);
 const parentSession = await sessionOf(process.env.DEV_TEST_PARENT_EMAIL ?? "demo.parent@example.com");
 const studentSession = await sessionOf(process.env.DEV_TEST_STUDENT_EMAIL ?? "demo.student@example.com");
+// A student or parent page opens only for the account that added its link: measure each with the
+// test account's own session, on a page it holds (the e2e leaves them holding some).
+const accountOf = (session) => (session ? JSON.parse(Buffer.from(session.split(".")[1], "base64url").toString()).sub : null);
+const held = async (table, session) => {
+  const account = accountOf(session);
+  if (!account) return null;
+  const { data } = await admin.from(table).select("token").eq("account_id", account).limit(1);
+  return data?.[0]?.token ?? null;
+};
+const heldStudent = await held("student_links", studentSession);
+const heldParent = await held("parent_links", parentSession);
+const { data: heldFile } = heldStudent
+  ? await admin
+      .from("materials")
+      .select("id, students!inner(student_token)")
+      .eq("students.student_token", heldStudent)
+      .eq("kind", "file")
+      .eq("shared", true)
+      .limit(1)
+      .maybeSingle()
+  : { data: null };
 
 const enquiry = (extra) =>
   JSON.stringify({ name: "CPU test", email: "cpu-test@example.com", forWhom: "me", message: "A request sent by scripts/cpu.mjs to measure the Worker.", took: 9000, ...extra });
@@ -144,14 +165,16 @@ if (paths.length === 0) {
     "/settings",
     `/s/${student.student_token}`,
     `/p/${parent.portal_token}`,
-    // The Worker.
+    // The Worker. Signed out, a family page's data is refused at once; signed in, it is read.
     `/api/s/${student.student_token}`,
-    `/api/p/${parent.portal_token}`,
+    ...(heldStudent ? [`STUDENT /api/s/${heldStudent}`] : []),
+    ...(heldParent ? [`PARENT /api/p/${heldParent}`] : []),
     ...(parentSession ? ["PARENT /api/home"] : []),
     ...(studentSession ? ["STUDENT /api/home"] : []),
     `/cal/${student.student_token}.ics`,
     `/cal/${parent.portal_token}.ics`,
-    ...(file ? [`/files/${file.id}`, `/s/${file.students.student_token}/files/${file.id}`] : []),
+    ...(file ? [`/files/${file.id}`] : []),
+    ...(heldFile ? [`STUDENT /s/${heldStudent}/files/${heldFile.id}`] : []),
     `POST /api/uploads ${JSON.stringify({ studentId: student.id, fileName: "cpu-test.pdf", size: 1000, contentType: "application/pdf" })}`,
     "/find",
     ...(listed

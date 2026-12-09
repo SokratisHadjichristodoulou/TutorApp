@@ -45,16 +45,6 @@ export async function removeParentPage(parentId: string): Promise<ActionResult> 
   return done();
 }
 
-/**
- * Whether this parent page is on the signed-in account, added with this same link. Added with an
- * older link (the tutor has since sent a new one), it no longer counts: it is added again.
- */
-export async function hasParentPage(parentId: string, token: string): Promise<boolean> {
-  if (!isUuid(parentId) || !isToken(token)) return false;
-  const { data } = await createClient().from("parent_links").select("token").eq("parent_id", parentId).limit(1);
-  return (data ?? []).some((row) => row.token === token);
-}
-
 /** Takes a tutor's student page off a student's account. The page and its link are not touched. */
 export async function removeStudentPage(studentId: string): Promise<ActionResult> {
   if (!isUuid(studentId)) return fail("That page is no longer on your account.");
@@ -62,14 +52,4 @@ export async function removeStudentPage(studentId: string): Promise<ActionResult
   if (error) return fail("That didn't work. Try again.");
   refresh();
   return done();
-}
-
-/**
- * Whether this student page is on the signed-in account, added with this same link. The account's
- * own few rows are read and compared here, so the link never travels in a query.
- */
-export async function hasStudentPage(token: string): Promise<boolean> {
-  if (!isToken(token)) return false;
-  const { data } = await createClient().from("student_links").select("token").limit(10);
-  return (data ?? []).some((row) => row.token === token);
 }
