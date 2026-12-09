@@ -17,6 +17,18 @@ something.
 What it refuses: a white dashboard of equal metric cards with one indigo accent; outlines around
 everything; colour used as decoration.
 
+## Logo
+
+Two even rings that share a space: a tutor and a student, one to one. The space they share is
+left open (`LogoMark` in `src/components/logo.tsx`, drawn with an even-odd fill). The owner chose
+it on 9 Dec 2026 from six ideas and six versions of this one on the design canvas.
+
+- Always one colour: bottle green (`--color-primary`) on light grounds, the ground colour on green.
+  Never two inks: two overlapping discs in two colours read like a card network's logo.
+- Beside "TutorApp" in Hanken Grotesk bold (`Wordmark`). The browser-tab icon
+  (`src/app/icon.svg`) is the rings in the ground colour on a green rounded square.
+- It replaced the earlier date-tile-with-a-tick mark.
+
 ## Colour
 
 Light theme only. A tutor uses it at a desk in the evening and on a phone right after a lesson; a
