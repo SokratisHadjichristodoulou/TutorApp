@@ -254,7 +254,7 @@ function toParentPage(parentId: string, tutor: Row, students: Row[], lessonRows:
         name: String(s.name),
         subject: text(s.subject),
         hue: Number(s.hue),
-        studentToken: String(s.student_token),
+        studentToken: text(s.student_token) ?? "",
         billing: s.billing === "month" ? "month" : "lesson",
         monthlyCents: s.monthly_cents == null ? null : Number(s.monthly_cents),
       },
@@ -264,8 +264,19 @@ function toParentPage(parentId: string, tutor: Row, students: Row[], lessonRows:
   };
 }
 
-/** A parent page on a parent's account, with the link that opens it in full. */
-export type HomeParentPage = ParentPage & { token: string };
+/**
+ * One tutor's records on a parent's home: a parent page they added (with the link that opens it
+ * in full), or, for a child who linked them, that child's records with one tutor (no link, and
+ * `childName` says whose).
+ */
+export type HomeParentPage = ParentPage & { token: string | null; childName: string | null };
+
+/** A child linked to a parent's account (they invited the parent, who accepted). */
+export type FamilyChild = { id: string; name: string };
+/** An invite to this parent's address that they have not accepted yet. */
+export type FamilyInvite = { token: string; studentName: string };
+/** A parent a student invited: accepted, or still waiting. */
+export type FamilyParent = { id: string; email: string; name: string | null; accepted: boolean };
 
 /** A request the account sent from a tutor's page, as its home lists it. */
 export type MemberRequest = {
@@ -307,6 +318,9 @@ export type ParentHome = {
   lapsed: number;
   /** The requests sent from tutors' pages, newest first. */
   requests: MemberRequest[];
+  /** Children who linked this account, and invites waiting for it. */
+  children: FamilyChild[];
+  invites: FamilyInvite[];
 };
 
 /** What /api/home answers for the signed-in account. Null when signed out or a tutor's. */
@@ -333,19 +347,41 @@ export async function parentHome(): Promise<ParentHome | null> {
     lessons?: Row[];
     transactions?: Row[];
     requests?: unknown;
+    children?: { id: string; name: string }[];
+    invites?: { token: string; student_name: string }[];
   } | null;
   if (home?.kind !== "parent") return null;
   const pages: HomeParentPage[] = [];
+  const records = (ids: Set<string>) => ({
+    lessons: (home.lessons ?? []).filter((l) => ids.has(String(l.student_id))),
+    transactions: (home.transactions ?? []).filter((t) => ids.has(String(t.student_id))),
+  });
   for (const link of home.links ?? []) {
     const tutor = (home.tutors ?? []).find((t) => String(t.user_id) === link.tutor_id);
-    const students = (home.students ?? []).filter((s) => String(s.parent_id) === link.parent_id);
+    const students = (home.students ?? []).filter((s) => !s.family_id && String(s.parent_id) === link.parent_id);
     if (!tutor || students.length === 0) continue;
-    const ids = new Set(students.map((s) => String(s.id)));
-    const lessons = (home.lessons ?? []).filter((l) => ids.has(String(l.student_id)));
-    const transactions = (home.transactions ?? []).filter((t) => ids.has(String(t.student_id)));
-    pages.push({ ...toParentPage(link.parent_id, tutor, students, lessons, transactions), token: link.token });
+    const { lessons, transactions } = records(new Set(students.map((s) => String(s.id))));
+    pages.push({ ...toParentPage(link.parent_id, tutor, students, lessons, transactions), token: link.token, childName: null });
   }
-  return { pages, lapsed: (home.lapsed ?? []).length, requests: toRequests(home.requests) };
+  // Each linked child's records, one page per tutor, as the child's own account holds them.
+  const children = (home.children ?? []).map((child) => ({ id: String(child.id), name: String(child.name) }));
+  for (const child of children) {
+    const theirs = (home.students ?? []).filter((s) => s.family_id === child.id);
+    for (const tutorId of new Set(theirs.map((s) => String(s.tutor_id)))) {
+      const tutor = (home.tutors ?? []).find((t) => String(t.user_id) === tutorId);
+      const students = theirs.filter((s) => String(s.tutor_id) === tutorId);
+      if (!tutor) continue;
+      const { lessons, transactions } = records(new Set(students.map((s) => String(s.id))));
+      pages.push({ ...toParentPage("", tutor, students, lessons, transactions), token: null, childName: child.name });
+    }
+  }
+  return {
+    pages,
+    lapsed: (home.lapsed ?? []).length,
+    requests: toRequests(home.requests),
+    children,
+    invites: (home.invites ?? []).map((invite) => ({ token: String(invite.token), studentName: String(invite.student_name) })),
+  };
 }
 
 /** A student page on a student's account: the page as its link shows it, and the link. */
@@ -357,6 +393,8 @@ export type StudentHome = {
   lapsed: number;
   /** The requests sent from tutors' pages, newest first. */
   requests: MemberRequest[];
+  /** The parents they invited. */
+  parents: FamilyParent[];
 };
 
 /**
@@ -370,6 +408,7 @@ export async function studentHome(): Promise<StudentHome | null> {
     links?: { student_id: string; token: string }[];
     lapsed?: unknown[];
     requests?: unknown;
+    parents?: { id: string; email: string; name: string | null; accepted: boolean }[];
   } | null;
   if (home?.kind !== "student") return null;
   const read = await Promise.all(
@@ -384,5 +423,6 @@ export async function studentHome(): Promise<StudentHome | null> {
     pages,
     lapsed: (home.lapsed ?? []).length + read.length - pages.length,
     requests: toRequests(home.requests),
+    parents: (home.parents ?? []).map((p) => ({ id: String(p.id), email: String(p.email), name: p.name ? String(p.name) : null, accepted: p.accepted === true })),
   };
 }

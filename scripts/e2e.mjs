@@ -1640,7 +1640,7 @@ const memberSignIn = async (p, kind, name, emailAddress) => {
 };
 // Alex and Emma's parent page on the parent's home (the same account also holds Mila's, from the groups steps).
 const tutorRow = () =>
-  ppage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" }).filter({ hasText: /Alex/ });
+  ppage.getByRole("region", { name: "To pay" }).getByRole("listitem", { name: "Maria Rossi" }).filter({ hasText: "Alex and Emma" });
 // Alex's own page on the student's home (the same account also holds Mila's and Tomás's).
 const studentShelf = () =>
   spage
@@ -1866,6 +1866,82 @@ await step("find: the tutor unpublishes again", async () => {
   await page.goto(`${base}/profile`);
   await page.getByRole("button", { name: "Unpublish" }).click();
   await toast("Your page is no longer public");
+});
+
+// ---- Family: the student invites their parent, who then sees the child's lessons from every tutor. ----
+const yourParents = () => spage.getByRole("region", { name: "Your parents" });
+let familyUrl = "";
+
+await step("family: until a child links them, a parent's Home explains how", async () => {
+  await ppage.goto(`${base}/home`);
+  const how = ppage.getByRole("region", { name: "See every lesson, from every tutor" });
+  await how.waitFor({ timeout: 15000 });
+  await how.getByText(PARENT_EMAIL, { exact: false }).waitFor();
+  if (await ppage.getByText(/Shared by Alex/).count()) throw new Error("a child's lessons show before they linked the parent");
+});
+
+await step("family: a student invites their parent by email, sent from their own email", async () => {
+  await spage.goto(`${base}/home`);
+  const section = yourParents();
+  await section.waitFor({ timeout: 15000 });
+  // Left over from a run that stopped halfway: start clean.
+  const left = section.getByRole("listitem", { name: new RegExp(`Sofie|${PARENT_EMAIL.replace(".", "\\.")}`) });
+  if (await left.count()) {
+    await left.getByRole("button", { name: /Remove|Cancel/ }).click();
+    await spage.getByRole("dialog").getByRole("button", { name: /Remove|Cancel invite/ }).click();
+    await left.waitFor({ state: "detached", timeout: 15000 });
+  }
+  await section.locator("#parent-email").fill(PARENT_EMAIL);
+  await section.getByRole("button", { name: "Invite a parent" }).click();
+  await section.getByText(`Now send it to ${PARENT_EMAIL}`).waitFor({ timeout: 15000 });
+  const mail = decodeURIComponent(await section.getByRole("link", { name: "Email" }).getAttribute("href"));
+  if (!mail.startsWith(`mailto:${PARENT_EMAIL}`)) throw new Error(`the email goes to ${mail.slice(0, 60)}`);
+  familyUrl = mail.match(/https?:\/\/[^\s]+\/family\/[A-Za-z0-9_-]{20,}/)?.[0] ?? "";
+  if (!familyUrl) throw new Error("no invite link in the message");
+  if (/€|cents/.test(mail)) throw new Error("the invite mentions money");
+  await spage.reload();
+  await yourParents().getByText("Invited").waitFor({ timeout: 15000 });
+});
+
+await step("family: only a parent's account with that address can accept, and it says who invited them", async () => {
+  // Another student's account: the wrong kind.
+  await mpage.goto(familyUrl);
+  await mpage.getByRole("heading", { name: "This invite is for a parent account" }).waitFor({ timeout: 15000 });
+  if (await mpage.getByText("Alex").count()) throw new Error("the wrong account learned who sent the invite");
+  // The parent: who sent it, and a deliberate Accept.
+  await ppage.goto(familyUrl);
+  await ppage.getByRole("heading", { name: "Alex Jansen invited you" }).waitFor({ timeout: 15000 });
+  await ppage.getByRole("button", { name: "Accept" }).click();
+  await ppage.waitForURL("**/home", { timeout: 20000 });
+  await ppage.getByRole("region", { name: "Your children" }).getByText("Alex Jansen").waitFor({ timeout: 15000 });
+});
+
+await step("family: the parent's Home adds the child's tutors, with what each lesson costs", async () => {
+  // Tomás's page is on the student's account and on none of the parent's: it comes through Alex.
+  const shared = ppage.getByRole("region", { name: "To pay" }).getByRole("listitem").filter({ hasText: /Shared by Alex/ });
+  await shared.first().waitFor({ timeout: 15000 });
+  if (await shared.first().getByRole("button", { name: /More for/ }).count()) throw new Error("a child's shared records can be removed like a page");
+  const calendar = ppage.getByRole("region", { name: "Calendar" });
+  await calendar.waitFor();
+  const priced = await calendar.getByText(/€\d/).count();
+  if (priced === 0) throw new Error("the calendar shows no costs");
+  await spage.reload();
+  await yourParents().getByText("Linked").waitFor({ timeout: 15000 });
+  if (/€|Paid|Due/i.test(await yourParents().innerText())) throw new Error("money shows on the student's side");
+  return `${await shared.count()} shared tutor rows, ${priced} prices in the calendar`;
+});
+
+await step("family: the student removes the parent, and the parent sees none of it", async () => {
+  const row = yourParents().getByRole("listitem", { name: /Sofie/ });
+  await row.getByRole("button", { name: "Remove" }).click();
+  await spage.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await spage.locator("[data-sonner-toast]", { hasText: "They no longer see your lessons" }).first().waitFor({ timeout: 15000 });
+  await ppage.goto(`${base}/home`);
+  await ppage.getByRole("region", { name: "See every lesson, from every tutor" }).waitFor({ timeout: 15000 });
+  if (await ppage.getByText(/Shared by Alex/).count()) throw new Error("the parent still sees the child's lessons");
+  // The invite no longer works either.
+  await ppage.goto(familyUrl);
+  await ppage.getByRole("heading", { name: "This page isn't here" }).waitFor({ timeout: 15000 });
 });
 
 await step("accounts: a tutor going to Home is sent to Today", async () => {

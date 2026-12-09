@@ -1,5 +1,5 @@
 import { lessonLink, nextLessonLink, type HomeParentPage, type HomeStudentPage } from "@/lib/data/portal";
-import { buildLedger } from "@/lib/ledger";
+import { buildLedger, type ChargeState } from "@/lib/ledger";
 
 /**
  * A parent's home, worked out from every tutor's page they added: what each tutor is owed, the
@@ -8,8 +8,11 @@ import { buildLedger } from "@/lib/ledger";
  */
 
 export type HomeTutor = {
-  token: string;
+  /** The parent page's link; null for a linked child's records, which have no page of the parent's. */
+  token: string | null;
   parentId: string;
+  /** Set for a linked child's records: whose account they come from. */
+  childName: string | null;
   tutorName: string;
   currency: string;
   paymentNote: string | null;
@@ -36,7 +39,7 @@ export type HomeLesson = {
 };
 
 export type HomeChildTutor = {
-  token: string;
+  token: string | null;
   tutorName: string;
   subject: string | null;
   homework: { text: string; setAt: Date } | null;
@@ -60,10 +63,21 @@ export type CalendarEntry = {
   child: string | null;
   hue: number | null;
   link: string | null;
+  /**
+   * On a parent's home, what the lesson costs: the price of one to come, whether one given is
+   * paid, or that it is covered by a monthly fee. Never on a student's home.
+   */
+  money: LessonMoney | null;
 };
 
-/** How far ahead a home's calendar looks. */
+export type LessonMoney =
+  | { kind: "price"; cents: number; currency: string }
+  | { kind: "charge"; cents: number; currency: string; state: ChargeState }
+  | { kind: "monthly" };
+
+/** How far ahead a home's calendar looks, and (on a parent's) how far back. */
 export const CALENDAR_DAYS = 28;
+export const CALENDAR_PAST_DAYS = 7;
 
 const inCalendar = (now: Date) => {
   const from = now.getTime();
@@ -80,6 +94,7 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
   const nowMs = now.getTime();
   const tutors: HomeTutor[] = [];
   const coming: HomeLesson[] = [];
+  const calendar: CalendarEntry[] = [];
   const byChild = new Map<string, HomeChild>();
 
   for (const page of pages) {
@@ -99,6 +114,32 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
       const upcoming = lessons
         .filter((l) => l.status === "scheduled" && l.startsAt.getTime() + l.minutes * 60_000 > nowMs)
         .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+      // The calendar: the past week and the next four, with what each lesson costs or cost.
+      for (const lesson of lessons) {
+        const at = lesson.startsAt.getTime();
+        if (lesson.status === "cancelled" || at < nowMs - CALENDAR_PAST_DAYS * 86_400_000 || at >= nowMs + CALENDAR_DAYS * 86_400_000) continue;
+        const state = ledger.lessonState.get(lesson.id);
+        const currency = page.tutor.currency;
+        const money: LessonMoney | null =
+          student.billing === "month"
+            ? { kind: "monthly" }
+            : state
+              ? { kind: "charge", cents: lesson.priceCents, currency, state }
+              : lesson.status === "scheduled" && lesson.priceCents > 0
+                ? { kind: "price", cents: lesson.priceCents, currency }
+                : null;
+        calendar.push({
+          key: `${page.token ?? page.childName ?? ""}-${lesson.id}`,
+          startsAt: lesson.startsAt,
+          minutes: lesson.minutes,
+          tutorName: page.tutor.name,
+          what: lesson.groupName ?? student.subject,
+          child: student.name,
+          hue: student.hue,
+          link: null,
+          money,
+        });
+      }
       for (const lesson of upcoming) {
         coming.push({
           id: lesson.id,
@@ -132,6 +173,7 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
     tutors.push({
       token: page.token,
       parentId: page.parentId,
+      childName: page.childName,
       tutorName: page.tutor.name,
       currency: page.tutor.currency,
       paymentNote: page.tutor.paymentNote,
@@ -145,19 +187,7 @@ export function summarizeHome(pages: HomeParentPage[], now: Date, comingLimit = 
   }
 
   coming.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
-  const shown = inCalendar(now);
-  const calendar: CalendarEntry[] = coming
-    .filter((lesson) => shown(lesson.startsAt, lesson.minutes))
-    .map((lesson) => ({
-      key: lesson.id,
-      startsAt: lesson.startsAt,
-      minutes: lesson.minutes,
-      tutorName: lesson.tutorName,
-      what: lesson.groupName ?? lesson.subject,
-      child: lesson.child,
-      hue: lesson.hue,
-      link: null,
-    }));
+  calendar.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
   // Who is owed comes first, then the rest by name.
   tutors.sort((a, b) => Number(b.dueCents > 0) - Number(a.dueCents > 0) || a.tutorName.localeCompare(b.tutorName));
   const children = [...byChild.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -214,6 +244,8 @@ export function summarizeStudentHome(pages: HomeStudentPage[], now: Date = new D
         child: null,
         hue: null,
         link: lessonLink(page, lesson),
+        // A student's home never says what anything costs.
+        money: null,
       });
     }
     const next = page.nextLesson;
